@@ -1,0 +1,111 @@
+:root {
+  --bg: #0e0d0b;
+  --bg-2: #13110e;
+  --panel: #17140f;
+  --panel-2: #1d1913;
+  --panel-3: #241f17;
+  --border: #332b22;
+  --border-2: #443a2d;
+  --gold: #c9a96a;
+  --gold-strong: #e2c68d;
+  --gold-dim: #8a7346;
+  --jade: #79b8a1;
+  --jade-dim: #3f6b5c;
+  --text: #ddd4c4;
+  --text-strong: #f0e8d8;
+  --muted: #9c9180;
+  --danger: #c96a5c;
+  --blood: #a3453c;
+  --blue: #7f9fc4;
+  --shadow: 0 18px 50px rgba(0, 0, 0, 0.55);
+  --radius: 8px;
+  /* 正文阅读行宽与插图最大宽度，随阅读设置与窗口自适应 */
+  --reading-measure: 78ch;
+  --illustration-max: min(100%, 960px);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  background:
+    radial-gradient(1200px 600px at 15% -10%, #201a12 0%, transparent 60%),
+    radial-gradient(900px 500px at 110% 20%, #171f1a 0%, transparent 55%),
+    var(--bg);
+  color: var(--text);
+  font-family: 'Noto Serif SC', 'Source Han Serif SC', 'STKaiti', 'KaiTi', 'SimSun', serif;
+  font-size: 14px;
+  line-height: 1.7;
+  overflow: hidden;
+}
+
+h1,
+h2,
+h3,
+h4 {
+  margin: 0;
+  font-weight: 600;
+  color: var(--text-strong);
+  letter-spacing: 0.05em;
+}
+
+p {
+  margin: 0 0 0.6em;
+}
+
+button {
+  font-family: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+
+input,
+textarea,
+select {
+  font-family: inherit;
+}
+
+::selection {
+  background: rgba(201, 169, 106, 0.3);
+}
+
+button:focus-visible,
+input:focus-visible,
+textarea:focus-visible,
+select:focus-visible {
+  outline: 2px solid rgba(226, 198, 141, 0.55);
+  outline-offset: 2px;
+}
+
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #3a3227;
+  border-radius: 8px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #4a4032;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.hidden {
+  display: none !important;
+}
+
+.muted {
+  color: var(--muted);
+}

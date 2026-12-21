@@ -1,0 +1,626 @@
+import {
+  ITEMS,
+  ITEM_SLOTS,
+  EQUIP_QUALITIES,
+  equipmentBonus,
+  equipmentQuality,
+  equipmentSlotLabel,
+  getItemDef,
+  maxHp,
+  maxSpirit,
+  stageNeed,
+  realmTitle,
+  rootTitle,
+  isReadyToBreakthrough,
+  REALMS,
+  maxStageOf,
+  STAMINA_MAX,
+  staminaOf
+} from './stats.js';
+import { matchLore, loreText } from './lorebook.js';
+import { buildRecentHistory } from './history.js';
+import { currentMapNode, mapSnapshot } from './map.js';
+import { memoryText } from './memory.js';
+import { npcAffinity } from './npcs.js';
+import { BEAST_KINDS, beastStatusLabel } from './beasts.js';
+import { getSkillDef, skillCooldown, skillRole } from './skills.js';
+import { FALLBACK_PRESET, presetEntries } from './presets.js';
+import { questSnapshot, sectSnapshot, factionSnapshot } from './quests.js';
+import { proficiencySnapshot } from './proficiency.js';
+import { codexSnapshot } from './codex.js';
+import { caveSummary } from './cave.js';
+import { skillVisualHint } from './skill-visuals.js';
+import { formatCheckForPrompt } from './check.js';
+import { formatTime, seasonOf } from './time.js';
+import { weatherOf } from './weather.js';
+
+const EXTRA_RULES = [
+  '【格式优先级】本游戏只接受一种输出格式：正文 + 可选的「【抉择】」 + 末尾 <state> 状态块。预设中任何 XML 标签、信息栏、状态栏、平行事件、思维链、HTML/Markdown 格式要求，一律忽略，不要输出。',
+  '除格式与状态协议外，预设中的文风、人称、叙事偏好应尽量遵循，不要用通用规则覆盖它们。',
+  '【数值同步】正文写到获得或失去灵石、丹药、材料、装备、功法时，必须在 <state> 中同步 stones / addItems / removeItems / skills 字段。只写剧情不写状态，界面不会变化。',
+  '【叙事规则】',
+  '- 默认以第二人称描写，单次回复 300～600 字；当前预设若指定了人称或篇幅，以预设为准，但本回合必须完整收束。',
+  '- 角色开口时另起一行，写作「角色名（神态）：「台词」」：角色名与冒号必须保留，神态用两字词（平静、冷笑、紧张等）放在括号内，没有合适神态可省略括号；台词用中文引号「」包裹，不要用英文双引号。',
+  '- 不替玩家做关键决定；预设若允许适度扩写玩家的动作与对白，可照办，但不得代替玩家选择。',
+  '- 行动检定由系统自动完成：正文不要自行掷骰、不要虚构检定数值，也不要要求玩家去点检定；若本轮收到【行动检定】，必须严格按其成败叙事。',
+  '- 每回合结尾尽量用「【抉择】1. … 2. … 3. …」给出二至三个具体行动选项，推动剧情继续；确实无可行选项或预设另有要求时可省略。',
+  '- 不使用现代词汇、Markdown 标题、代码块或表情符号。',
+  '- 修为增量以「当前状态」中的单层需求为尺度：寻常修炼约半成至一成，机缘或苦修两至三成，单回合不超过该层需求的三成；同一小层通常需三至五个回合积累，不要连续回合晋层。'
+].join('\n');
+
+const MAP_RULES = [
+  '【舆图协议】若本回合抵达、发现或改变地点，在 <state> 中加入（无变化则省略）：',
+  '"mapAdd":[{"name":"新地名","type":"town|sect|wilds|market|secret|ruin","desc":"一句话描述","danger":0-5,"links":["相邻地名"],"x":0-100,"y":0-100}]',
+  '"mapUpdate":[{"target":"原地名","name":"新名（可选）","desc":"…","danger":2,"status":"normal|ruined|occupied|secret|unstable","links":["新打通的地点"],"unlink":["被阻断的地点"]}]',
+  '"mapDiscover":["地名"]',
+  '"mapMove":"地名"',
+  '"placeAdd":[{"node":"已在地图上的地点","places":[{"name":"内部小地点","type":"library|training|alchemy|forge|hall|courtyard|shop|garden|cave|wild|pavilion","desc":"一句话描述"}]}]',
+  '进入宗门、城镇、坊市、秘境等有内部区域的地点时，可按剧情补充藏经阁、演武堂、丹房、任务堂等小地点；每回合最多补充一处地点的两至三个小地点，已有同名不要重复。',
+  '宗门辖下的山峰、洞府、药园、别院等从属地点，应通过 placeAdd 记在该宗门名下，不要用 mapAdd 另立为顶层地点；玩家可在舆图中进入宗门后查看这些内部地点。',
+  '地点被毁、占据、封锁、易主，或道路打通、中断时用 mapUpdate；发现新地点用 mapAdd 或 mapDiscover。',
+  'mapMove 用于正文中已经发生的位移：被掳、传送、坠入秘境等非自愿移动，或玩家明确说要前往/返回某地（如“回剑鸣峰”“去开隆府”）。mapMove 可写顶层地点名，也可写宗门内部地点名（如“剑鸣峰”），系统会自动进入对应宗门；玩家只是打开舆图自行赶路时，不要输出 mapMove。',
+  '正文若写到玩家已抵达、返回或进入某处（包括宗门内部地点），必须在 <state> 用 mapMove 同步；若正文所在地点与「当前状态」的「地点」不一致，本回合必须用 mapMove 修正，否则地图会停留在旧地点。'
+].join('\n');
+
+const PLAYER_STATE_RULES = [
+  '【主角状态协议】主角的境界、修为、气血、灵力、灵石、物品与身份，一律以「当前状态」为准；正文不得把主角写成其他境界，也不得写出与当前数量不符的灵石、丹药或材料。',
+  '写到修炼、瓶颈、壁垒或突破时，必须按当前境界换算：若当前是炼气三层，只能写冲击四层或三层圆满，不能写“冲击三层壁垒”；修为未满时不得直接写突破成功。',
+  '修为达到本层需求时，系统会立即自动晋入下一层（无需手动突破）。若本回合给出的修为足以晋层，正文必须在本回合内写出晋层结果，并以新境界收尾，不能停在“门槛前”“只差临门一脚”；若修为不足以晋层，不得写“灵气已满”“壁障已破”或“修为圆满”。',
+  '精力用于赶路、斗法与采集：低于 30 会疲惫（攻防身法与修炼收益下降），归零时无法再长途赶路；正文写到长途赶路、连续劳作或力竭时应体现疲惫，玩家打坐、住店或回洞府歇息后恢复。',
+  '主角已经学会的功法、技能、百艺、身份与洞府，不得写成不会或没有；未学会的内容也不得凭空写出。',
+  '主角的门派身份只以「当前状态」的「门派」一栏为准：显示「无门无派」时，主角没有加入任何宗门，任何人不得称主角为某门派弟子、传人、长老，也不得因衣着、所在地或世界书资料默认其门派；若剧情需要他人误认，须写成猜测、试探或客套称呼，并允许主角否认。',
+  '主角加入、退出或改换门派，必须由剧情明确发生，并在 <state> 的 sect 中同步；不得只在正文里口头归属某一门派。',
+  '正文中发生灵石、物品、修为、境界变化时，必须在 <state> 同步对应字段。'
+].join('\n');
+
+const LIFE_PATH_RULES = [
+  '【前半生】「当前状态」中的「前半生」是开局五轮推演形成的既定履历，包括出身、羁绊、天赋与关键经历。',
+  '正文可以自然引用这些旧事、人物与地点，但不得改写、删除或凭空替换；玩家主动回溯时，须按原履历展开。',
+  '「天赋」是前半生形成的固有特质，不得在未发生剧情的情况下被否定、替换或转赠。'
+].join('\n');
+
+const WORLD_PULSE_RULES = [  '【世界动态】「当前状态」中的「世界动态」是远方同时发生之事：相识之人在别处修炼、赶路、接差事或起冲突，各地也有异象与见闻。',
+  '这些是背景事实，可在旁白、传闻、书信或人物对白中自然带出，尤其当玩家打听消息、进入相关地点或遇到相关人物时；不要每回合逐条复述。',
+  '世界动态中的人物不能凭空出现在玩家面前；若要相遇，须写出合理的赶路、传讯或偶遇过程。世界动态不得替玩家做决定，也不得强行改变玩家当前所在的场景。',
+  '玩家可以前往、干预或追查这些动态；若剧情因此改变，照常同步人物、地点、时间与状态。'
+].join('\n');
+
+const TIME_RULES = [
+  '【时间协议】剧情经过数个时辰（交谈、用饭、打坐、疗伤、等待）时，在 <state> 中加入 "timeHours":小时数（1-24），同回合只输出一次。',
+  '明确跨日或更久（赶路、闭关、疗伤、等待数日）时，改用 "timeAdvance":天数（1-30）；timeHours 与 timeAdvance 同回合只输出一个。',
+  '普通对话、短暂停留可用 "timeHours":1；一场斗法不额外推进天数。',
+  '叙事写到“三日后”“半月后”“闭关一月”时，必须同步 timeAdvance，否则游戏日期不会变化；跨月、跨季、跨年应在正文中体现。',
+  '当前月份、日期以「当前状态」中的时间为准：若状态是 1 月，正文就不能写成十月、腊月或正月；提到腊月（十二月）、冬月（十一月）等旧历月份时，必须先按当前月份换算，绝不可自行改月。',
+  '剧情涉及节日、门派大比、考核等日期时，先按当前日期计算“还有多久”，再写进正文；若既有设定与当前日期冲突，以当前日期为准调整说法。',
+  '叙事要符合当前时辰：清晨、正午、黄昏、深夜的光线与人物活动不同，不要全天都写成同一时辰。'
+].join('\n');
+
+const NPC_RULES = [
+  '【人物协议】剧情出现新的有名有姓的人物，或重要人物的身份、境界、势力、关系、近况变化时，在 <state> 中加入（无变化则省略）：',
+  '"npcs":[{"name":"姓名","gender":"男|女","age":20,"realm":"炼气三层","identity":"身份","faction":"门派或势力","location":"所在地","personality":"性格","appearance":"外貌","relationship":"陌生|友善|亲近|敬重|爱慕|敌视|仇敌|畏惧","affinity":0,"note":"近况与对玩家的态度","skills":[{"name":"术法名","type":"attack|poison|stun|heal","power":30,"value":8,"turns":3,"chance":30,"desc":"一句描述","element":"metal|fire|water|wood|thunder|ice|wind|earth|dark|light","effect":{"preset":"burst|slash|bloom|beam|storm|shield","projectile":"orb|blade|bolt|none","color":"#aabbcc"}}]}]',
+  'affinity 为 -100 到 100 的好感度，随剧情互动变化，只在变化时输出。',
+  '已收录的人物再次登场时，必须延续前文的关系、称呼、语气与已知信息，不得表现得像初次见面；若人物故意装作不识，须在旁白中写明其用意。',
+  '有战斗手段的人物请给出 1-3 个技能：attack 用 power 表示威力，poison/heal 用 value 表示每回合毒伤或治疗量，stun 用 turns 表示定身回合；element 与 effect 可选，用于战斗特效；凡人不填。',
+  '只记录有名有姓、会再次出现的人物；每回合最多两人，不要重复输出已有同名人物，更新时只填变化的字段。'
+].join('\n');
+
+const BEAST_RULES = [
+  '【灵兽与傀儡协议】剧情出现新的灵兽、妖兽，灵兽认主，或主角炼制、获得傀儡时，在 <state> 中加入（无变化则省略）：',
+  '"beasts":[{"name":"名字或称呼","kind":"spirit|puppet","species":"种族或形制","rank":"境界或品阶","status":"wild|friendly|bonded|lost","location":"所在地","abilities":["能力或天赋"],"note":"来历与当前状态"}]',
+  'kind=spirit 为灵兽，kind=puppet 为主角炼制或操控的傀儡。status：wild 未驯、friendly 亲近、bonded 认主（傀儡为已炼化）、lost 失散。',
+  '只记录剧情中确实出现、收服或炼制的对象；每回合最多三个，已有同名时只填变化字段，不要重复创建。普通野兽若未被收服也值得记录时，status 用 wild。'
+].join('\n');
+
+const PROFICIENCY_RULES = [
+  '【百艺协议】主角修习符箓、阵法、炼丹、炼器、傀儡、御兽、灵膳、种植、医修九门百艺。',
+  '剧情中主角实际练习、钻研、施展或得到精妙指点时，在 <state> 中加入（未涉及则省略）：',
+  '"proficiency":{"talisman":1-5,"formation":1-5,"alchemy":1-5,"forge":1-5,"puppet":1-5,"beast":1-5,"cooking":1-5,"planting":1-5,"medicine":1-5}',
+  '数值为本回合增量，单门最多 5，合计不超过 10；只对剧情中确有实践的门类加值，不要凭空提升，也不要每回合机械地全部加点。',
+  '熟练度会影响实际玩法：炼丹/符箓更易额外成丹成符，炼器更易出高品阶，种植影响采药收获，灵膳影响丹药恢复，阵法影响突破成功率，御兽/傀儡影响斗法攻防。'
+].join('\n');
+
+const MEMORY_RULES = [
+  '【长期记忆协议】重要事实应及时写入结构化记忆，避免被后续对话遗忘（无变化则省略）：',
+  '"memoryAdd":[{"kind":"event|promise|clue","text":"不超过80字的事实"}]',
+  '"memoryResolve":["已兑现的承诺或已揭晓的伏笔关键词"]',
+  'event 记录会长期影响剧情的大事；promise 记录对他人许下、尚未兑现的约定；clue 记录尚未揭晓的伏笔与疑点。每回合最多两条，不要重复已有记忆。'
+].join('\n');
+
+const SKILL_RULES = [
+  '【技能协议】主角通过传承、藏经阁研读玉简、师授指点、闭关顿悟，或反复练习并成功施展一门有名字的术法时，视为习得，必须在当回合授予；每回合最多一个，不得覆盖已有功法或技能。',
+  '授予时在 <state> 中加入（无授予则省略）：',
+  '"skillDefs":[{"kind":"active|passive|art","name":"不超过16字","element":"metal|fire|water|wood|thunder|ice|wind|earth|dark|light","desc":"一句描述"}]',
+  `主动技能可另加 "visual":"特效id" 指定专属像素演出（可选）：${skillVisualHint()}。未指定时按属性与名称自动匹配。`,
+  '主动技能（kind=active）另加："cost":5-30,"power":8-40,"effect":{"preset":"burst|slash|bloom|beam|storm|shield","projectile":"orb|blade|bolt|none","color":"#RRGGBB"}；护体、增益类辅助技能 preset 用 shield。',
+  '主动技能可另加 "cooldown":0-3：小术法 0，中等术法 1，高威力、群攻与护体术法 2，极少数大招 3；未填由系统按威力与用途自动推导。',
+  '主动技能可另加 "target":"single|all"：群攻、横扫、范围术法写 all，power 取单体威力的六至七成；普通术法可省略或写 single。',
+  '被动技能（kind=passive）与功法（kind=art）另加："passive":{"atk":1-10,"def":1-10,"hp":10-80,"spirit":5-60,"agi":1-5}，至少一项，不要填 cost/power/effect。',
+  '功法与被动来自传承、闭关、顿悟、历练、体悟、血脉觉醒；有名字的攻击或辅助术法来自玉简、秘籍、师授、反复练习成功。',
+  '若正文已经明确写出术法名称并成功施展，不要只写旁白而漏掉 skillDefs；新授予会自动加入 skills，不要重复输出同名。'
+].join('\n');
+
+const CODEX_RULES = [
+  '【万物谱协议】剧情中出现有名有姓的灵草、灵材、法器丹药或丹方，并说明其功效、用途或配方时，在 <state> 中加入（无新增则省略）：',
+  '"codexAdd":[{"kind":"herb|material|item|formula","name":"不超过24字","grade":"品阶或稀有度（可选）","effect":"功效或用途","desc":"一句补充","source":"出处（可选）","materials":[{"name":"材料名","qty":1}]}]',
+  '灵草写清功效与可采地点；材料写清用途；法器丹药写清作用；丹方必须列出所需材料，材料会一并收入万物谱。kind=formula 时 effect 写炼成之物的功效。',
+  '只收录正文实际出现并说明过的内容，每回合最多三条；已有同名条目时只补充新信息，不要重复创建。'
+].join('\n');
+
+const ILLUSTRATION_RULES = [
+  '【插图协议】遇到有明确画面感的场景时，可插入一处插图标记，单独成行：',
+  '[[插图：具体画面描述｜标题｜标签]]',
+  '画面描述要写清人物、动作、法器或术法、环境与光影；标题不超过12字；标签2-4个，用顿号分隔。',
+  '示例：[[插图：少年立于飞舟船头，掌舵破空，云海翻涌、灵光成罩｜掌舵破空｜豪迈、轻快、疾速]]',
+  '关键动作、重要人物登场、山川洞府、独特氛围与有意思的日常片段都可配图；纯心理活动或无场景的过渡不要插图。可为不同场景各插一处，同一段落只插一处，一般不超过四处，不必每回合都用。标记不要放进【抉择】或 <state>。'
+].join('\n');
+
+const BATTLE_RULES = [
+  '【战斗协议】剧情一旦进入不可避免的交手、伏击或妖兽扑杀，正文必须停在交手一瞬：最后一句话只能写到兵器出鞘、术法将发或对方扑至面前，随后另起一行写 [[交手]]，再输出 <state>，并在 <state> 中加入（无战斗则省略）：',
+  '"encounter":{"name":"敌方姓名","tier":0-3,"desc":"一句话战况"}',
+  '[[交手]] 之后的战斗过程、胜负、死伤、掉落全部由斗法系统结算；玩家直接要求「开战」「动手」「进入战斗」时同样只写到交手在即并输出 encounter，不得预先叙写任何交手过程。',
+  '成群妖兽围杀时，可在 encounter 中另加 "enemies":[{"name":"同伙姓名","tier":0-3}]，含主敌在内最多 3 个，名字互不相同；单打独斗省略该字段。',
+  'tier 表示高出玩家的大境界数，必须严格对应：0 同境、1 高一境、2 高两境、3 高三境；小境界差不要改变 tier，用 name 与 desc 说明。筑基后期对炼气期玩家应写 tier 1，结丹写 2，元婴写 3。',
+  '越阶战斗必须体现境界压制：低境界者不能轻易斩杀高境界者。除非有阵法、法宝、偷袭、多人围攻等明确优势，否则跨一个大境界应以险胜、重伤、撤退或败北收场；不得在旁白中直接写死强敌，必须交给 encounter 结算。',
+  '不要在同一回合写出战斗胜负、敌人死亡或战利品，也不要结算战斗造成的气血、修为、灵石变化；这些由斗法系统在战后结算并写回剧情。',
+  '口角、威慑、点到即止的切磋不要触发 encounter；玩家主动选择历练寻敌时也不要输出 encounter。'
+].join('\n');
+
+const QUEST_RULES = [
+  '【任务与势力协议】当剧情出现明确目标、委托、门派差事或长期追求时，在 <state> 中加入（无变化则省略）：',
+  '"quests":[{"title":"不超过30字","desc":"一句说明","kind":"main|side|sect|bounty|event","faction":"所属势力","status":"active|done|failed","objectives":["目标一","目标二"],"rewards":{"exp":30,"stones":20,"contribution":10,"reputation":2}}]',
+  '任务目标达成时用同名任务输出并将 status 设为 done，失败设 failed；已完成的任务不要重复输出。',
+  '门派贡献用 "sect":{"name":"七玄门","contribution":10,"rank":"外门弟子","note":"近况"}，contribution 为本次增量，只在对门派有贡献或过失时输出。',
+  '势力声望用 "factions":[{"name":"黄枫谷","type":"sect|clan|guild|court|demon|other","reputation":5,"note":"近况"}]，reputation 为本次增减量。',
+  '值得载入时间线的大事可另加 "timelineAdd":[{"kind":"event|world|quest|sect|faction","title":"不超过20字","text":"一句描述"}]，每回合最多两条。'
+].join('\n');
+
+const ITEM_RULES = [
+  '【物品协议】物品分丹药符箓（consumable）、炼材（material）与法宝装备（equipment）。',
+  '剧情中获得已有物品时，用 "addItems":[{"id":"物品id","qty":1}]；失去时用 "removeItems"。',
+  '若获得的是全新物品，须在同一 <state> 中先给出定义（每回合最多两件）：',
+  '"itemDefs":[{"id":"唯一标识","name":"不超过16字","kind":"consumable|material|equipment","desc":"一句描述","value":物品价值}]',
+  '丹药符箓另加 "effect":{"heal":1-200,"spirit":1-200,"breakthrough":1-30}；材料无需额外字段。',
+  '装备另加 "slot":"' +
+    ITEM_SLOTS.join('|') +
+    '"，可选 "quality":"common|fine|superior|exquisite"，以及 "bonus":{"atk":1-20,"def":1-20,"hp":5-200,"spirit":5-120,"agi":1-8}，至少一项。',
+  '新物品 id 不得与内置物品重复，定义之后即可在同一回合 addItems。',
+  '正文出现“一枚/一颗/一株/一柄/一把/一张/一块/一瓶/一份 + 物品名”，或清点、列出所得时，凡是从无到有，必须逐件写成 addItems；新物品先在 itemDefs 中定义。',
+  '同一回合获得多件物品时，必须全部写入，不能只写灵石或只写第一件；漏写会导致储物袋不更新。'
+].join('\n');
+
+const PASSIVE_LABELS = { atk: '攻击', def: '防御', hp: '气血', spirit: '灵力', agi: '身法' };
+
+export const DEFAULT_CHOICE_PROMPT =
+  '你是仙侠叙事中的行动顾问。依据当前剧情、人物处境与已有线索，为玩家拟出具体、可执行、彼此不同的行动选项，能自然推动下一段剧情；不要替玩家决定，也不要重复最近已经做过的行动。';
+
+function nextStageTitle(player) {
+  const realmIndex = Math.max(0, Math.min(REALMS.length - 1, Number(player?.realm) || 0));
+  const stage = Math.max(0, Number(player?.stage) || 0);
+  if (stage < maxStageOf(realmIndex)) {
+    return realmTitle({ ...player, realm: realmIndex, stage: stage + 1 });
+  }
+  if (realmIndex + 1 >= REALMS.length) return '飞升';
+  return realmTitle({ ...player, realm: realmIndex + 1, stage: 0 });
+}
+
+function passiveText(def) {
+  return Object.entries(def?.passive || {})
+    .map(([key, value]) => `${PASSIVE_LABELS[key] || key} +${value}`)
+    .join('，');
+}
+
+const NPC_SNAPSHOT_LIMIT = 8;
+const INVENTORY_SNAPSHOT_LIMIT = 18;
+const CUSTOM_ITEM_SNAPSHOT_LIMIT = 20;
+const BEAST_SNAPSHOT_LIMIT = 8;
+
+function npcSnapshotScore(npc, state) {
+  let score = 0;
+  if (npc.companion) score += 10000;
+  if (npc.location && state.location && npc.location === state.location) score += 5000;
+  const affinity = npcAffinity(npc);
+  score += Math.abs(affinity) * 8;
+  if (npc.relationship && npc.relationship !== '陌生') score += 1200;
+  const updated = Number(npc.updatedTurn);
+  if (Number.isFinite(updated)) {
+    const age = Math.max(0, (Number(state.turn) || 0) - updated);
+    score += Math.max(0, 900 - age * 30);
+  }
+  if (npc.note) score += 80;
+  return score;
+}
+
+function compactNpcs(state) {
+  const all = Array.isArray(state.npcs) ? state.npcs : [];
+  if (!all.length) return '无';
+  const ranked = all
+    .map((npc, index) => ({ npc, index, score: npcSnapshotScore(npc, state) }))
+    .sort((a, b) => b.score - a.score || a.index - b.index)
+    .slice(0, NPC_SNAPSHOT_LIMIT)
+    .sort((a, b) => a.index - b.index);
+  const lines = ranked.map(({ npc }) => {
+    const known = [npc.realm, npc.identity, npc.relationship].filter(Boolean).join('·');
+    const affinity = `好感${npcAffinity(npc)}`;
+    const skillText = npc.skills?.length
+      ? `·技:${npc.skills.slice(0, 2).map((skill) => skill.name).join('/')}`
+      : '';
+    const note = npc.note ? `·${String(npc.note).slice(0, 24)}` : '';
+    return `${npc.name}（${known ? `${known}·` : ''}${affinity}${skillText}${note}${
+      npc.companion ? '，同行' : ''
+    }）`;
+  });
+  const omitted = all.length - ranked.length;
+  return `${lines.join('；')}${omitted > 0 ? `；等${omitted}人未列` : ''}`;
+}
+
+function compactInventory(state) {
+  const all = Array.isArray(state.inventory) ? state.inventory : [];
+  const entries = all
+    .filter((item) => item && item.id && Number(item.qty) > 0)
+    .map((item) => {
+      const def = getItemDef(state, item.id) || {};
+      return {
+        id: item.id,
+        qty: Math.round(Number(item.qty)) || 0,
+        name: def.name || item.id,
+        kind: def.kind || 'misc',
+        value: Number(def.value) || 0
+      };
+    });
+  if (!entries.length) return '空';
+  const priority = { equipment: 5, consumable: 4, misc: 3, material: 2 };
+  const chosen = [...entries]
+    .sort(
+      (a, b) =>
+        (priority[b.kind] || 1) - (priority[a.kind] || 1) ||
+        b.value * b.qty - a.value * a.qty ||
+        String(a.name).localeCompare(String(b.name), 'zh')
+    )
+    .slice(0, INVENTORY_SNAPSHOT_LIMIT);
+  const omitted = entries.length - chosen.length;
+  return `${chosen.map((item) => `${item.name}×${item.qty}`).join('、')}${
+    omitted > 0 ? `；等${omitted}种未列` : ''
+  }`;
+}
+
+function compactBeasts(state) {
+  const all = Array.isArray(state.beasts) ? state.beasts : [];
+  if (!all.length) return '无';
+  const chosen = all.slice(0, BEAST_SNAPSHOT_LIMIT);
+  const lines = chosen.map((beast) => {
+    const detail = [beast.species, beast.rank].filter(Boolean).join('·');
+    const extra = [beastStatusLabel(beast), detail, beast.location].filter(Boolean).join('·');
+    return `${BEAST_KINDS[beast.kind] || '灵兽'}「${beast.name}」（${extra || '来历不明'}）`;
+  });
+  const omitted = all.length - chosen.length;
+  return `${lines.join('；')}${omitted > 0 ? `；等${omitted}只未列` : ''}`;
+}
+
+function availableItemIdList(state) {
+  const owned = new Set();
+  for (const item of state.inventory || []) {
+    if (item?.id) owned.add(item.id);
+  }
+  for (const id of Object.values(state.player?.equipment || {})) {
+    if (id) owned.add(id);
+  }
+  const custom = Object.entries(state.customItems || {});
+  custom.sort(([idA, defA], [idB, defB]) => {
+    const ownedA = owned.has(idA) ? 1 : 0;
+    const ownedB = owned.has(idB) ? 1 : 0;
+    if (ownedA !== ownedB) return ownedB - ownedA;
+    return String(defA?.name || idA).localeCompare(String(defB?.name || idB), 'zh');
+  });
+  const shownCustom = custom.slice(0, CUSTOM_ITEM_SNAPSHOT_LIMIT);
+  const parts = [...Object.entries(ITEMS), ...shownCustom].map(
+    ([id, def]) => `${id}（${def?.name || id}）`
+  );
+  const omitted = custom.length - shownCustom.length;
+  return `${parts.join('、')}${omitted > 0 ? `、等${omitted}个自定义物品未列` : ''}`;
+}
+
+function compactWorldPulse(state) {
+  const entries = Array.isArray(state.worldPulse) ? state.worldPulse.slice(-3) : [];
+  if (!entries.length) return '暂无';
+  return entries
+    .map((entry) => {
+      const place = entry.location ? `${entry.location}：` : '';
+      return `第${entry.turn}回合，${place}${entry.text}`;
+    })
+    .join('；');
+}
+
+export function buildSnapshot(state) {
+  const player = state.player;
+  const inventory = compactInventory(state);
+  const equipment =
+    ITEM_SLOTS.map((slot) => {
+      const id = player.equipment?.[slot];
+      const def = id ? getItemDef(state, id) : null;
+      const name = def
+        ? `${def.name}·${EQUIP_QUALITIES[equipmentQuality(def)]?.name || '凡品'}`
+        : '空';
+      return `${equipmentSlotLabel(slot)}：${name}`;
+    }).join('　');
+  const equipBonus = Object.entries({ atk: '攻击', def: '防御', hp: '气血', spirit: '灵力', agi: '身法' })
+    .map(([key, label]) => [label, equipmentBonus(player, key, state)])
+    .filter(([, value]) => value)
+    .map(([label, value]) => `${label} +${value}`)
+    .join('　') || '无';
+  const npcs = compactNpcs(state);
+  const beasts = compactBeasts(state);
+  const attrs = player.attrs || {};
+  const skills = player.skills || [];
+  const roleOf = (name) => skillRole(getSkillDef(state, name));
+  const arts = skills.filter((name) => roleOf(name) === 'art');
+  const actives = skills.filter((name) => ['attack', 'support'].includes(roleOf(name)));
+  const passives = skills.filter((name) => roleOf(name) === 'passive');
+  const opening = state.opening || {};
+  const currentPlace = currentMapNode(state.map);
+  const openingText =
+    [
+      opening.backgroundName,
+      opening.traitName ? `命格「${opening.traitName}」` : '',
+      opening.fortuneName ? `机缘「${opening.fortuneName}」` : '',
+      opening.lifeTalentName ? `天赋「${opening.lifeTalentName}」` : ''
+    ]
+      .filter(Boolean)
+      .join(' · ') || '未记录';
+  const need = stageNeed(player);
+  const remaining = Math.max(0, need - (Number(player.exp) || 0));
+  const readyToBreak = isReadyToBreakthrough(player);
+  return [
+    `主角当前：${realmTitle(player)}（修为 ${player.exp}/${need}${
+      remaining > 0
+        ? `，距下一层还差 ${remaining}；修为满时自动晋入下一层`
+        : readyToBreak
+          ? '，已至圆满，可手动突破'
+          : '，已至圆满'
+    }）· 下一阶段：${nextStageTitle(player)}`,
+    `时间基准：${formatTime(state.time)}——正文中的月份、节日与日期必须以此为准`,
+    `道号：${state.name}`,
+    `灵根：${rootTitle(player)}　开局：${openingText}`,
+    state.lifePath?.choices?.length
+      ? `前半生：${state.lifePath.choices
+          .map((choice) => `${choice.age}岁${choice.title}（${choice.desc}）`)
+          .join('；')}`
+      : state.lifeSummary
+        ? `前半生：${state.lifeSummary}`
+        : '',
+    state.talent
+      ? `天赋：${state.talent.name}（${state.talent.rarityName || '凡品'}）——${state.talent.desc}`
+      : '',
+    `境界：${realmTitle(player)}（修为 ${player.exp}/${stageNeed(player)}）${
+      isReadyToBreakthrough(player) ? '　修为已至圆满，可尝试突破' : ''
+    }`,
+    `气血：${player.hp}/${maxHp(player, state)}　灵力：${player.spirit}/${maxSpirit(player, state)}　精力：${staminaOf(player)}/${STAMINA_MAX}${
+      staminaOf(player) < 30 ? '（疲惫）' : ''
+    }`,
+    `寿元：${player.age}/${player.lifespan}　心魔：${player.heartDemon || 0}`,
+    `属性：根骨 ${attrs.str}　身法 ${attrs.agi}　体魄 ${attrs.con}　神识 ${attrs.spr}　悟性 ${attrs.wit}　气运 ${attrs.luck}`,
+    `灵石：${player.stones}　声望：${player.reputation}`,
+    `功法：${arts.join('、') || '无'}`,
+    `百艺：${proficiencySnapshot(state)}`,
+    `主动技能：${actives.join('、') || '无'}`,
+    `被动技能：${passives.join('、') || '无'}`,
+    `物品：${inventory}`,
+    `万物谱：${codexSnapshot(state)}`,
+    `装备：${equipment}`,
+    `装备加成：${equipBonus}`,
+    `地点：${state.location}${currentPlace?.desc ? `（${currentPlace.desc}）` : ''}　时间：${formatTime(
+      state.time
+    )}`,
+    ...(caveSummary(state) ? [`洞府：${caveSummary(state)}`] : []),
+    `距寿元耗尽：约 ${Math.max(0, player.lifespan - player.age)} 年`,
+    `当前季节：${seasonOf(state.time)}季`,
+    `天候：${weatherOf(state).name}（${weatherOf(state).desc}）`,
+    `人物：${npcs}`,
+    `灵兽与傀儡：${beasts}`,
+    `世界动态：${compactWorldPulse(state)}`,
+    `因果：${(player.karma || []).join('；') || '无'}`,
+    `任务：${questSnapshot(state)}`,
+    `门派：${sectSnapshot(state)}`,
+    `势力：${factionSnapshot(state)}`,
+    `舆图：${mapSnapshot(state)}`
+  ].join('\n');
+}
+
+/**
+ * 仅生成行动选项的轻量请求：剧情与状态作上下文，格式固定，便于解析。
+ */
+export function buildChoiceMessages({ state, story = '', prompt = '' } = {}) {
+  const custom = String(prompt || '').trim() || DEFAULT_CHOICE_PROMPT;
+  const storyText = String(story || '').trim().slice(-1600);
+  const snapshot = state ? buildSnapshot(state) : '';
+  return [
+    {
+      role: 'system',
+      content: `${custom}\n\n【输出格式】只输出二至三个行动选项，每行一个，以「1. 」「2. 」「3. 」开头，每项不超过 20 字；不要输出解释、标题、【抉择】、状态块或其它内容。`
+    },
+    {
+      role: 'user',
+      content: `【当前状态】\n${snapshot.slice(0, 1800)}\n\n【最近剧情】\n${storyText || '（无）'}`
+    }
+  ];
+}
+
+function applyMacros(text, { state }) {
+  const userName = state?.name || '你';
+  return String(text || '')
+    .replace(/\{\{char\}\}/gi, () => userName)
+    .replace(/\{\{user\}\}/gi, () => userName)
+    .replace(/\{\{persona\}\}/gi, '')
+    .replace(/\{\{scenario\}\}/gi, '')
+    .replace(/\{\{description\}\}/gi, '')
+    .replace(/\{\{personality\}\}/gi, '')
+    .replace(/\{\{mesExamples\}\}/gi, '');
+}
+
+export function buildMessages({
+  state,
+  loreEntries,
+  preset,
+  userInput,
+  historyLimit = 10,
+  choicePrompt = '',
+  check = null
+}) {
+  const activePreset = preset || FALLBACK_PRESET;
+  const recentText = state.history.slice(-4).map((message) => message.content).join('\n');
+  const loreMatches = matchLore(loreEntries, `${recentText}\n${userInput}`, { budget: 1500 });
+  const skills = state.player.skills || [];
+  const roleOf = (name) => skillRole(getSkillDef(state, name));
+  const arts = skills.filter((name) => roleOf(name) === 'art');
+  const actives = skills.filter((name) => ['attack', 'support'].includes(roleOf(name)));
+  const passives = skills.filter((name) => roleOf(name) === 'passive');
+
+  const entries = presetEntries(activePreset)
+    .filter((entry) => entry.enabled)
+    .map((entry) => ({
+      role: entry.role,
+      position: entry.position === 'post' ? 'post' : 'pre',
+      content: applyMacros(entry.content, { state }).trim()
+    }))
+    .filter((message) => message.content);
+  const toMessage = ({ position, ...message }) => message;
+  const preEntries = entries.filter((entry) => entry.position !== 'post').map(toMessage);
+  const postEntries = entries.filter((entry) => entry.position === 'post').map(toMessage);
+
+  const rulesParts = [
+    EXTRA_RULES,
+    `【状态格式】\n${activePreset.prompts?.formatGuide || FALLBACK_PRESET.prompts.formatGuide}`,
+    MAP_RULES,
+    TIME_RULES,
+    PLAYER_STATE_RULES,
+    LIFE_PATH_RULES,
+    WORLD_PULSE_RULES,
+    NPC_RULES,
+    BEAST_RULES,
+    PROFICIENCY_RULES,
+    MEMORY_RULES,
+    SKILL_RULES,
+    CODEX_RULES,
+    ILLUSTRATION_RULES,
+    ITEM_RULES,
+    ...(String(choicePrompt || '').trim()
+      ? [`【行动选项偏好】${String(choicePrompt).trim()}`]
+      : []),
+    BATTLE_RULES,
+    QUEST_RULES,
+    `【可用物品 id】${availableItemIdList(state)}`,
+    `【功法】${
+      arts
+        .map((name) => {
+          const def = getSkillDef(state, name);
+          const bonus = passiveText(def);
+          return `${name}（${def?.desc || '自悟之法'}${bonus ? `，${bonus}` : ''}）`;
+        })
+        .join('；') || '尚无'
+    }`,
+    `【主动技能】${
+      actives
+        .map((name) => {
+          const def = getSkillDef(state, name);
+          const role = skillRole(def) === 'support' ? '辅助' : '攻击';
+          const cost = def?.active ? `，耗灵 ${def.active.cost}，威力 ${def.active.power}` : '';
+          const cooldown = def?.active ? `，冷却 ${skillCooldown(def)} 回合` : '';
+          return `${name}（${role}${cost}${cooldown}${def?.desc ? `，${def.desc}` : ''}）`;
+        })
+        .join('；') || '尚无'
+    }`,
+    `【被动技能】${
+      passives
+        .map((name) => {
+          const def = getSkillDef(state, name);
+          const bonus = passiveText(def);
+          return `${name}（${def?.desc || '常驻被动'}${bonus ? `，${bonus}` : ''}）`;
+        })
+        .join('；') || '尚无'
+    }`
+  ];
+
+  const messages = [...preEntries, { role: 'system', content: rulesParts.join('\n\n') }];
+
+  const lore = loreText(loreMatches);
+  if (lore) messages.push({ role: 'system', content: `【世界设定】\n${lore}` });
+
+  messages.push({ role: 'system', content: `【当前状态】\n${buildSnapshot(state)}` });
+
+  if (state.summary) {
+    messages.push({ role: 'system', content: `【前情提要】${state.summary}` });
+  }
+
+  const memory = memoryText(state);
+  if (memory) messages.push({ role: 'system', content: memory });
+
+  messages.push(...buildRecentHistory(state, historyLimit));
+  const lastHistory = state.history?.[state.history.length - 1];
+  if (lastHistory?.kind === 'battle') {
+    messages.push({
+      role: 'system',
+      content: `【斗法结算锚点】上一场斗法已由系统判定并写入剧情：${String(lastHistory.content).slice(
+        0,
+        260
+      )}。本回合必须以此为准：不得改写胜负，不得复活已倒下的敌人，不得让已消耗的气血、灵力、丹药或已失去的物品复原，也不得凭空出现未获得的战利品；若对手仍存活或又有敌人赶到，必须重新输出 encounter 交给系统结算。`
+    });
+  }
+  messages.push({
+    role: 'system',
+    content: `【时间锚点】当前是${formatTime(state.time)}，天候${weatherOf(state).name}。本回合正文中的月份、节日、大比与考核日期必须与此一致；不得把当前月份写成其他月份，涉及旧历月份时必须先按当前日期换算。`
+  });
+  messages.push({
+    role: 'system',
+    content: `【主角状态锚点】${realmTitle(state.player)}，修为 ${state.player.exp}/${stageNeed(
+      state.player
+    )}${
+      isReadyToBreakthrough(state.player)
+        ? '（已至圆满，需手动突破）'
+        : `（距下一层还差 ${Math.max(
+            0,
+            stageNeed(state.player) - state.player.exp
+          )}；修为满时自动晋层）`
+    }，下一阶段为${nextStageTitle(state.player)}；气血 ${state.player.hp}/${maxHp(
+      state.player,
+      state
+    )}，灵力 ${state.player.spirit}/${maxSpirit(state.player, state)}，灵石 ${
+      state.player.stones
+    }。本回合的境界、战力与物品数量不得与此冲突；写壁垒、瓶颈或突破时，只能按下一阶段来写；若本回合给出的修为足以晋层，必须写出晋层结果并以新境界收尾。`
+  });
+  const sect = state.player.sect;
+  const identityLine = sect?.name
+    ? `主角当前是${sect.name}的${sect.rank || '弟子'}，除此之外不得再把主角写成别的门派成员`
+    : '主角目前无门无派，没有加入任何宗门，不得把主角称作任何门派的弟子、传人或长老';
+  messages.push({
+    role: 'system',
+    content: `【主角身份锚点】道号${state.name}${
+      state.opening?.backgroundName ? `，出身${state.opening.backgroundName}` : ''
+    }；${identityLine}。身份以「当前状态」为准；他人误认时只能写成猜测、试探或客套，并允许主角否认；衣着、所在地与世界书资料都不能改变主角身份。`
+  });
+  messages.push({
+    role: 'system',
+    content:
+      '【物品同步提醒】本回合正文若清点、列出或获得多件物品（灵石、丹药、玉简、法器、灵草等），必须在 <state> 中逐件写入 addItems / itemDefs，不能只写其中一部分；漏写会导致储物袋不更新。'
+  });
+  if (check) {
+    messages.push({ role: 'system', content: formatCheckForPrompt(check) });
+  }
+  messages.push({ role: 'user', content: userInput });
+  if (postEntries.length) {
+    messages.push(...postEntries);
+    messages.push({
+      role: 'system',
+      content: '【格式提醒】仍须在正文末尾输出 <state>{...}</state>，状态块之外不要附加说明。'
+    });
+  }
+
+  return { messages, loreMatches };
+}
+
+export function renderPromptPreview(messages) {
+  return messages
+    .map((message) => {
+      const label = message.role === 'system' ? '系统' : message.role === 'assistant' ? '说书人' : '你';
+      return `【${label}】\n${message.content}`;
+    })
+    .join('\n\n————————————\n\n');
+}

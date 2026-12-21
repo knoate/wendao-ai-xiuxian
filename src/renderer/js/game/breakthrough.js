@@ -1,0 +1,116 @@
+import { createRng } from '../util/rng.js';
+import { clamp } from '../util/clamp.js';
+import {
+  REALMS,
+  ITEMS,
+  maxHp,
+  maxSpirit,
+  rootOf,
+  awakenRoot,
+  traitBreakthroughBonus,
+  realmTitle,
+  isReadyToBreakthrough
+} from './stats.js';
+import { addLog, countItem, removeItem } from './state.js';
+import { formationBreakthroughBonus } from './proficiency.js';
+import { caveBreakthroughBonus } from './cave.js';
+
+export function breakthroughInfo(state, { useElixir = false } = {}) {
+  const player = state.player;
+  const realm = REALMS[player.realm] || REALMS[0];
+  const injury = Math.round((1 - player.hp / maxHp(player, state)) * 18);
+  const heartDemon = (player.heartDemon || 0) * 4;
+  const root = rootOf(player).chance || 0;
+  const trait = traitBreakthroughBonus(player);
+  const wit = Math.floor((player.attrs?.wit || 5) / 10);
+  const elixir = useElixir ? ITEMS.break_pill.value : 0;
+  const formation = formationBreakthroughBonus(state);
+  const cave = caveBreakthroughBonus(state);
+  const chance = clamp(
+    Math.round(realm.chance - injury - heartDemon + root + trait + wit + elixir + formation + cave),
+    5,
+    95
+  );
+  return {
+    chance,
+    base: realm.chance,
+    injury,
+    heartDemon,
+    root,
+    trait,
+    wit,
+    elixir,
+    formation,
+    cave,
+    hasElixir: countItem(state, 'break_pill') > 0,
+    ready: isReadyToBreakthrough(player)
+  };
+}
+
+export function attemptBreakthrough(state, { useElixir = false } = {}) {
+  const player = state.player;
+  if (!isReadyToBreakthrough(player)) {
+    return { ok: false, message: '修为未至圆满，尚不能冲击瓶颈。' };
+  }
+
+  const info = breakthroughInfo(state, { useElixir });
+  if (useElixir && !removeItem(state, 'break_pill', 1)) {
+    return { ok: false, message: '身上没有破境丹。' };
+  }
+
+  player.rngSeed = ((player.rngSeed || 1) + 1) >>> 0;
+  const rng = createRng(player.rngSeed);
+  const roll = rng.d100();
+  const success = roll <= info.chance;
+  const messages = [];
+  const base = { ok: true, roll, chance: info.chance, seed: player.rngSeed, usedElixir: useElixir };
+
+  if (success && player.realm >= REALMS.length - 1) {
+    state.flags.ascended = true;
+    player.hp = maxHp(player, state);
+    player.spirit = maxSpirit(player, state);
+    messages.push('最后一道劫雷散尽，天门洞开。你踏空而上，回首人间，云雾漫漫。');
+    addLog(state, 'breakthrough', '你渡劫飞升，自此超脱凡尘。');
+    return { ...base, success: true, ascended: true, messages };
+  }
+
+  if (success) {
+    const before = realmTitle(player);
+    player.realm += 1;
+    player.stage = 0;
+    player.exp = 0;
+    player.lifespan = REALMS[player.realm].lifespan;
+    player.heartDemon = Math.max(0, (player.heartDemon || 0) - 1);
+    for (const key of Object.keys(player.attrs)) player.attrs[key] += 1;
+    if (roll >= 95) {
+      player.attrs.wit += 3;
+      messages.push('灵台清明，若有所悟（悟性 +3）。');
+    }
+    const awakening = awakenRoot(player);
+    if (awakening) messages.push(awakening.message);
+    player.hp = maxHp(player, state);
+    player.spirit = maxSpirit(player, state);
+    messages.unshift(`灵力冲开窍穴，你由${before}踏入${realmTitle(player)}。`);
+    addLog(state, 'breakthrough', `突破成功：${before} → ${realmTitle(player)}（掷出 ${roll}，成功率 ${info.chance}%）。`);
+    return { ...base, success: true, messages };
+  }
+
+  player.lifespan = Math.max(player.age + 1, player.lifespan - 3);
+  player.exp = Math.floor(player.exp * 0.3);
+  player.heartDemon = (player.heartDemon || 0) + 1;
+  player.hp = Math.max(1, Math.floor(player.hp * 0.5));
+  if (roll <= 5) {
+    player.hp = 1;
+    player.heartDemon += 1;
+    messages.push('灵气逆冲经脉，你喷出一口鲜血，伤及根本（重伤，心魔 +2）。');
+  } else {
+    messages.push('气机溃散，你勉强收功，经脉隐隐作痛。');
+  }
+  messages.push('冲击瓶颈失败：寿元 -3，修为折损三成，心魔 +1。');
+  addLog(
+    state,
+    'danger',
+    `突破失败（掷出 ${roll}，成功率 ${info.chance}%）：寿元 -3，修为折损，心魔 +1。`
+  );
+  return { ...base, success: false, messages };
+}

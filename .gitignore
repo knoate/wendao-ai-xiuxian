@@ -1,0 +1,33 @@
+# 依赖与构建产物
+node_modules/
+release/*
+!release/.icon-ico/
+!release/.icon-ico/**
+dist/
+out/
+
+# 日志与临时文件
+*.log
+npm-debug.log*
+*.tmp
+*.pid
+
+# 系统与编辑器
+.DS_Store
+Thumbs.db
+Desktop.ini
+.vscode/*
+!.vscode/extensions.json
+.idea/
+
+# 本地敏感配置
+.env
+.env.*
+*.local
+
+# 测试与调试产出
+coverage/
+.nyc_output/
+*.png.tmp
+.screenshots/
+.trae-html-share-packages/

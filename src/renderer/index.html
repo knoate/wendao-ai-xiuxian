@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self'"
+    />
+    <title>问道 · AI修仙</title>
+    <link rel="stylesheet" href="css/theme.css" />
+    <link rel="stylesheet" href="css/layout.css" />
+    <link rel="stylesheet" href="css/components.css" />
+  </head>
+  <body>
+    <div id="app">
+      <header class="topbar">
+        <div class="brand">
+          <span class="seal">道</span>
+          <div class="brand-text">
+            <h1>问道</h1>
+            <p>AI 修仙纪事</p>
+          </div>
+        </div>
+        <div class="save-banner">
+          <span id="save-name">未开局</span>
+          <span id="save-time">选择灵根与出身，踏入仙途</span>
+        </div>
+        <nav class="top-actions">
+          <button class="ghost" data-open="newgame">新游戏</button>
+          <button class="ghost" data-open="saves">存档</button>
+          <button class="ghost" data-open="lore">世界书</button>
+          <button class="ghost" data-open="gallery">图库</button>
+          <button class="ghost" data-open="presets">提示词</button>
+          <button class="ghost" data-open="settings">设置</button>
+        </nav>
+      </header>
+
+      <main class="workspace">
+        <aside class="left-panel" id="left-panel"></aside>
+
+        <section class="center-panel">
+          <div class="scene-bar">
+            <span id="scene-location">尚未开局</span>
+            <span id="scene-time">—</span>
+            <span id="scene-weather">—</span>
+            <span id="scene-realm">—</span>
+          </div>
+          <div class="narrative" id="narrative"></div>
+          <div class="composer">
+            <div class="quick-actions" id="quick-actions"></div>
+            <div class="input-row">
+              <textarea
+                id="action-input"
+                rows="2"
+                placeholder="写下你的行动……（Enter 发送，Shift+Enter 换行）"
+              ></textarea>
+              <button id="send-btn" class="primary">行 动</button>
+              <button id="stop-btn" class="ghost hidden">中止</button>
+            </div>
+            <div class="hint" id="composer-hint"></div>
+          </div>
+        </section>
+
+        <aside class="right-panel">
+          <div class="tabs" id="right-tabs">
+            <button data-tab="map">舆图</button>
+            <button data-tab="world" class="active">世界志</button>
+            <button data-tab="pulse">动态</button>
+            <button data-tab="npcs">人物</button>
+            <button data-tab="beasts">灵兽</button>
+            <button data-tab="quests">任务</button>
+            <button data-tab="achievements">道途</button>
+            <button data-tab="memory">记忆</button>
+            <button data-tab="timeline">纪事</button>
+            <button data-tab="log">日志</button>
+          </div>
+          <div class="tab-body" id="right-body"></div>
+        </aside>
+      </main>
+    </div>
+
+    <div id="modal-root" class="modal-root hidden">
+      <div class="modal-backdrop" data-close></div>
+      <div class="modal-panel" id="modal-panel" role="dialog" aria-modal="true">
+        <div class="modal-head">
+          <h2 id="modal-title"></h2>
+          <button class="icon-btn" data-close aria-label="关闭">×</button>
+        </div>
+        <div class="modal-body" id="modal-body"></div>
+        <div class="modal-foot" id="modal-foot"></div>
+      </div>
+    </div>
+
+    <div id="toast-root" class="toast-root"></div>
+
+    <script type="module" src="js/app.js"></script>
+  </body>
+</html>

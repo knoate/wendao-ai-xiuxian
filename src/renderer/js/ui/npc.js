@@ -1,0 +1,354 @@
+import { el, clear } from '../util/dom.js';
+import { getApi } from '../core/api.js';
+import { uid } from '../util/id.js';
+import { inventoryList } from '../game/state.js';
+import {
+  NPC_SKILL_TYPE_LABELS,
+  affinityLabel,
+  npcAffinity,
+  npcRelationKind
+} from '../game/npcs.js';
+import {
+  canInteract,
+  companionCount,
+  giftToNpc,
+  learnFromNpc,
+  npcAtPlayerLocation,
+  offendNpc,
+  talkToNpc,
+  toggleCompanion
+} from '../game/npc-actions.js';
+import { confirmDialog, forceClose, openModal, toast } from './modal.js';
+
+export function openNpcDetail(state, npc, { onChanged, settings } = {}) {
+  if (!state || !npc?.name) return;
+  let giftOpen = false;
+  let portraitBusy = false;
+  const body = el('div', { class: 'npc-profile' });
+
+  const refresh = () => {
+    const latest = (state.npcs || []).find((item) => item.name === npc.name) || npc;
+    renderNpcProfile(body, state, latest, {
+      giftOpen,
+      portraitBusy,
+      settings,
+      setGiftOpen: (next) => {
+        giftOpen = next;
+        refresh();
+      },
+      setPortraitBusy: (next) => {
+        portraitBusy = next;
+        refresh();
+      },
+      refresh,
+      onChanged
+    });
+  };
+
+  refresh();
+  openModal({
+    title: `人物 · ${npc.name}`,
+    body,
+    footer: el(
+      'div',
+      { class: 'modal-actions' },
+      el('button', { class: 'ghost', onclick: () => forceClose() }, '关闭')
+    ),
+    width: '600px'
+  });
+}
+
+function renderNpcProfile(container, state, npc, ctx) {
+  clear(container);
+  const relation = npc.relationship || '陌生';
+  const kind = npcRelationKind(relation);
+  const affinity = npcAffinity(npc);
+  const percent = Math.round((affinity + 100) / 2);
+  const used = {
+    talk: !canInteract(state, npc, 'talk'),
+    gift: !canInteract(state, npc, 'gift'),
+    learn: !canInteract(state, npc, 'learn'),
+    offend: !canInteract(state, npc, 'offend')
+  };
+  const available = Object.values(used).some((value) => !value);
+  const sub = [npc.gender || '—', npc.realm || '境界不详', npc.identity || '来历不明']
+    .filter(Boolean)
+    .join(' · ');
+
+  const meta = (label, value) =>
+    el('div', { class: 'meta-item' }, el('span', {}, label), el('b', {}, value));
+  const section = (title, text) =>
+    el(
+      'div',
+      { class: 'panel-section' },
+      el('h4', {}, title),
+      el('p', { class: 'npc-profile-text' }, text)
+    );
+
+  const finish = (result) => {
+    if (!result) return;
+    toast(result.message, result.ok ? 'success' : 'warn');
+    if (!result.ok) return;
+    ctx.refresh();
+    ctx.onChanged?.();
+  };
+
+  const image = ctx.settings?.image || {};
+  const canDrawPortrait =
+    Boolean(ctx.settings) &&
+    (image.provider === 'comfyui' || image.hasKey || ctx.settings.hasKey);
+
+  const drawPortrait = async () => {
+    if (ctx.portraitBusy) return;
+    if (!canDrawPortrait) {
+      toast('请先在设置中配置生图接口', 'warn', 3600);
+      return;
+    }
+    ctx.setPortraitBusy(true);
+    const prompt = [
+      image.style || '',
+      `人物立绘，单人，半身像：${npc.name}`,
+      npc.gender ? `性别：${npc.gender}` : '',
+      Number.isFinite(npc.age) ? `年龄：${npc.age} 岁` : '',
+      npc.identity ? `身份：${npc.identity}` : '',
+      npc.faction ? `势力：${npc.faction}` : '',
+      npc.appearance ? `外貌：${npc.appearance}` : '',
+      npc.personality ? `气质：${npc.personality}` : ''
+    ]
+      .filter(Boolean)
+      .join('\n');
+
+    try {
+      const result = await getApi().images.generate(uid('img'), {
+        prompt,
+        negative: image.negative || '',
+        size: image.provider === 'comfyui' ? undefined : '1024x1536',
+        width: Math.round(Number(image.width) || 768),
+        height: Math.round(Number(image.height) || 1024)
+      });
+      if (result.ok) {
+        npc.portrait = result.dataUrl;
+        npc.portraitAt = new Date().toISOString();
+        toast(`${npc.name}的立绘已生成`, 'success');
+        ctx.onChanged?.();
+      } else {
+        toast(result.error || '立绘生成失败', 'error', 5000);
+      }
+    } catch (error) {
+      toast(error.message || '立绘生成失败', 'error', 5000);
+    } finally {
+      ctx.setPortraitBusy(false);
+    }
+  };
+
+  container.append(
+    el(
+      'div',
+      { class: `npc-portrait-block ${npc.portrait ? 'has-portrait' : ''}` },
+      el(
+        'div',
+        { class: 'npc-portrait-frame' },
+        npc.portrait
+          ? el('img', { src: npc.portrait, alt: `${npc.name}立绘` })
+          : el(
+              'span',
+              { class: 'npc-portrait-empty' },
+              ctx.portraitBusy ? '正在绘制立绘……' : '尚无立绘'
+            )
+      ),
+      el(
+        'button',
+        {
+          class: 'ghost small npc-portrait-btn',
+          disabled: !canDrawPortrait || ctx.portraitBusy,
+          title: canDrawPortrait ? '依据人物档案生成立绘' : '请先在设置中配置生图接口',
+          onclick: drawPortrait
+        },
+        ctx.portraitBusy ? '绘制中……' : npc.portrait ? '重绘立绘' : '绘制立绘'
+      )
+    ),
+    el(
+      'div',
+      { class: 'char-head' },
+      el(
+        'div',
+        { class: `char-avatar npc-avatar-lg rel-${kind}` },
+        el('span', { class: 'char-avatar-main' }, npc.name.slice(0, 1)),
+        el('i', {}, '人')
+      ),
+      el(
+        'div',
+        { class: 'char-id' },
+        el('div', { class: 'char-name' }, npc.name),
+        el('div', { class: 'char-sub' }, sub)
+      )
+    ),
+    el(
+      'div',
+      { class: 'tag-list' },
+      el('span', { class: `tag mini rel-${kind}` }, relation),
+      npc.companion ? el('span', { class: 'tag mini npc-tag-companion' }, '同行') : null,
+      npc.faction ? el('span', { class: 'tag mini' }, npc.faction) : null,
+      npc.location ? el('span', { class: 'tag mini' }, npc.location) : null
+    ),
+    el(
+      'div',
+      { class: `affinity-block ${kind}` },
+      el(
+        'div',
+        { class: 'affinity-head' },
+        el('span', { class: 'affinity-label' }, '好感'),
+        el('b', { class: `affinity-value ${kind}` }, `${affinity > 0 ? '+' : ''}${affinity}`),
+        el('small', { class: 'affinity-note' }, affinityLabel(affinity))
+      ),
+      el(
+        'div',
+        { class: 'affinity-track' },
+        el('span', { class: `affinity-fill ${kind}`, style: `width:${percent}%` })
+      )
+    )
+  );
+
+  const actionButton = (label, onclick, { danger = false, disabled = false, title = '' } = {}) =>
+    el(
+      'button',
+      {
+        class: `ghost small ${danger ? 'danger-text' : ''}`.trim(),
+        disabled,
+        title,
+        onclick
+      },
+      label
+    );
+
+  const canRecruit =
+    npc.companion ||
+    (npcRelationKind(npc.relationship) !== 'bad' &&
+      affinity >= 10 &&
+      npcAtPlayerLocation(state, npc) &&
+      companionCount(state) < 2);
+
+  const actions = el(
+    'div',
+    { class: 'npc-actions' },
+    actionButton('交谈', () => finish(talkToNpc(state, npc)), {
+      disabled: used.talk,
+      title: used.talk ? '本回合已交谈' : '闲聊片刻，提升好感'
+    }),
+    actionButton('赠礼', () => ctx.setGiftOpen(!ctx.giftOpen), {
+      disabled: used.gift,
+      title: used.gift ? '本回合已赠礼' : '赠予物品，大幅提升好感'
+    }),
+    actionButton('请教', () => finish(learnFromNpc(state, npc)), {
+      disabled: used.learn,
+      title: used.learn ? '本回合已请教' : '请教修行疑难，获得少量修为'
+    }),
+    actionButton(
+      '结仇',
+      async () => {
+        const ok = await confirmDialog({
+          title: '与其结仇',
+          message: `与${npc.name}反目成仇？好感将大幅下降，同行关系也会解除。`,
+          okText: '结仇',
+          danger: true
+        });
+        if (!ok) return;
+        finish(offendNpc(state, npc));
+      },
+      {
+        danger: true,
+        disabled: used.offend,
+        title: used.offend ? '本回合已与其冲突' : '恶语相向，关系恶化'
+      }
+    ),
+    actionButton(
+      npc.companion ? '请其离去' : '邀请同行',
+      () => finish(toggleCompanion(state, npc)),
+      {
+        disabled: false,
+        title: canRecruit ? '可邀请其一同赶路与助战' : '好感、位置或同行人数不满足'
+      }
+    )
+  );
+
+  const interact = el(
+    'div',
+    { class: 'panel-section npc-interact' },
+    el(
+      'div',
+      { class: 'panel-section-head' },
+      el('h4', {}, '往来'),
+      el(
+        'span',
+        { class: 'npc-cooldown' },
+        available ? '本回合可往来' : '本回合已充分往来'
+      )
+    ),
+    actions,
+    el(
+      'div',
+      { class: 'npc-companion-hint' },
+      `同行 ${companionCount(state)}/2${npc.companion ? ' · 正在同行' : ''}`
+    )
+  );
+
+  if (ctx.giftOpen) {
+    const items = inventoryList(state).filter((item) => item.qty > 0);
+    const giftList = items.length
+      ? el(
+          'div',
+          { class: 'gift-list' },
+          ...items.map((item) =>
+            el(
+              'button',
+              {
+                class: 'gift-item',
+                onclick: () => {
+                  const result = giftToNpc(state, npc, item.id);
+                  if (result.ok) ctx.setGiftOpen(false);
+                  finish(result);
+                }
+              },
+              el('span', {}, item.name),
+              el('small', {}, `×${item.qty}`)
+            )
+          )
+        )
+      : el('p', { class: 'muted' }, '储物袋中没有可赠之物。');
+    interact.append(
+      el(
+        'div',
+        { class: 'gift-panel' },
+        el('div', { class: 'gift-title' }, '选择赠礼'),
+        giftList,
+        el('button', { class: 'text-btn', onclick: () => ctx.setGiftOpen(false) }, '收起')
+      )
+    );
+  }
+
+  container.append(
+    interact,
+    el(
+      'div',
+      { class: 'meta-grid' },
+      meta('年龄', Number.isFinite(npc.age) ? `${npc.age} 岁` : '不详'),
+      meta('境界', npc.realm || '不详'),
+      meta('势力', npc.faction || '不详'),
+      meta('关系', relation),
+      meta('初识', Number.isFinite(npc.firstMetTurn) ? `第 ${npc.firstMetTurn + 1} 回合` : '不详'),
+      meta('近况', Number.isFinite(npc.updatedTurn) ? `第 ${npc.updatedTurn + 1} 回合` : '不详')
+    ),
+    section('外貌', npc.appearance || '尚无记载。'),
+    section('性格', npc.personality || '尚不熟悉。'),
+    section(
+      '功法 / 技能',
+      npc.skills?.length
+        ? npc.skills
+            .map((skill) => `${skill.name}（${NPC_SKILL_TYPE_LABELS[skill.type] || '手段'}）`)
+            .join('、')
+        : '尚未显露手段。'
+    ),
+    section('近况', npc.note || '暂无更多往来。'),
+    npc.lastInteraction ? section('最近往来', npc.lastInteraction) : ''
+  );
+}

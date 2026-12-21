@@ -1,0 +1,44 @@
+{
+  "name": "wendao-ai-xiuxian",
+  "productName": "问道·AI修仙",
+  "version": "1.0.0",
+  "description": "仿 SillyTavern 的 AI 修仙文字游戏桌面客户端",
+  "type": "module",
+  "main": "src/main/main.js",
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test \"test/*.test.js\"",
+    "dist": "electron-builder --win portable"
+  },
+  "author": "Wendao",
+  "license": "MIT",
+  "devDependencies": {
+    "electron": "^45.6.1",
+    "electron-builder": "^26.18.0"
+  },
+  "build": {
+    "appId": "com.wendao.ai.xiuxian",
+    "productName": "问道AI修仙",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "src/**/*",
+      "package.json",
+      "build/icon.png"
+    ],
+    "asar": true,
+    "win": {
+      "icon": "build/icon.png",
+      "target": [
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "artifactName": "wendao-ai-xiuxian-${version}-portable.${ext}"
+    }
+  }
+}
