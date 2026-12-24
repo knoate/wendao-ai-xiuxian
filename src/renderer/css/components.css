@@ -5171,17 +5171,6 @@ select.input {
   100% { opacity: 1; transform: none; }
 }
 
-@media (max-width: 1100px) {
-  .battle-actions {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  /* 五个动作两列排布时，最后一个脱身独占一行，避免落单显得突兀 */
-  .battle-actions .battle-action:nth-child(5) {
-    grid-column: 1 / -1;
-  }
-}
-
 /* ---------- 突破 ---------- */
 .breakdown {
   border: 1px solid var(--border);
@@ -9725,4 +9714,24 @@ button.ghost:hover:not(:disabled) {
   font-size: 12px;
   line-height: 1.65;
   color: var(--muted);
+}
+
+/* 开局选项 */
+.newgame-form .root-mode-hint,
+.newgame-form .option-desc {
+  color: #bcb09e;
+  font-size: 13px;
+  line-height: 1.75;
+}
+
+.newgame-form .option-meta {
+  color: var(--jade);
+  font-size: 12px;
+}
+
+.newgame-form .option-card.selected,
+.newgame-form .root-mode-btn.active {
+  border-color: var(--gold);
+  box-shadow: inset 3px 0 var(--gold);
+  background: linear-gradient(110deg, #c9a96a26, #c9a96a09);
 }

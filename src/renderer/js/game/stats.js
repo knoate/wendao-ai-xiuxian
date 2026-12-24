@@ -1006,7 +1006,17 @@ export function equipmentLoad(player, state = null) {
   return total;
 }
 
+export const SCROLLS = {
+  flame_scroll: { name: '赤焰符', desc: '以火攻敌，命中附加灼烧，可引爆毒素。', element: 'fire', power: 42 },
+  frost_scroll: { name: '凝霜符', desc: '以冰攻敌，命中潮湿目标可冻结。', element: 'ice', power: 32 },
+  ward_scroll: { name: '金刚符', desc: '立即获得相当于气血上限 25% 的护盾。', ward: 0.25 },
+  seal_scroll: { name: '禁言符', desc: '封住当前目标本回合的施法，独立于截脉调息。', seal: true }
+};
+
 export const ITEMS = {
+  ...Object.fromEntries(Object.entries(SCROLLS).map(([id, def]) => [
+    id, { name: def.name, desc: def.desc, kind: 'consumable', type: 'battle', value: 20 }
+  ])),
   heal_pill: { name: '疗伤丹', desc: '寻常丹药，服下恢复 45 点气血。', kind: 'consumable', type: 'heal', value: 45 },
   qi_pill: { name: '聚气丹', desc: '凝聚灵气，恢复 40 点灵力。', kind: 'consumable', type: 'spirit', value: 40 },
   break_pill: { name: '破境丹', desc: '突破时服用，成功率 +18%。', kind: 'consumable', type: 'breakthrough', value: 18 },

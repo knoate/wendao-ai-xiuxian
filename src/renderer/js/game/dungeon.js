@@ -172,6 +172,8 @@ export function resolveDungeonNode(state, nodeId) {
       desc: node.desc,
       playerStage: player.stage
     });
+    enemy.dungeonNode = node.kind;
+    enemy.boss = node.kind === 'boss';
     dungeon.pending = node.id;
     addDungeonLog(dungeon, `${node.name}现出身形，你不得不应战。`);
     return { ok: true, battle: enemy, node, message: `${node.name}挡住了去路。` };

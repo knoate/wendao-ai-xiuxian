@@ -1,3 +1,4 @@
+import { designSkill } from './skill-design.js';
 import { SKILLS } from './stats.js';
 import { normalizeSkillVisual } from './skill-visuals.js';
 
@@ -215,7 +216,7 @@ export function createSkillDef(raw) {
     effect: { preset }
   });
 
-  return {
+  return designSkill(raw, {
     name,
     element,
     desc,
@@ -224,7 +225,7 @@ export function createSkillDef(raw) {
     target,
     ...(visual ? { visual } : {}),
     effect: { preset, projectile, color }
-  };
+  });
 }
 
 export function getSkillDef(state, name) {

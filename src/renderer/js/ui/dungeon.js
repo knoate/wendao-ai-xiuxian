@@ -61,7 +61,10 @@ export function openDungeon({ state, onChanged, onBattle } = {}) {
                   el('span', { class: 'dungeon-choice-mark' }, node.mark || '？'),
                   el('span', { class: 'option-title' }, node.name)
                 ),
-                el('div', { class: 'option-desc' }, node.desc)
+                el('div', { class: 'option-desc' }, node.desc),
+                node.kind === 'boss'
+                  ? el('strong', { class: 'trial-warning' }, '四阶段生死战，败北、脱身或中途关闭斗法均会陨落。')
+                  : null
               )
             )
           )
@@ -123,19 +126,14 @@ export function openDungeon({ state, onChanged, onBattle } = {}) {
     }
     if (result.battle) {
       forceClose();
-      onBattle?.(result.battle, (won) => {
+      // 战斗结算时立即推进楼层，关闭战报时才恢复秘境界面。
+      onBattle?.(result.battle, won => {
         const outcome = resolveDungeonBattle(state, won);
-        if (!outcome.ok) {
-          toast(outcome.message || '战斗结算失败', 'warn');
-          return;
-        }
-        if (outcome.dead) {
-          onChanged?.();
-          return;
-        }
-        toast(outcome.message, won ? 'success' : 'warn');
-        onChanged?.();
-        render();
+        return () => {
+          if (outcome.dead) return;
+          toast(outcome.message || '战斗结算失败', outcome.ok && won ? 'success' : 'warn');
+          render();
+        };
       });
       return;
     }

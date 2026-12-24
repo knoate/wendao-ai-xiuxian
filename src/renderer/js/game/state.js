@@ -952,7 +952,13 @@ function mergeInventoryByName(state) {
   const byName = new Map();
   const kept = [];
   for (const entry of state.inventory) {
-    const name = getItemDef(state, entry.id)?.name;
+    const def = getItemDef(state, entry.id);
+    // 同名本命法宝的温养进度按物品 ID 独立记录。
+    if (def?.slot === 'natal') {
+      kept.push(entry);
+      continue;
+    }
+    const name = def?.name;
     if (!name) {
       kept.push(entry);
       continue;
@@ -1660,6 +1666,9 @@ export function diffSkillDefs(before, after) {
   add('cost', before?.active?.cost, after?.active?.cost);
   add('power', before?.active?.power, after?.active?.power);
   add('visual', before?.visual, after?.visual);
+  for (const key of ['circle', 'path', 'residue', 'accent']) {
+    add(key, before?.choreography?.[key], after?.choreography?.[key]);
+  }
   add('preset', before?.effect?.preset, after?.effect?.preset);
   add('projectile', before?.effect?.projectile, after?.effect?.projectile);
   add('color', before?.effect?.color, after?.effect?.color);

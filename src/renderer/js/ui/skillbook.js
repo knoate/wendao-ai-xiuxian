@@ -10,31 +10,18 @@ import {
   SKILL_TARGET_LABELS,
   SKILL_SIGNATURE_LABELS
 } from '../game/skills.js';
-import { parseStateDelta } from '../game/protocol.js';
+import { generatedSkill } from '../game/skill-generator.js';
+import { GENERATION_PROMPT, mechanismText } from '../game/skill-design.js';
 import { addSkill, diffSkillDefs, recordSkillHistory } from '../game/state.js';
-import {
-  SKILL_VISUALS,
-  normalizeSkillVisual,
-  skillVisualLabel
-} from '../game/skill-visuals.js';
+import { skillVisualLabel } from '../game/skill-visuals.js';
+import { withAppearance } from '../game/skill-workshop.js';
+import { skillStudio, designControls, gradeBadge, elements as ELEMENT_LABELS } from './skill-studio.js';
 import { getApi } from '../core/api.js';
 import { el } from '../util/dom.js';
 import { uid } from '../util/id.js';
 import { forceClose, openModal, toast } from './modal.js';
 import { openBattle } from './battle.js';
 
-const ELEMENT_LABELS = {
-  metal: '金',
-  fire: '火',
-  water: '水',
-  wood: '木',
-  thunder: '雷',
-  ice: '冰',
-  wind: '风',
-  earth: '土',
-  dark: '暗',
-  light: '光'
-};
 
 const PRESET_LABELS = {
   burst: '爆发',
@@ -57,6 +44,7 @@ const FIELD_LABELS = {
   element: '属性',
   cost: '耗灵',
   power: '威力',
+  circle:'法阵', path:'轨迹', residue:'余韵', accent:'辅色',
   visual: '演出模组',
   preset: '演出',
   projectile: '弹道',
@@ -134,6 +122,7 @@ function skillCard(skill, onTrial, onEditVisual = null) {
     el(
       'div',
       { class: 'skill-card-head' },
+      gradeBadge(skill.def),
       el('span', { class: 'skill-card-name' }, skill.name),
       skill.active && skill.effect?.color
         ? el('span', {
@@ -148,10 +137,12 @@ function skillCard(skill, onTrial, onEditVisual = null) {
       skill.def?.desc || '尚无详细记载，仅留功法之名。'
     ),
     el('div', { class: 'skill-card-meta' }, ...meta),
+    skill.def?.mechanic ? el('div', { class: 'skill-card-effect' }, mechanismText(skill.def)) : null,
     skill.active && skill.effect
       ? el(
           'div',
           { class: 'skill-card-effect' },
+          (skill.def.visual ? skillVisualLabel(skill.def.visual) + ' · ' : '') +
           `演出：${PRESET_LABELS[skill.effect.preset] || skill.effect.preset} · ${skill.effect.color}${
             signature ? ` · 意象：${signature}` : ''
           }${passiveSummary ? ` · 附带 ${passiveSummary}` : ''}`
@@ -184,7 +175,7 @@ function skillCard(skill, onTrial, onEditVisual = null) {
               title: '更换这门术法的像素演出与主色',
               onclick: () => onEditVisual(skill.name)
             },
-            '调整演出'
+            '编辑术法'
           )
         : null
     )
@@ -230,25 +221,8 @@ function historyEntry(entry) {
   );
 }
 
-const SKILL_GEN_SYSTEM = [
-  '你是《问道》的术法设计器，为玩家推演一门全新的主动技能。',
-  '只输出一个 JSON 对象，不要解释，不要输出 Markdown 代码块。',
-  '格式：{"skillDefs":[{"name":"不超过12字","element":"fire|water|wood|thunder|wind|earth|dark|light","cost":5-30,"power":8-40,"target":"single|all","desc":"一句不超过40字的描述","effect":{"preset":"burst|slash|bloom|beam|storm|shield","projectile":"orb|blade|bolt|none","color":"#RRGGBB"}}]}',
-  '要求：名字不得与已有功法或技能重复；数值与玩家境界相称；属性、演出、弹道与色彩彼此协调，能看出招式的画面感。',
-  '设计方向含群攻、横扫、范围、多个目标时，target 必须写 all，power 取单体技能的六至七成；普通术法 target 写 single。'
-].join('\n');
-
-function extractJson(text) {
-  const raw = String(text || '').trim();
-  const state = raw.match(/<state>([\s\S]*?)<\/state>/i);
-  if (state) return state[1].trim();
-  const fenced = raw.match(/```(?:json)?\s*([\s\S]*?)```/i);
-  if (fenced) return fenced[1].trim();
-  const start = raw.indexOf('{');
-  const end = raw.lastIndexOf('}');
-  if (start !== -1 && end > start) return raw.slice(start, end + 1);
-  return raw;
-}
+// 悟法阁未保存的草稿：关闭弹窗或切换界面后仍保留，直到保存、习得或手动丢弃
+let wufaDraft = null;
 
 export function openSkillBook({ state, onChanged, initialFilter = 'all' } = {}) {
   let filter = initialFilter || 'all';
@@ -284,6 +258,7 @@ export function openSkillBook({ state, onChanged, initialFilter = 'all' } = {}) 
     } else if (!silent) {
       toast(`「${def.name}」已在技能库中`, 'info');
     }
+    wufaDraft = null;
     return true;
   };
 
@@ -308,171 +283,127 @@ export function openSkillBook({ state, onChanged, initialFilter = 'all' } = {}) 
     }
     addSkill(state, def.name);
     recordSkillHistory(state, 'learn', def.name, def);
+    wufaDraft = null;
     onChanged?.();
     toast(`已习得「${def.name}」`, 'success');
     forceClose();
   };
 
-  /** 调整 AI 技能的像素演出与主色：先预览，满意再写回技能库。 */
   const openVisualEditor = (name) => {
-    const custom = state.customSkills?.[name];
-    const def = getSkillDef(state, name);
-    if (!custom || !def?.active) return;
-
-    let picked = normalizeSkillVisual(def.visual || def.effect?.visual);
-    let color = effectForSkill(state, name).color;
-    const groups = {};
-    for (const [id, meta] of Object.entries(SKILL_VISUALS)) {
-      (groups[meta.element] ||= []).push(id);
-    }
-
-    const chips = el('div', { class: 'visual-picker' });
-    const paintChips = () => {
-      chips.replaceChildren(
-        el(
-          'button',
-          {
-            class: `tag visual-chip ${picked ? '' : 'active'}`,
-            title: '按属性与意象自动挑选演出',
-            onclick: () => {
-              picked = '';
-              paintChips();
-            }
-          },
-          '自动匹配'
-        )
-      );
-      for (const [element, ids] of Object.entries(groups)) {
-        chips.append(
-          el(
-            'div',
-            { class: 'visual-group' },
-            el('b', {}, `${ELEMENT_LABELS[element] || element}属性`),
-            el(
-              'div',
-              { class: 'visual-chips' },
-              ...ids.map((id) =>
-                el(
-                  'button',
-                  {
-                    class: `tag visual-chip ${picked === id ? 'active' : ''}`,
-                    title: id,
-                    onclick: () => {
-                      picked = id;
-                      paintChips();
-                    }
-                  },
-                  SKILL_VISUALS[id].label
-                )
-              )
-            )
-          )
-        );
-      }
-    };
-    paintChips();
-
-    const colorInput = el('input', { type: 'color', value: color });
-    const colorText = el('span', { class: 'muted' }, color);
-    colorInput.addEventListener('input', () => {
-      color = colorInput.value;
-      colorText.textContent = color;
-    });
-
-    const nextDef = () => {
-      const next = { ...custom, effect: { ...(custom.effect || {}), color } };
-      if (picked) next.visual = picked;
-      else delete next.visual;
-      return next;
-    };
-
-    const preview = () => {
-      forceClose();
-      openBattle({
-        state,
-        sandbox: true,
-        testSkillName: name,
-        testSkillDef: nextDef(),
-        onChanged
-      });
-    };
-
-    const save = () => {
-      const before = { ...custom };
-      const next = nextDef();
+    const before = state.customSkills?.[name];
+    if (!before?.active) return;
+    const studio = skillStudio(state, before);
+    function save() {
+      const next = studio.read();
       const changes = diffSkillDefs(before, next);
-      state.customSkills[name] = next;
-      recordSkillHistory(state, 'update', name, next, changes);
-      onChanged?.();
-      toast(
-        changes.length ? `「${name}」演出已更新` : `「${name}」演出未改动`,
-        changes.length ? 'success' : 'info'
-      );
+      if (changes.length) {
+        state.customSkills[name] = next;
+        recordSkillHistory(state, 'update', name, next, changes);
+        onChanged?.();
+      }
+      toast(changes.length ? '术法已更新' : '术法未改动', changes.length ? 'success' : 'info');
       render();
-    };
-
+    }
     openModal({
-      title: `调整演出 · ${name}`,
-      body: el(
-        'div',
-        { class: 'form' },
-        el(
-          'p',
-          { class: 'muted' },
-          '演出只影响画面，不改动威力、耗灵与冷却。选择「自动匹配」会按属性与意象重新挑选。'
-        ),
-        chips,
-        el(
-          'label',
-          { class: 'field visual-color' },
-          el('span', {}, '主色'),
-          colorInput,
-          colorText
-        )
-      ),
-      footer: el(
-        'div',
-        { class: 'modal-actions' },
-        el('button', { class: 'ghost', onclick: () => render() }, '返回'),
-        el('button', { class: 'ghost', onclick: preview }, '演武预览'),
-        el('button', { class: 'primary', onclick: save }, '保存演出')
-      ),
-      width: '780px',
-      onClose: () => onChanged?.()
+      title: '术法精研 · ' + name,
+      body: el('div', {class:'form'}, studio.node,
+        el('p', {class:'muted'}, '已入册的术法保留原名与战斗数值。编辑后点击保存才会写入技能库。')),
+      footer: el('div', {class:'modal-actions dao-actions'},
+        el('button', {class:'ghost', onclick:render}, '返回'),
+        el('button', {class:'ghost', onclick() {
+          forceClose();
+          openBattle({state, sandbox:true, testSkillName:name, testSkillDef:studio.read(), onChanged});
+        }}, '演武预览'),
+        el('button', {class:'primary', onclick:save}, '保存修改')),
+      width:'780px', onClose: () => onChanged?.()
     });
   };
 
   const openGenerator = () => {
+    const controls = designControls();
     const idea = el('input', {
       class: 'input',
       type: 'text',
-      placeholder: '可留空；例如：雷系群攻、木系护体、刀意斩击'
+      placeholder: '例如：冰系群攻，三段剑雨，有概率冰冻敌人'
     });
     const status = el(
       'p',
       { class: 'muted skillgen-status' },
-      '调用当前配置的 AI 接口推演一门主动术法；喜欢可保存到技能库，或直接进入演武场查看技能特效。'
+      '推演一门主动术法，试招时若技能库有空位会自动保存为未习得。若返回格式有误，将自动重试一次，可能额外消耗一次接口额度。'
     );
     const preview = el('div', { class: 'skillgen-preview' });
     const generateBtn = el('button', { class: 'primary' }, '开始生成');
-    let busy = false;
+    let request = null;
+    const cancelBtn = el('button', { class: 'ghost' }, '取消推演');
+    cancelBtn.hidden = true;
+    function cancel() {
+      if (!request) return;
+      const id = request;
+      request = null;
+      cancelBtn.hidden = true;
+      generateBtn.disabled = false;
+      preview.inert = false;
+      status.textContent = '已取消推演。';
+      Promise.resolve(getApi().llm.abort?.(id)).catch(() => {});
+    }
+    cancelBtn.addEventListener('click', cancel);
 
-    const generate = async () => {
-      if (busy) return;
-      busy = true;
+    // 把一份术法草稿渲染成可编辑的预览区，供生成成功后与恢复草稿时共用
+    const renderPreview = (def) => {
+      status.textContent = '推演已成。可修改名称、意境与演出，试招时有空位会自动入册。';
+      const studio = skillStudio(state, def, { rename: true });
+      const use = (run) => () => {
+        if (!request && studio.valid()) run(studio.read());
+      };
+      const action = (label, run, primary = false) =>
+        el('button', { class: (primary ? 'primary' : 'ghost') + ' small', onclick: use(run) }, label);
+      const actions = [
+        action('只换演出', (d) => generate('look', d)),
+        action('只换机制', (d) => generate('rules', d)),
+        action('演武试招', trialGenerated),
+        action('直接习得', learnGenerated),
+        action('保存到技能库', (d) => {
+          if (saveGenerated(d)) render();
+        }, true)
+      ];
+      if (wufaDraft === def) {
+        actions.push(
+          el('button', {
+            class: 'ghost small',
+            onclick() {
+              wufaDraft = null;
+              preview.replaceChildren();
+              generateBtn.textContent = '开始生成';
+              status.textContent = '已丢弃草稿。';
+            }
+          }, '丢弃草稿')
+        );
+      }
+      preview.replaceChildren(studio.node, el('div', { class: 'skillgen-actions' }, ...actions));
+      generateBtn.textContent = '重新推演';
+      preview.scrollIntoView({ block: 'nearest' });
+    };
+
+    const generate = async (mode = 'new', previous = null) => {
+      if (request) return;
+      cancelBtn.hidden = false;
       generateBtn.disabled = true;
-      preview.replaceChildren();
+      preview.inert = true;
       status.textContent = '正在推演技能……（思考型模型可能需要数十秒）';
 
       const player = state.player;
       const messages = [
-        { role: 'system', content: SKILL_GEN_SYSTEM },
+        { role: 'system', content: GENERATION_PROMPT },
         {
           role: 'user',
           content: [
             `当前境界：${realmTitle(player)}`,
             `灵根：${rootOf(player).name}`,
             `已习功法与技能：${(player.skills || []).join('、') || '无'}`,
+            controls.prompt(),
+            previous ? '参考术法：' + JSON.stringify(previous) + '。保留' +
+              (skillRole(previous) === 'support' ? '自身辅助' : '攻击') + '定位，' +
+              (mode === 'look' ? '仅重新设计演出。' : '保留演出，重新设计战斗机制。') : '',
             idea.value.trim()
               ? `设计方向：${idea.value.trim()}`
               : '请自行发挥，设计一门有画面感的术法。'
@@ -480,97 +411,68 @@ export function openSkillBook({ state, onChanged, initialFilter = 'all' } = {}) 
         }
       ];
 
-      let result;
-      try {
-        result = await getApi().llm.chat(uid('skillgen'), messages, {
-          temperature: 0.9,
-          maxTokens: 1200
-        });
-      } catch (error) {
-        result = { ok: false, error: error.message };
+      let def;
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const id = uid('skillgen');
+        request = id;
+        let result;
+        try {
+          result = await getApi().llm.chat(id, messages, {
+            temperature: attempt ? 0.35 : 0.9, maxTokens: 1200
+          });
+        } catch (error) {
+          result = { ok: false, error: error.message };
+        }
+        if (request !== id) return;
+        if (!result?.ok) {
+          status.textContent = '生成失败：' + (result?.error || '未知错误');
+          break;
+        }
+        def = generatedSkill(result.text, state);
+        if (def && previous) {
+          def = mode === 'look' ? withAppearance(previous, def) : withAppearance(def, previous);
+        }
+        if (def) break;
+        status.textContent = attempt ? '未能解析主动术法，请调整方向再试。' : '格式有误，正在重新推演（仅重试一次）…';
+        messages[1].content += '\n请严格按示例仅返回完整的主动术法 JSON。';
       }
-
-      busy = false;
+      request = null;
+      cancelBtn.hidden = true;
       generateBtn.disabled = false;
-      if (!result?.ok) {
-        status.textContent = `生成失败：${result?.error || '未知错误'}`;
-        return;
-      }
+      preview.inert = false;
+      if (!def) return;
 
-      const parsed = parseStateDelta(extractJson(result.text));
-      const def = parsed.delta.skillDefs?.[0];
-      if (!def) {
-        console.warn(
-          '[skillgen] 未解析出技能定义',
-          String(result.text || '').slice(0, 800),
-          JSON.stringify(parsed.errors)
-        );
-        status.textContent = 'AI 未能给出合法的技能定义，请再试一次。';
-        return;
-      }
-      if (getSkillDef(state, def.name)) {
-        status.textContent = `「${def.name}」与现有功法或技能重名，请再生成一门。`;
-        return;
-      }
-
-      status.textContent = `已生成「${def.name}」：${ELEMENT_LABELS[def.element] || '光'}属性 · ${
-        SKILL_TARGET_LABELS[skillTarget(def)] || '单体'
-      } · 耗灵 ${def.active.cost} · 威力 ${def.active.power}${
-        skillGrowthText(state.player?.realm) ? ` · ${skillGrowthText(state.player?.realm)}` : ''
-      }`;
-      const saveBtn = el('button', { class: 'primary small' }, '保存到技能库');
-      saveBtn.addEventListener('click', () => {
-        if (!saveGenerated(def)) return;
-        saveBtn.disabled = true;
-        saveBtn.textContent = '已保存';
-        status.textContent = `「${def.name}」已保存到技能库，可在技能管理中查看或演武试演。`;
-      });
-      preview.append(
-        skillCard(
-          {
-            name: def.name,
-            def,
-            effect: effectForSkill(state, def.name, def),
-            learned: false,
-            source: 'AI',
-            active: true
-          },
-          () => trialGenerated(def)
-        ),
-        el(
-          'div',
-          { class: 'skillgen-actions' },
-          saveBtn,
-          el('button', { class: 'ghost small', onclick: () => learnGenerated(def) }, '习得此技能'),
-          el('button', { class: 'ghost small', onclick: generate }, '再生成一门')
-        )
-      );
+      wufaDraft = def;
+      renderPreview(def);
     };
 
-    generateBtn.addEventListener('click', generate);
+    generateBtn.addEventListener('click', () => generate());
+    if (wufaDraft) {
+      renderPreview(wufaDraft);
+      status.textContent = '已恢复上次未保存的悟法草稿，可继续修改、试招或重新推演。';
+    }
 
     openModal({
-      title: 'AI 悟法测试',
+      title: '天道悟法阁',
       body: el(
         'div',
         { class: 'form skillgen' },
-        el(
-          'p',
-          { class: 'muted' },
-          `由 AI 为「${state.name}」推演一门与${realmTitle(state.player)}相称的主动术法，可直接进入演武场查看技能特效。`
-        ),
-        el('label', { class: 'field' }, el('span', {}, '设计方向（可选）'), idea),
+        el('div', {class:'dao-banner'},
+          el('b', {}, '悟'), el('div', {}, el('strong', {}, state.name + ' · ' + realmTitle(state.player)),
+            el('div', {}, rootOf(state.player).name + ' · AI 推演主动术法'))),
+        controls.node,
+        el('label', { class: 'field' }, el('span', {}, '悟法意念（可选）'), idea),
         status,
         preview
       ),
       footer: el(
         'div',
-        { class: 'modal-actions' },
-        el('button', { class: 'ghost', onclick: () => render() }, '返回功法与技能'),
-        generateBtn
+        { class: 'modal-actions dao-actions' },
+        el('button', { class: 'ghost', onclick: () => { cancel(); render(); } }, '返回技能库'),
+        cancelBtn, generateBtn
       ),
       width: '720px',
-      onClose: () => onChanged?.()
+      onClose: () => { cancel(); onChanged?.(); }
     });
   };
 
@@ -659,7 +561,7 @@ export function openSkillBook({ state, onChanged, initialFilter = 'all' } = {}) 
       footer: el(
         'div',
         { class: 'modal-actions' },
-        el('button', { class: 'primary', onclick: openGenerator }, 'AI 悟法测试'),
+        el('button', { class: 'primary', onclick: openGenerator }, '天道悟法阁'),
         el('button', { class: 'ghost', onclick: () => forceClose() }, '关闭')
       ),
       width: '900px',

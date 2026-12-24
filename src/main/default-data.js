@@ -10,6 +10,7 @@ export const DEFAULT_SETTINGS = {
     temperature: 0.9,
     topP: 1,
     maxTokens: 1200,
+    battleStory: true,
     choicePrompt: ''
   },
   reading: {

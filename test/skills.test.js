@@ -192,6 +192,7 @@ test('演武场只把主动技能列为可催动术法，被动技能只展示�
 
 test('技能管理可指定未习得功法进入演武场试用，且不会写入已习列表', () => {
   const state = makeState();
+  state.player.rootElements = ['water', 'wood'];
   const entries = sandboxSkillEntries(state, '火球术');
   const trial = entries.find((entry) => entry.name === '火球术');
   assert.ok(trial);

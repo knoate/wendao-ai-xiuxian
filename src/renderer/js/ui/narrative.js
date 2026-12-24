@@ -264,6 +264,42 @@ export function endStream(text) {
   return bubble;
 }
 
+export function appendBattleCard(message) {
+  const bubble = appendAssistantCard('');
+  if (!bubble) return null;
+  bubble.classList.add('battle-story');
+  const report = message.battleReport;
+  bubble.querySelector('.bubble-role').textContent = report.title;
+  const body = bubble.querySelector('.bubble-body');
+  const details = el('details', { class: 'battle-review' },
+    el('summary', {}, '交手记录 · ' + report.rounds + ' 回合 · ' + report.path),
+    el('div', {}, '造成伤害 ' + report.stats.dealt + '　承受伤害 ' + report.stats.taken +
+      '　战后气血 ' + report.hp + '　灵力 ' + report.spirit),
+    el('p', {}, report.facts),
+    report.moments.map(text => el('p', {}, text))
+  );
+  body.replaceChildren(
+    el('div', { class: 'battle-lead' }, report.location, el('span', { class: 'battle-source' })),
+    el('div', { class: 'battle-prose' }),
+    el('div', { class: 'battle-conclusion' }, report.conclusion),
+    report.karma ? el('div', { class: 'battle-cause' }, '因果 · ' + report.karma) : el('span', {}),
+    details
+  );
+  updateBattleCard(bubble, report);
+  scrollToBottom();
+  return bubble;
+}
+
+export function updateBattleCard(bubble, report, label) {
+  if (!bubble) return;
+  bubble.querySelector('.battle-source').textContent = label || (report.scene ? 'AI 纪事' : '本地战报');
+  const prose = bubble.querySelector('.battle-prose');
+  if (report.scene && !prose.childElementCount) {
+    bubble.querySelector('.battle-conclusion').hidden = true;
+    prose.append(el('p', {}, report.scene), el('p', { class: 'battle-aftermath' }, report.aftermath));
+  }
+}
+
 export function appendAssistantCard(text) {
   return appendBubble('assistant', text);
 }
@@ -353,7 +389,7 @@ export function clearChoices() {
  */
 export function showChoices(
   choices,
-  { onChoice = null, onRegenerate = null, onConfigure = null } = {}
+  { onChoice = null, onRegenerate = null, onConfigure = null, keepPosition = false } = {}
 ) {
   clearChoices();
   if (!container) return null;
@@ -417,7 +453,7 @@ export function showChoices(
   const wrap = el('div', { class: 'choices' }, head, list);
   container.append(wrap);
   choicesEl = wrap;
-  scrollToBottom(true);
+  if (!keepPosition) scrollToBottom(true);
   return wrap;
 }
 

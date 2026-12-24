@@ -1,3 +1,4 @@
+import { natalLevel } from '../game/battle-paths.js';
 import { el } from '../util/dom.js';
 import {
   inventoryList,
@@ -313,7 +314,8 @@ export function openBag({ state, onChanged } = {}) {
               el(
                 'div',
                 { class: 'item-desc' },
-                def ? itemStatText(def) : '选择候选物品'
+                def ? itemStatText(def) : '选择候选物品',
+                def && slot === 'natal' ? ' · 温养 ' + natalLevel(state, id) + '/10' : ''
               )
             ),
             def

@@ -837,3 +837,32 @@
 .mobile-sheet-grid button:active {
   background: rgba(201, 169, 106, 0.14);
 }
+
+@media (max-width: 900px) {
+  .quick-actions button,
+  #right-tabs button {
+    min-height: 42px;
+  }
+
+  .quick-actions {
+    scroll-snap-type: x proximity;
+  }
+
+  .quick-actions button {
+    scroll-snap-align: start;
+    font-size: 13px;
+  }
+
+  #action-input {
+    font-size: 16px;
+    max-height: min(132px, 30dvh);
+  }
+
+  .input-row button {
+    min-height: 52px;
+  }
+
+  .newgame-form .option-grid:not(.element-grid):not(.trait-tier-grid) {
+    grid-template-columns: repeat(auto-fit, minmax(min(140px, 100%), 1fr));
+  }
+}

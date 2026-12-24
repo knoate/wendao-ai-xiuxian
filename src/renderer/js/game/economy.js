@@ -1,7 +1,7 @@
 import { createRng } from '../util/rng.js';
 import { addItem, addLog, countItem, removeItem, touch } from './state.js';
 import { currentMapNode } from './map.js';
-import { getItemDef, EQUIP_QUALITIES } from './stats.js';
+import { getItemDef, EQUIP_QUALITIES, SCROLLS } from './stats.js';
 import {
   ART_NAMES,
   addProficiency,
@@ -57,6 +57,17 @@ export const CRAFT_RECIPES = [
       { id: 'beast_core', qty: 1 }
     ],
     fixed: { id: 'talisman', qty: 1 }
+  },
+  ...Object.entries(SCROLLS).map(([id, def]) => ({
+    id: 'craft_' + id, kind: 'talisman', art: 'talisman', name: def.name, desc: def.desc,
+    stones: 12, inputs: [{ id: 'spirit_herb', qty: 1 }, { id: 'beast_core', qty: 1 }],
+    fixed: { id, qty: 1 }
+  })),
+  {
+    id: 'craft_natal', kind: 'forge', name: '炼本命法宝',
+    desc: '装备后可在斗法中催动，催动后获胜可温养，最多十层。',
+    stones: 100, inputs: [{ id: 'beast_core', qty: 3 }, { id: 'spirit_herb', qty: 3 }],
+    slot: 'natal'
   },
   {
     id: 'craft_weapon',
@@ -185,6 +196,7 @@ const MARKET_STOCK = [
   { id: 'qi_pill', price: 45 },
   { id: 'break_pill', price: 180 },
   { id: 'talisman', price: 80 },
+  ...Object.keys(SCROLLS).map(id => ({ id, price: 65 })),
   { id: 'spirit_herb', price: 10 },
   { id: 'beast_core', price: 35 },
   { id: 'iron_sword', price: 140 },
@@ -203,6 +215,7 @@ const FORGE_NAMES = {
   accessory: ['聚灵玉佩', '定神珠', '辟邪符牌'],
   bracelet: ['温灵玉镯', '缠丝灵镯', '赤铜臂环'],
   ring: ['聚灵戒', '藏锋戒', '青玉指环'],
+  natal: ['本命霜华剑', '本命雷印', '本命玄天塔'],
   treasure: ['青木葫芦', '照影古镜', '玄铁法印', '聚灵宝珠']
 };
 
@@ -306,6 +319,7 @@ function forgeEquipment(state, slot) {
       if (rng.next() < 0.5) bonus.atk = Math.max(1, Math.floor(scale / 2));
       else bonus.spirit = spiritValue;
       break;
+    case 'natal':
     case 'treasure':
       bonus.spirit = spiritValue;
       bonus.atk = Math.max(1, Math.floor(scale / 2));

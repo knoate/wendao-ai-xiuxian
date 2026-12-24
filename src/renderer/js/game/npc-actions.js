@@ -52,11 +52,16 @@ function applyAffinity(npc, delta) {
 export function talkToNpc(state, npc) {
   if (!state || !npc) return { ok: false, message: '人物不存在。' };
   if (!canInteract(state, npc, 'talk')) return { ok: false, message: '本回合已与其交谈，且待下回。' };
-  const gain = npcRelationKind(npc.relationship) === 'good' ? 3 : 2;
+  const base = npcRelationKind(npc.relationship) === 'good' ? 3 : 2;
+  const aftermath = npc.battleAftermath;
+  const gain = aftermath === 'mercy' ? base + 3 : aftermath === 'levy' ? 0 : base;
+  const prefix = aftermath === 'mercy' ? '对方念及你曾手下留情，主动道谢。'
+    : aftermath === 'levy' ? '对方仍介意上次的赔偿，言语生疏。' : '';
+  delete npc.battleAftermath;
   const diff = applyAffinity(npc, gain);
-  markInteraction(state, npc, `与${npc.name}闲谈`, 'talk');
-  addLog(state, 'story', `你与${npc.name}交谈片刻，彼此多了几分了解。`);
-  return { ok: true, message: `与${npc.name}交谈，好感 ${diff >= 0 ? '+' : ''}${diff}。` };
+  markInteraction(state, npc, prefix + '与' + npc.name + '闲谈', 'talk');
+  addLog(state, 'story', prefix || `你与${npc.name}交谈片刻，彼此多了几分了解。`);
+  return { ok: true, message: prefix + `与${npc.name}交谈，好感 ${diff >= 0 ? '+' : ''}${diff}。` };
 }
 
 export function giftToNpc(state, npc, itemId) {

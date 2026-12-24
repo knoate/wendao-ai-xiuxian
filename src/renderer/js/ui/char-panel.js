@@ -606,11 +606,15 @@ export function renderCharPanel(container, state, handlers = {}) {
           el(
             'div',
             { class: 'char-sub' },
-            `${realmTitle(player)}${player.mortal ? '' : `（${realmPercent}%）`} · ${
-              rootTitle(player)
-            } · ${bg?.name || '散修'}`
+            el('strong', { class: 'char-realm' }, realmTitle(player)),
+            `${rootTitle(player)} · ${bg?.name || '散修'}`
           )
         )
+      ),
+      player.mortal ? null : el('div', { class: 'realm-progress' },
+        el('span', {}, '境界进度'),
+        el('progress', { max: 100, value: realmPercent, 'aria-label': '境界进度' }),
+        el('b', {}, `${realmPercent}%`)
       ),
       el(
         'div',

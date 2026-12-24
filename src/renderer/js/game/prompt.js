@@ -1,3 +1,4 @@
+import { DESIGN_HINT } from './skill-design.js';
 import {
   ITEMS,
   ITEM_SLOTS,
@@ -141,12 +142,13 @@ const SKILL_RULES = [
   '【技能协议】主角通过传承、藏经阁研读玉简、师授指点、闭关顿悟，或反复练习并成功施展一门有名字的术法时，视为习得，必须在当回合授予；每回合最多一个，不得覆盖已有功法或技能。',
   '授予时在 <state> 中加入（无授予则省略）：',
   '"skillDefs":[{"kind":"active|passive|art","name":"不超过16字","element":"metal|fire|water|wood|thunder|ice|wind|earth|dark|light","desc":"一句描述"}]',
+  DESIGN_HINT,
   `主动技能可另加 "visual":"特效id" 指定专属像素演出（可选）：${skillVisualHint()}。未指定时按属性与名称自动匹配。`,
   '主动技能（kind=active）另加："cost":5-30,"power":8-40,"effect":{"preset":"burst|slash|bloom|beam|storm|shield","projectile":"orb|blade|bolt|none","color":"#RRGGBB"}；护体、增益类辅助技能 preset 用 shield。',
   '威力与消耗要匹配：cost 至少约为 power 的四成（如 power 20 至少 cost 8，power 35 至少 cost 14）；不要写低耗高威的术法，系统会把消耗抬到下限。',
   'element 必须与名称、描述一致：含火/焰/焚写 fire，冰/霜写 ice，雷/电写 thunder，剑/木/藤写 wood，水/潮写 water，土/岩写 earth，金/锋写 metal，风/羽写 wind，魔/血/幽写 dark；名称指向明确时系统按名称纠正。',
   '主动技能可另加 "cooldown":0-3：小术法 0，中等术法 1，高威力、群攻与护体术法 2，极少数大招 3；未填由系统按威力与用途自动推导。',
-  '主动技能可另加 "target":"single|all"：群攻、横扫、范围术法写 all，power 取单体威力的六至七成；普通术法可省略或写 single。',
+  '主动技能可另加 "target":"single|all"：群攻、横扫、范围术法写 all，power 按单体填写，游戏按目标数衰减；普通术法可省略或写 single。',
   '被动技能（kind=passive）与功法（kind=art）另加："passive":{"atk":1-10,"def":1-10,"hp":10-80,"spirit":5-60,"agi":1-5}，至少一项，不要填 cost/power/effect。',
   '被动加成要克制：单门被动最多两项、功法最多三项，不要五维全加；系统会按预算压缩超出部分，写得多反而每项都被削。',
   '功法与被动来自传承、闭关、顿悟、历练、体悟、血脉觉醒；有名字的攻击或辅助术法来自玉简、秘籍、师授、反复练习成功。',
@@ -580,10 +582,10 @@ export function buildMessages({
   if (lastHistory?.kind === 'battle') {
     messages.push({
       role: 'system',
-      content: `【斗法结算锚点】上一场斗法已由系统判定并写入剧情：${String(lastHistory.content).slice(
+      content: `【斗法结算锚点】上一场斗法已由系统判定并写入剧情：${String(lastHistory.battleReport?.facts || lastHistory.content).slice(
         0,
         260
-      )}。本回合必须以此为准：不得改写胜负，不得复活已倒下的敌人，不得让已消耗的气血、灵力、丹药或已失去的物品复原，也不得凭空出现未获得的战利品；若对手仍存活或又有敌人赶到，必须重新输出 encounter 交给系统结算。`
+      )}。本回合必须以此为准：不得改写胜负，不得重复发放战利品或再扣损失，不得把已认主的灵兽当作敌人，不得将落败等同于死亡，不得让已消耗的气血、灵力、丹药或已失去的物品复原，也不得凭空出现未获得的战利品；若对手仍存活或又有敌人赶到，必须重新输出 encounter 交给系统结算。`
     });
   }
   messages.push({

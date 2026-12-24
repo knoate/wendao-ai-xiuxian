@@ -64,7 +64,7 @@ export const SKILL_VISUAL_IDS = Object.keys(SKILL_VISUALS);
 /** 校验 AI 给出的演出模组 id；未知 id 返回空字符串。 */
 export function normalizeSkillVisual(value) {
   const id = String(value || '').trim();
-  return SKILL_VISUALS[id] ? id : '';
+  return Object.hasOwn(SKILL_VISUALS, id) ? id : '';
 }
 
 export function skillVisualLabel(id) {

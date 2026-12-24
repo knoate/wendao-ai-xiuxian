@@ -306,3 +306,58 @@
     letter-spacing: 0.02em;
   }
 }
+
+:is(button, input, select, textarea, [tabindex]):focus-visible {
+  outline: 2px solid var(--jade);
+  outline-offset: -2px;
+}
+
+#right-tabs button.active {
+  color: var(--gold-strong);
+  background: linear-gradient(transparent, #c9a96a24);
+  border-bottom-color: var(--gold);
+}
+
+#scene-location {
+  color: var(--jade);
+  font-weight: 600;
+}
+
+.quick-actions:empty {
+  display: none;
+}
+
+.input-row {
+  align-items: stretch;
+}
+
+#action-input {
+  min-width: 0;
+  field-sizing: content;
+  background: #100f0ccc;
+  border: 1px solid var(--border-2);
+  border-radius: 10px;
+  font-size: 16px;
+  caret-color: var(--gold-strong);
+}
+
+#action-input:focus {
+  border-color: var(--gold);
+  outline: none;
+  box-shadow: 0 0 0 3px #c9a96a1f;
+}
+
+.input-row button {
+  border-radius: 10px;
+  align-self: flex-end;
+  min-height: 58px;
+}
+
+#composer-hint {
+  font-size: 12px;
+  opacity: 1;
+}
+
+#composer-hint:not(.warn) {
+  color: #b6aa99;
+}

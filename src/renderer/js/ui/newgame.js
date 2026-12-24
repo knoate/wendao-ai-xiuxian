@@ -1200,6 +1200,24 @@ export function openNewGame({
     legacyWrap
   );
 
+  const chapters = el('nav', { class: 'creation-nav', 'aria-label': '创建角色分段导航' });
+  const identity = body.firstElementChild;
+  const titles = [...body.querySelectorAll(':scope > .form-title, :scope > .form-title-row > .form-title')];
+  for (const target of [identity, ...titles]) {
+    const label = target === identity ? '道号' : target.textContent;
+    chapters.append(el('button', {
+      type: 'button',
+      onclick: () => target.scrollIntoView({ block: 'start' })
+    }, label));
+  }
+  body.prepend(
+    el('div', { class: 'creation-banner' },
+      el('strong', {}, '一念入道'),
+      el('span', {}, '取道号，择灵根，定此生机缘。')
+    ),
+    chapters
+  );
+
   const footer = el(
     'div',
     { class: 'modal-actions' },

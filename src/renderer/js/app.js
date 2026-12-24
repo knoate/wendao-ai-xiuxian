@@ -1,4 +1,5 @@
 import { $, $$, el, clear } from './util/dom.js';
+import { battleReport, followUps, storyMessages, requestBattleStory, storyStillCurrent } from './game/battle-story.js';
 import { uid } from './util/id.js';
 import { extractSpeakerNames } from './util/dialogue.js';
 import { getApi } from './core/api.js';
@@ -31,6 +32,8 @@ import {
   clearNarrative,
   appendBubble,
   appendAssistantCard,
+  appendBattleCard,
+  updateBattleCard,
   appendSystem,
   startStream,
   updateStream,
@@ -223,6 +226,20 @@ async function boot() {
 }
 
 function bindEvents() {
+  const readingToggle = $('#reading-toggle');
+  readingToggle.addEventListener('click', () => {
+    const story = $('#narrative');
+    const atEnd = story.scrollHeight - story.scrollTop - story.clientHeight < 32;
+    const top = story.getBoundingClientRect().top;
+    const anchor = [...story.children].find(node => node.getBoundingClientRect().bottom > top);
+    const offset = anchor?.getBoundingClientRect().top;
+    const active = $('.workspace').classList.toggle('reading-only');
+    readingToggle.setAttribute('aria-pressed', String(active));
+    readingToggle.textContent = active ? '退出静读' : '静读';
+    readingToggle.title = active ? '展开两侧面板' : '收起两侧面板';
+    if (atEnd) story.scrollTop = story.scrollHeight;
+    else if (anchor) story.scrollTop += anchor.getBoundingClientRect().top - offset;
+  });
   window.addEventListener('wendao:open-arts', () => openArtsDialog());
   const openers = {
     newgame: openNewGameDialog,
@@ -250,17 +267,18 @@ function bindEvents() {
     switchRightTab(button.dataset.tab);
   });
 
-  document.addEventListener('keydown', (event) => {    if (isModalOpen()) return;
+  document.addEventListener('keydown', (event) => {
+    if (isModalOpen() || event.isComposing || event.keyCode === 229) return;
     const target = event.target;
     const tag = target?.tagName?.toLowerCase();
-    if (['input', 'textarea', 'select'].includes(tag) || target?.isContentEditable) return;
+    if (target !== input && (['input', 'textarea', 'select'].includes(tag) || target?.isContentEditable)) return;
     const mod = event.ctrlKey || event.metaKey;
     if (mod && event.key.toLowerCase() === 's') {
       event.preventDefault();
-      void manualSave();
+      if (!event.repeat) void manualSave();
       return;
     }
-    if (mod || event.altKey) return;
+    if (target === input || mod || event.altKey) return;
     const key = event.key.toLowerCase();
     if (key === 'm') {
       event.preventDefault();
@@ -297,9 +315,10 @@ function bindEvents() {
 
   const input = $('#action-input');
   input.addEventListener('keydown', (event) => {
+    if (event.isComposing || event.keyCode === 229) return;
     if (event.key === 'Enter' && !event.shiftKey) {
       event.preventDefault();
-      sendAction(input.value);
+      if (!event.repeat) sendAction(input.value);
     }
   });
 }
@@ -563,7 +582,7 @@ function renderNarrativeFromState() {
     if (message.role === 'assistant') {
       const isLast = index === messages.length - 1;
       const parsed = extractChoices(message.content);
-      const bubble = appendAssistantCard(parsed.body);
+      const bubble = message.battleReport ? appendBattleCard(message) : appendAssistantCard(parsed.body);
       restoreIllustration(state, message, bubble);
       attachIllustrationAction(bubble, () => reillustrateTurn(state, message, bubble));
       if (isLast) {
@@ -590,7 +609,7 @@ function renderNarrativeFromState() {
     });
   }
 
-  if (state.flags?.dead) appendSystem('寿元已尽，你的意识沉入无边黑暗……请开启新游戏。', 'error');
+  if (state.flags?.dead) appendSystem(state.flags.deathType === 'battle' ? '你已在斗法中陨落，请开启新游戏。' : '寿元已尽，你的意识沉入无边黑暗……请开启新游戏。', 'error');
   else if (state.flags?.ascended) appendSystem('天门洞开，你已渡劫飞升，此界故事告一段落。', 'info');
   else showChoices(lastChoices, choiceHandlers());
 }
@@ -649,7 +668,7 @@ async function autoGenerateChoices(state, message, story, turn) {
   showChoices([], choiceHandlers());
   setChoicesBusy(true);
   const { choices, error } = await requestChoices(state, story);
-  if (state.turn !== turn) return;
+  if (getState() !== state || state.turn !== turn || state.history.at(-1) !== message) return;
   if (busy) {
     setChoicesBusy(false);
     return;
@@ -684,8 +703,10 @@ async function regenerateChoices() {
     return;
   }
 
+  pendingStories.delete(lastAssistant);
   setChoicesBusy(true);
   const { choices, error } = await requestChoices(state, lastAssistant.content || '');
+  if (getState() !== state || state.history.at(-1) !== lastAssistant || busy) return;
   setChoicesBusy(false);
   if (!choices.length) {
     if (!settings?.hasKey) openSettingsDialog();
@@ -2001,7 +2022,6 @@ function openDungeonDialog() {
     saveNow(state).catch((error) => toast(`存档失败：${error.message}`, 'error'));
   }
 
-  let battleWon = false;
   openDungeon({
     state,
     onChanged: () => {
@@ -2009,22 +2029,18 @@ function openDungeonDialog() {
       saveNow(state).catch((error) => toast(`存档失败：${error.message}`, 'error'));
       void maybeTriggerEnding(state);
     },
-    onBattle: (encounter, done) => {
-      battleWon = false;
+    onBattle: (encounter, settleNode) => {
+      let resumeDungeon;
       openBattle({
         state,
         encounter,
-        onFinished: (result) => {
-          recordBattleOutcome(state, result);
-          battleWon = result.winner === 'player';
+        onFinished: (result, battle) => {
+          resumeDungeon = settleNode(result.winner === 'player');
+          if (state.flags.dead) result.narrative = '你在秘境守关者手下陨落，仙途止步于此。';
+          recordBattleOutcome(state, result, battle);
         },
-        onClosed: () => done(battleWon),
-        onChanged: (finished) => {
-          renderAll();
-          if (finished) {
-            saveNow(state).catch((error) => toast(`存档失败：${error.message}`, 'error'));
-          }
-        }
+        onClosed: () => resumeDungeon?.(),
+        onChanged: () => renderAll()
       });
     }
   });
@@ -2039,13 +2055,8 @@ function openBattleDialog() {
   }
   openBattle({
     state,
-    onFinished: (result) => recordBattleOutcome(state, result),
-    onChanged: (finished) => {
-      renderAll();
-      if (finished) {
-        saveNow(state).catch((error) => toast(`存档失败：${error.message}`, 'error'));
-      }
-    }
+    onFinished: (result, battle) => recordBattleOutcome(state, result, battle),
+    onChanged: () => renderAll()
   });
 }
 
@@ -2064,47 +2075,77 @@ function startEncounterBattle(encounter) {
   openBattle({
     state,
     encounter: enriched,
-    onFinished: (result) => recordBattleOutcome(state, result),
-    onChanged: (finished) => {
-      renderAll();
-      if (finished) {
-        saveNow(state).catch((error) => toast(`存档失败：${error.message}`, 'error'));
-      }
-    }
+    onFinished: (result, battle) => recordBattleOutcome(state, result, battle),
+    onChanged: () => renderAll()
   });
 }
 
-function recordBattleOutcome(state, result) {
-  if (!state || !result?.narrative) return;
+const pendingStories = new WeakMap();
+
+function recordBattleOutcome(state, result, battle) {
+  if (!state || !result?.narrative || battle.testMode) return;
   if (result.winner === 'player') {
     state.flags.battlesWon = (Number(state.flags.battlesWon) || 0) + 1;
   }
-  pushHistory(state, 'assistant', result.narrative);
-  const lastMessage = state.history[state.history.length - 1];
-  if (lastMessage) lastMessage.kind = 'battle';
+  const report = battleReport(state, battle, result);
+  pushHistory(state, 'assistant', report.conclusion);
+  const message = state.history.at(-1);
+  const terminal = state.flags.dead || state.flags.ascended;
+  Object.assign(message, { kind: 'battle', battleReport: report, choices: terminal ? [] : followUps(report) });
   clearChoices();
-  appendAssistantCard(result.narrative);
-  if (result.winner === 'fled') {
-    appendSystem('你已脱离战斗，可以继续行动。', 'info');
-  }
-  if (!state.flags?.dead && !state.flags?.ascended) {
-    void autoGenerateChoices(state, lastMessage, result.narrative, state.turn);
-  }
-  addTimeline(state, {
-    kind: 'battle',
-    title:
-      result.winner === 'player'
-        ? '斗法得胜'
-        : result.winner === 'enemy'
-          ? '斗法落败'
-          : '全身而退',
-    text: result.narrative
-  });
+  clearTurnActions();
+  const bubble = appendBattleCard(message);
+  if (!terminal) showChoices(message.choices, choiceHandlers());
+  const entry = addTimeline(state, { kind: 'battle', title: report.title, text: report.facts });
   for (const item of evaluateAchievements(state)) {
     toast(`成就「${item.name}」 +${item.points} 传承点`, 'success', 3600);
   }
   touch(state);
+  void saveAndTellBattle(state, message, bubble, entry, !terminal);
   void maybeTriggerEnding(state);
+}
+
+async function saveAndTellBattle(state, message, bubble, entry, playable) {
+  const turn = state.turn;
+  const seed = state.player.rngSeed;
+  const report = message.battleReport;
+  const enabled = playable && settings?.hasKey && settings.gen?.battleStory !== false;
+  const request = uid('battle-story');
+  const current = () => storyStillCurrent(state, getState(), message, turn, seed) &&
+    !busy && !rewinding &&
+    pendingStories.get(message) === request && bubble?.isConnected && settings?.gen?.battleStory !== false;
+  if (enabled) {
+    pendingStories.set(message, request);
+    updateBattleCard(bubble, report, '正在写斗法纪事…');
+  }
+  try {
+    // 先保存本地结算和可用行动，再等待可选的叙事请求。
+    await saveNow(state);
+    if (!enabled || !current()) return;
+    const messages = storyMessages(state, report, settings.gen?.choicePrompt);
+    const story = await requestBattleStory(getApi().llm, request, messages, report);
+    if (!story || !current()) return;
+
+    const reader = $('#narrative');
+    const atEnd = reader.scrollHeight - reader.scrollTop - reader.clientHeight < 100;
+    report.scene = story.scene;
+    report.aftermath = story.aftermath;
+    message.content = [story.scene, story.aftermath, report.conclusion].join('\n\n');
+    message.choices = story.choices;
+    if (entry) entry.text = (report.facts + ' ' + story.aftermath).slice(0, 200);
+    updateBattleCard(bubble, report);
+    showChoices(message.choices, { ...choiceHandlers(), keepPosition: true });
+    if (atEnd) {
+      reader.scrollTop += bubble.getBoundingClientRect().top - reader.getBoundingClientRect().top - 12;
+    }
+    touch(state);
+    await saveNow(state);
+  } catch (error) {
+    if (getState() === state) toast('斗法纪事保存失败：' + error.message, 'warn');
+  } finally {
+    pendingStories.delete(message);
+    if (bubble?.isConnected) updateBattleCard(bubble, report);
+  }
 }
 
 function checkSectRankUp(state, beforeRank) {
@@ -2393,7 +2434,7 @@ function updateComposerState() {
   if (!state) input.placeholder = '尚未开局……';
   else if (terminal) input.placeholder = '此局已终，请开启新游戏。';
   else if (busy) input.placeholder = '正在推演……';
-  else input.placeholder = '写下你的行动……（Enter 发送，Shift+Enter 换行）';
+  else input.placeholder = '写下你的行动……';
 
   renderComposerHint();
 }
@@ -2401,6 +2442,8 @@ function updateComposerState() {
 function renderComposerHint() {
   const state = getState();
   const hint = $('#composer-hint');
+  hint.classList.remove('warn');
+  hint.removeAttribute('title');
   if (!state) {
     hint.textContent = '尚未开局。';
   } else if (state.flags?.dead) {
@@ -2413,9 +2456,10 @@ function renderComposerHint() {
     hint.textContent = '未配置 API Key：请打开「设置」填写，否则无法生成剧情。';
     hint.classList.add('warn');
   } else {
-    hint.textContent =
-      'Enter 发送 · Shift + Enter 换行 · Ctrl + S 保存 · M 舆图 · B 储物袋 · J 日志 · 每回合自动存档';
-    hint.classList.remove('warn');
+    hint.textContent = window.matchMedia('(pointer: coarse)').matches
+      ? '每回合自动存档'
+      : 'Enter 发送 · Shift + Enter 换行 · Ctrl + S 保存 · 每回合自动存档';
+    hint.title = 'M 舆图 · B 储物袋 · J 日志 · 1–4 选择行动';
   }
 }
 

@@ -54,3 +54,10 @@ coverage/
 # 本地导入的云端源码包与压缩包
 apk/
 *.zip
+
+# 签名与密钥材料，绝不入库
+签名/
+*.7z
+*.jks
+*.keystore
+keystore.properties

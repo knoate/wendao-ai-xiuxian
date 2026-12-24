@@ -1,7 +1,12 @@
+import { controlChance } from './skill-design.js';
+import {
+  prepareTrial, trialDamage, trialIntent, advanceTrial, endTrial, settleChoice, TRIALS
+} from './battle-trials.js';
+import { rememberBattle } from './battle-story.js';
 import { createRng } from '../util/rng.js';
 import { clamp } from '../util/clamp.js';
 import {
-  ITEMS,
+  ITEMS, SCROLLS,
   attackOf,
   defenseOf,
   agilityOf,
@@ -35,7 +40,8 @@ import {
   skillTarget
 } from './skills.js';
 import { npcAffinity, normalizeNpcSkills, npcCombat } from './npcs.js';
-import { healingMultiplier } from './proficiency.js';
+import { companions, natalLevel, relics } from './battle-paths.js';
+import { artPower, healingMultiplier } from './proficiency.js';
 import { dropSkillManual } from './learning.js';
 
 /** AI 在正文结尾用该标记表示“到此为止，接下来交给斗法系统”。 */
@@ -115,6 +121,7 @@ export function trimNarrativeBeforeBattle(text, encounter = null) {
 }
 
 export const STATUS_LABELS = {
+  wet: '潮湿', frozen: '冻结', burn: '灼烧', bind: '缠绕', exposed: '破甲',
   poison: '中毒',
   stun: '眩晕',
   shield: '护盾',
@@ -158,7 +165,7 @@ export function createBattle(state, enemy, extraEnemies = []) {
       text: `${enemy.name}的境界高出你 ${enemyGap} 重，举手投足间带着境界压制。`
     });
   }
-  return {
+  const battle = {
     enemy,
     targets,
     allies,
@@ -178,12 +185,19 @@ export function createBattle(state, enemy, extraEnemies = []) {
     enemyStatus: {},
     skillCooldowns: {},
     enemySkillCooldowns: targets.map(() => ({})),
+    path: 'free',
+    companion: companions(state)[0]?.name || '',
+    companionReady: 0,
+    swordIntent: 0,
+    relicReady: {},
     defending: false,
     talismanUsed: false,
     fleeAttempts: 0,
     charge: null,
     stats: { dealt: 0, taken: 0, maxHit: 0, crits: 0 }
   };
+  prepareTrial(battle);
+  return battle;
 }
 
 /** 记录玩家一方造成的伤害，供战后小结使用。 */
@@ -224,7 +238,8 @@ function enemyCooldownGroup(battle, actor) {
 
 function enemyCooldownRemaining(battle, actor, skill) {
   const name = skill.name || skill.type;
-  const status = enemyCooldownGroup(battle, actor)[name];
+  const index = (battle.targets || [battle.enemy]).indexOf(actor);
+  const status = battle.enemySkillCooldowns?.[index]?.[name];
   return Math.max(0, Math.round(Number(status?.turns ?? status) || 0));
 }
 
@@ -277,7 +292,130 @@ function statusOf(battle, target) {
   return target.status;
 }
 
+function readStatus(battle, target) {
+  return (target === battle.enemy ? battle.enemyStatus : target.status) || {};
+}
+
+export function battleCost(player, skill) {
+  const cost = Number(skill?.active?.cost) || 0;
+  return rootSkillMultiplier(player, skill?.element) > 1 ? Math.round(cost * 0.9) : cost;
+}
+
+// 每名敌人独立抽取本轮意图。读取意图不移动公平骰池，也不改变战斗状态。
+export function enemyIntent(battle, actor) {
+  if (readStatus(battle, actor).stun?.turns > 0) return { label: '眩晕 · 无法行动' };
+  const index = (battle.targets || [battle.enemy]).indexOf(actor);
+  const rng = createRng((battle.seed + Math.imul(battle.turn + 1, 2654435761) + index * 7919) >>> 0);
+  const skill = trialIntent(battle, actor) || chooseEnemySkill(battle, rng, actor);
+  if (!skill) return { label: '近身攻击' };
+  const type = { boat: '袭舟', burst: '自爆', attack: '强攻', heal: '疗伤', shield: '结盾', enrage: '聚气', poison: '施毒', stun: '震慑' };
+  return { skill, label: [type[skill.type] || '施法', skill.name].filter(Boolean).join(' · ') };
+}
+
+export const INTERRUPT_COST = 6;
+export function interruptBlock(battle, actor) {
+  if (!actor || !enemyIntent(battle, actor).skill) return '仅可打断施法';
+  if (battle.turn < battle.interruptReady) return '调息 ' + (battle.interruptReady - battle.turn) + ' 回合';
+  return battle.playerSpirit < interruptCost(battle) ? '灵力不足' : '';
+}
+
+export function interruptCost(battle) {
+  return battle.path === 'soul' ? 3 : INTERRUPT_COST;
+}
+
+// 仅从实装栏、背包和演武样品生成指令。按钮和回合结算都查此表。
+export function battleTools(state, battle, target) {
+  const tools = relics(state, battle);
+  for (const [id, scroll] of Object.entries(SCROLLS)) {
+    const qty = countItem(state, id);
+    if (qty || battle.testMode) tools.push({ ...scroll, id, qty, cost: 0, scroll: true });
+  }
+  return tools.map(tool => {
+    const key = tool.slot || tool.id;
+    const scale = tool.scroll && battle.path === 'rune' ? 1.35 : 1;
+    const skill = tool.element ? {
+      element: tool.element, active: { power: tool.power }, source: tool.scroll ? 'scroll' : 'relic'
+    } : null;
+    const value = Math.max(1, Math.round(battle.playerMaxHp * (tool.ward || tool.heal || 0) * scale));
+    let blocked = '';
+    if (tool.wait) blocked = '充能 ' + tool.wait + ' 回合';
+    else if (battle.playerSpirit < tool.cost) blocked = '灵力不足';
+    else if (tool.heal && battle.playerHp >= battle.playerMaxHp) blocked = '气血已满';
+    else if (tool.seal && !enemyIntent(battle, target).skill) blocked = '敌方未施法';
+    let effect = '封住本轮施法';
+    if (skill) {
+      const p = previewStrike(state, battle, target, skill);
+      effect = [p.min + '–' + p.max + ' 伤害', p.reaction || p.mark].filter(Boolean).join(' · ');
+    } else if (tool.ward) effect = '护盾 +' + value;
+    else if (tool.heal) effect = '气血 +' + Math.min(value, battle.playerMaxHp - battle.playerHp);
+    return { ...tool, key, blocked, effect, skill, value };
+  });
+}
+
+function grantWard(battle, events, source, value, turns = 1) {
+  const old = battle.playerStatus.shield;
+  battle.playerStatus.shield = {
+    turns: Math.max(turns, old?.turns || 0),
+    value: Math.max(value, old?.value || 0)
+  };
+  events.push({ kind: 'good', target: 'player', status: 'shield', reaction: source,
+    text: source + '护体，护盾值 ' + battle.playerStatus.shield.value + '。' });
+}
+
+function useTool(state, battle, tool, target, rng, events, plans, spread) {
+  if (tool.scroll) {
+    if (!battle.testMode) removeItem(state, tool.id, 1);
+    if (battle.path === 'rune') battle.playerSpirit = Math.min(battle.playerMaxSpirit, battle.playerSpirit + 4);
+  } else {
+    battle.playerSpirit -= tool.cost;
+    battle.relicReady[tool.slot] = battle.turn + 4;
+    if (tool.slot === 'natal' && !battle.testMode) battle.natalUsed = tool.id;
+  }
+  if (tool.ward) grantWard(battle, events, tool.name, tool.value, 3);
+  else if (tool.heal) {
+    const heal = Math.min(tool.value, battle.playerMaxHp - battle.playerHp);
+    battle.playerHp += heal;
+    events.push({ kind: 'good', target: 'player', heal, reaction: tool.name,
+      text: '催动' + tool.name + '，恢复 ' + heal + ' 点气血。' });
+  } else if (tool.seal) {
+    plans.delete(target);
+    events.push({ kind: 'good', reaction: '封禁', text: tool.name + '封住了' + target.name + '的施法。' });
+  } else {
+    const charge = battle.charge;
+    battle.charge = null;
+    const hit = strike(state, battle, target, tool.skill, charge, rng, { level: 'success' }, events, spread);
+    events.push({ kind: 'player', target: 'enemy', skill: tool.name, element: tool.element,
+      damage: hit.damage, absorbed: hit.absorbed, charged: Boolean(charge),
+      text: tool.name + '击中' + target.name + '，造成 ' + hit.damage + ' 点伤害。' });
+  }
+}
+
+function coordinate(state, battle, focus, events) {
+  const unit = companions(state, battle.testMode).find(b => b.name === battle.companion);
+  if (!unit || battle.turn < battle.companionReady) return;
+  const puppet = unit.kind === 'puppet';
+  const factor = 1 + 0.08 * artPower(state, puppet ? 'puppet' : 'beast');
+  if (puppet) {
+    grantWard(battle, events, unit.name, Math.round(battle.playerMaxHp * 0.12 * factor));
+  } else {
+    if (!events.some(e => e.kind === 'player' && e.damage > 0) || !focus?.hp) return;
+    const power = attackOf(state.player, state) * 0.55 * factor;
+    const hit = dealTargetDamage(battle, focus, damageThrough(power, focus.def, 0, focus.realm));
+    trackHit(battle, hit);
+    events.push({ kind: 'ally', target: 'enemy', damage: hit.damage, reaction: '合击',
+      text: unit.name + '趁势追击' + focus.name + '，造成 ' + hit.damage + ' 点伤害。' });
+  }
+  battle.companionReady = battle.turn + (battle.path === 'beast' ? 2 : 3);
+}
+
 export function battleAction(state, battle, actionId, skillNameOverride, itemId, targetName) {
+  const round = battle.turn + 1;
+  const result = resolveAction(state, battle, actionId, skillNameOverride, itemId, targetName);
+  for (const event of result.events) battle.log.push({ ...event, round });
+  return result;
+}
+
+function resolveAction(state, battle, actionId, skillNameOverride, itemId, targetName) {
   if (battle.over) return { events: [] };
 
   const player = state.player;
@@ -285,6 +423,14 @@ export function battleAction(state, battle, actionId, skillNameOverride, itemId,
   const chosenTarget = targetName
     ? (battle.targets || [battle.enemy]).find((target) => target?.name === targetName && target.hp > 0)
     : null;
+  const plans = new Map(livingTargets(battle).map(actor => [actor, enemyIntent(battle, actor).skill]));
+  const focus = chosenTarget || activeTarget(battle);
+  const tool = actionId === 'tool' && focus
+    ? battleTools(state, battle, focus).find(entry => entry.key === itemId) : null;
+  if (actionId === 'tool' && (!tool || tool.blocked || (targetName && !chosenTarget))) return { events: [] };
+  if (actionId === 'interrupt' && !battle.playerStatus?.stun?.turns && interruptBlock(battle, focus)) {
+    return { events: [] };
+  }
   const events = [];
   const rng = createRng((battle.seed + battle.rngCount * 2654435761) >>> 0);
   battle.rngCount += 1;
@@ -292,6 +438,7 @@ export function battleAction(state, battle, actionId, skillNameOverride, itemId,
   if (!battle.enemyStatus) battle.enemyStatus = {};
 
   const atk = attackOf(player, state);
+  const spreadBurn = [];
   const mAtk = magicAttackOf(player, state);
   const def = defenseOf(player, state);
   const stunned = Number(battle.playerStatus.stun?.turns) > 0;
@@ -308,6 +455,13 @@ export function battleAction(state, battle, actionId, skillNameOverride, itemId,
       target: 'player',
       status: 'stun'
     });
+  } else if (actionId === 'interrupt') {
+    battle.playerSpirit -= interruptCost(battle);
+    battle.interruptReady = battle.turn + (battle.path === 'soul' ? 2 : 3);
+    plans.delete(focus);
+    events.push({ kind: 'good', reaction: '截脉', text: '你耗费 ' + interruptCost(battle) + ' 点灵力，打断了' + focus.name + '的施法。' });
+  } else if (tool) {
+    useTool(state, battle, tool, focus, rng, events, plans, spreadBurn);
   } else if (actionId === 'item') {
     useBattleItem(state, battle, itemId, events);
   } else if (actionId === 'flee') {
@@ -331,6 +485,7 @@ export function battleAction(state, battle, actionId, skillNameOverride, itemId,
     });
   } else if (actionId === 'defend') {
     battle.defending = true;
+    if (battle.path === 'body') grantWard(battle, events, '金身', Math.ceil(battle.playerMaxHp * 0.1));
     battle.playerSpirit = Math.min(battle.playerMaxSpirit, battle.playerSpirit + 8);
     events.push({ kind: 'system', text: '你收敛气息凝神守御，本回合所受伤害减半，灵力 +8。', target: 'player', guard: true });
   } else if (actionId === 'charge') {
@@ -367,14 +522,21 @@ export function battleAction(state, battle, actionId, skillNameOverride, itemId,
         kind: 'bad',
         text: `「${skillName}」尚在调息，还需 ${cooldownRemaining(battle, skillName)} 回合。`
       });
-    } else if (battle.playerSpirit < skill.active.cost) {
+    } else if (battle.playerSpirit < battleCost(player, skill)) {
       events.push({ kind: 'bad', text: `灵力不足，无法催动「${skillName}」。` });
       battle.playerSpirit = Math.min(battle.playerMaxSpirit, battle.playerSpirit + 2);
     } else {
-      battle.playerSpirit -= skill.active.cost;
+      battle.playerSpirit -= battleCost(player, skill);
       if (!battle.skillCooldowns) battle.skillCooldowns = {};
       startCooldown(battle.skillCooldowns, skillName, skill);
-      if (skillRole(skill) === 'support') {
+      if (isRestoration(skill)) {
+        const { heal } = previewStrike(state, battle, null, skill);
+        const cleansed = skill.mechanic === 'cleanse' && battle.playerStatus.poison;
+        if (cleansed) delete battle.playerStatus.poison;
+        battle.playerHp += heal;
+        events.push({ kind: 'good', target: 'player', skill: skillName, heal,
+          text: '你催动「' + skillName + '」，' + (cleansed ? '毒性消散，' : '') + '恢复 ' + heal + ' 点气血。' });
+      } else if (skillRole(skill) === 'support') {
         const growth = skillGrowthMultiplier(battle.playerRealm);
         const value = Math.max(1, Math.round(skill.active.power * growth));
         const turns = 3;
@@ -403,14 +565,10 @@ export function battleAction(state, battle, actionId, skillNameOverride, itemId,
           skill: skillName
         });
         const charge = battle.charge;
+        const split = targets.length > 1;
         if (charge) battle.charge = null;
         const growth = skillGrowthMultiplier(battle.playerRealm);
         for (const target of targets) {
-          const affinity = rootSkillMultiplier(player, skill.element);
-          const counter = elementMult(skill.element, target.element);
-          // 多个目标时每个目标约承受七成；只有一个目标时不衰减
-          const spread = targets.length > 1 ? 0.7 : 1;
-          const power = Number(skill.active.power) || 0;
           const check = attackCheck(battle, {
             title: `术法·${skillName}`,
             action: skillName,
@@ -431,19 +589,7 @@ export function battleAction(state, battle, actionId, skillNameOverride, itemId,
             });
             continue;
           }
-          const base = mAtk * (1 + power / 100) * affinity * counter * spread * growth;
-          let raw = Math.round(
-            damageThrough(
-              base,
-              target.mDef ?? target.def,
-              player.combat?.penMagic,
-              target.realm,
-              rng.float(0.85, 1.15)
-            ) * CHECK_DAMAGE[check.level]
-          );
-          if (charge) raw = Math.round(raw * charge.mult);
-          const dealt = dealTargetDamage(battle, target, raw);
-          trackHit(battle, dealt, check);
+          const { affinity, counter, ...dealt } = strike(state, battle, target, skill, charge, rng, check, events, spreadBurn, split);
           events.push({
             kind: 'player',
             text: `「${skillName}」扫过${target.name}，造成 ${dealt.damage} 点伤害${
@@ -453,6 +599,7 @@ export function battleAction(state, battle, actionId, skillNameOverride, itemId,
             }。`,
             target: 'enemy',
             groupTarget: target.name,
+            segments: dealt.segments,
             damage: dealt.damage,
             absorbed: dealt.absorbed,
             skill: skillName,
@@ -478,23 +625,7 @@ export function battleAction(state, battle, actionId, skillNameOverride, itemId,
             defense: target.mDef ?? target.def
           });
           if (check.success) {
-            const affinity = rootSkillMultiplier(player, skill.element);
-            const counter = elementMult(skill.element, target.element);
-            const power = Number(skill.active.power) || 0;
-            const base = mAtk * (1 + power / 100) * affinity * counter * growth;
-            let raw = Math.round(
-              damageThrough(
-                base,
-                target.mDef ?? target.def,
-                player.combat?.penMagic,
-                target.realm,
-                rng.float(0.85, 1.15)
-              ) * CHECK_DAMAGE[check.level]
-            );
-            if (charge) raw = Math.round(raw * charge.mult);
-            const dealt = dealTargetDamage(battle, target, raw);
-            trackHit(battle, dealt, check);
-            check.damage = dealt.damage;
+            const { affinity, counter, ...dealt } = strike(state, battle, target, skill, charge, rng, check, events, spreadBurn);
             events.push({
               kind: 'player',
               text: `你催动「${skillName}」，命中${target.name}（判定 ${check.label}），造成 ${
@@ -506,6 +637,7 @@ export function battleAction(state, battle, actionId, skillNameOverride, itemId,
               }。`,
               target: 'enemy',
               damage: dealt.damage,
+              segments: dealt.segments,
               absorbed: dealt.absorbed,
               skill: skillName,
               affinity,
@@ -535,17 +667,34 @@ export function battleAction(state, battle, actionId, skillNameOverride, itemId,
     if (target) playerAttack(state, battle, rng, events, atk, target);
   }
 
+  // 群攻全部结算后才传播灼烧，防止同一次风法连锁引爆。
+  for (const source of spreadBurn) {
+    for (const other of livingTargets(battle)) {
+      if (other === source.target) continue;
+      const status = statusOf(battle, other);
+      status.burn = { turns: 2, value: Math.max(status.burn?.value || 0, source.value) };
+    }
+  }
+  if (!battle.over && livingTargets(battle).length) {
+    if (battle.path === 'array' && battle.turn % 3 === 0) {
+      grantWard(battle, events, '护身阵', Math.ceil(battle.playerMaxHp * 0.12));
+    }
+    coordinate(state, battle, focus, events);
+  }
   if (!battle.over) allyAssist(battle, rng, events);
 
-  if (livingTargets(battle).length === 0) {
+  const guarding = battle.defending;
+  if (battle.mode === 'ambush' && enemy.hp <= 0) {
+    endTrial(battle, events, 'player', '首领倒下，余众溃散，你已突围。');
+  } else if (livingTargets(battle).length === 0) {
     battle.over = true;
     battle.winner = 'player';
     events.push({
       kind: 'good',
       text:
         (battle.targets?.length || 1) > 1
-          ? '场中群敌尽数倒下。'
-          : `${enemy.name}轰然倒地，再无声息。`
+          ? '场中群敌已无力再战。'
+          : `${enemy.name}已无力再战。`
     });
   } else if (!battle.over) {
     // 存活敌人逐个出手；守御对本回合所有来袭都减半
@@ -553,25 +702,33 @@ export function battleAction(state, battle, actionId, skillNameOverride, itemId,
     battle.defending = false;
     for (const actor of livingTargets(battle)) {
       if (battle.over) break;
-      enemyTurn(state, battle, rng, events, def, actor, wasDefending);
+      if (plans.has(actor)) enemyTurn(state, battle, rng, events, def, actor, wasDefending, plans.get(actor));
     }
   }
 
+  if (!battle.over && battle.mode === 'ordeal') {
+    trialHit(state, battle, events, '劫雷', 0.18 + 0.08 * battle.turn, guarding);
+  }
   if (!battle.over) {
     tickStatuses(state, battle, events);
     tickCooldowns(battle);
   }
 
   battle.turn += 1;
+  if (!battle.over && battle.mode === 'ambush' && enemy.hp <= 0) {
+    endTrial(battle, events, 'player', '首领倒下，余众溃散，你已突围。');
+  }
+  if (!battle.over) advanceTrial(battle, events);
   if (!battle.over && !battle.testMode && battle.turn >= 30) {
     const playerRatio = battle.playerHp / battle.playerMaxHp;
     const enemyRatio = enemy.hp / enemy.maxHp;
     battle.over = true;
-    battle.winner = playerRatio >= enemyRatio ? 'player' : 'enemy';
+    battle.winner = !battle.mode && !battle.boss && playerRatio >= enemyRatio ? 'player' : 'enemy';
     battle.equalTurns = true;
     events.push({ kind: 'system', text: '鏖战三十回合，双方气力将尽，各自退开。' });
   }
 
+  if (battle.mode === 'spar') battle.playerHp = Math.max(1, battle.playerHp);
   syncPlayer(state, battle);
   return { events, over: battle.over, winner: battle.winner };
 }
@@ -586,7 +743,7 @@ function useBattleItem(state, battle, itemId, events) {
     events.push({ kind: 'bad', text: `你身上没有${def.name}。` });
     return;
   }
-  const boost = healingMultiplier(state);
+  const boost = healingMultiplier(state) * (battle.path === 'pill' ? 1.35 : 1);
   const baseHeal = Number(def.effect?.heal ?? (def.type === 'heal' ? def.value : 0));
   const baseSpirit = Number(def.effect?.spirit ?? (def.type === 'spirit' ? def.value : 0));
   const heal = baseHeal > 0 ? Math.max(1, Math.round(baseHeal * boost)) : 0;
@@ -684,7 +841,7 @@ function amplifyIncoming(battle, actor, amount) {
   return Math.max(Math.round(amount * factor), floor);
 }
 
-function dealTargetDamage(battle, target, raw) {
+function dealTargetDamage(battle, target, raw, hits = 1) {
   if (!target) return { damage: 0, absorbed: 0 };
   const amount = suppressOutgoing(battle, target, Math.max(1, Math.round(raw)));
   const shield = target === battle.enemy ? battle.enemyStatus?.shield : target.status?.shield;
@@ -698,6 +855,18 @@ function dealTargetDamage(battle, target, raw) {
       if (target === battle.enemy) delete battle.enemyStatus.shield;
       else if (target.status) delete target.status.shield;
     }
+  }
+  damage = trialDamage(battle, target, damage);
+  // 每个目标只结算一次防御、护盾和试炼上限，余数依次分给前几段。
+  if (hits === 2 || hits === 3) {
+    const segments = [];
+    for (let i = 0; i < hits && target.hp > 0; i++) {
+      const part = Math.min(target.hp, Math.floor(damage / hits) + Number(i < damage % hits));
+      if (part <= 0) break;
+      target.hp -= part;
+      segments.push(part);
+    }
+    return { damage: segments.reduce((sum, part) => sum + part, 0), absorbed, segments };
   }
   target.hp = Math.max(0, target.hp - damage);
   return { damage, absorbed };
@@ -727,6 +896,124 @@ function attackCheck(battle, { title, action, attacker, target, offense, defense
   };
 }
 
+// 预览和实战共用倍率、取整顺序和反应条件。只在命中后写入状态。
+function reactionFor(status, element) {
+  if (!element && status.frozen) return ['碎冰', 1.6, 'frozen'];
+  if (!element && status.exposed) return ['破甲追击', 1.35, 'exposed'];
+  if (element === 'ice' && status.wet) return ['冻结', 1.15, 'wet'];
+  if (element === 'thunder' && status.wet) return ['雷暴', 1.4, 'wet'];
+  if (element === 'fire' && status.poison) return ['毒爆', 1.5, 'poison'];
+  if (element === 'fire' && status.bind) return ['焚藤', 1.35, 'bind'];
+  if (element === 'wind' && status.burn) return ['风助火势', 1.2, 'burn'];
+  return ['', 1];
+}
+
+const MARKS = { water: 'wet', wood: 'bind', metal: 'exposed', fire: 'burn' };
+
+function strikeProfile(state, battle, target, skill, charge, split) {
+  const player = state.player;
+  const element = skill?.element;
+  const status = readStatus(battle, target);
+  const [reaction, bonus, consume] = reactionFor(status, skill ? element || 'neutral' : null);
+  const affinity = rootSkillMultiplier(player, element);
+  const counter = elementMult(element, target.element);
+  const spread = skill && skillTarget(skill) === 'all' && split ? 0.7 : 1;
+  const base = skill
+    ? magicAttackOf(player, state) * (1 + (Number(skill.active.power) || 0) / 100)
+      * affinity * counter * spread * skillGrowthMultiplier(battle.playerRealm)
+    : attackOf(player, state);
+  const defense = skill ? target.mDef ?? target.def : target.def;
+  const pen = skill ? player.combat?.penMagic : player.combat?.penPhys;
+  let pathBonus = 1;
+  if (battle.path === 'sword' && !skill && battle.swordIntent === 2) pathBonus = 1.75;
+  if (battle.path === 'mage' && skill && !skill.source && reaction) pathBonus = 1.25;
+  if (battle.path === 'rune' && skill?.source === 'scroll') pathBonus = 1.35;
+  if (battle.path === 'blood' && !skill?.source && battle.playerHp < battle.playerMaxHp * 0.4) pathBonus = 1.3;
+  const raw = (swing, level = 'success') => {
+    const hit = Math.round(damageThrough(base * bonus * pathBonus, defense, pen, target.realm, swing) * CHECK_DAMAGE[level]);
+    return charge ? Math.round(hit * charge.mult) : hit;
+  };
+  const added = { burn: 'burn', sunder: 'exposed', poison: 'poison' }[skill?.mechanic];
+  const mark = reaction === '冻结' ? 'frozen' : MARKS[element];
+  return { raw, reaction, consume, mark, added, affinity, counter };
+}
+
+function isRestoration(skill) {
+  return skill?.mechanic === 'heal' || skill?.mechanic === 'cleanse';
+}
+
+export function previewStrike(state, battle, target, skill = null) {
+  if (isRestoration(skill)) {
+    const power = skill.active.power * skillGrowthMultiplier(battle.playerRealm);
+    const value = Math.max(1, Math.round(power * (skill.mechanic === 'cleanse' ? 0.7 : 1)));
+    return { heal: Math.max(0, Math.min(value, battle.playerMaxHp - battle.playerHp)) };
+  }
+  if (skill && skillRole(skill) === 'support') {
+    return { shield: Math.max(1, Math.round(skill.active.power * skillGrowthMultiplier(battle.playerRealm))) };
+  }
+  const profile = strikeProfile(state, battle, target, skill, battle.charge, livingTargets(battle).length > 1);
+  const shield = readStatus(battle, target).shield;
+  const net = swing => trialDamage(battle, target, Math.max(0, suppressOutgoing(battle, target, profile.raw(swing))
+    - (shield?.turns > 0 ? shield.value : 0)));
+  const max = net(1.15);
+  return {
+    min: net(0.85), max, counter: profile.counter,
+    reaction: max ? profile.reaction : '', mark: max ? [...new Set([profile.mark, profile.added])].map(key => STATUS_LABELS[key]).filter(Boolean).join('、') || undefined : null
+  };
+}
+
+function strike(state, battle, target, skill, charge, rng, check, events, spread, split = false) {
+  const profile = strikeProfile(state, battle, target, skill, charge, split);
+  const shield = readStatus(battle, target).shield;
+  const beforeHp = target.hp;
+  const dealt = dealTargetDamage(battle, target, profile.raw(rng.float(0.85, 1.15), check.level), skill?.hits);
+  trackHit(battle, dealt, check);
+  check.damage = dealt.damage;
+  if (dealt.absorbed && shield?.value <= 0) {
+    events.push({ kind: 'good', reaction: '破盾', text: target.name + '的护盾破碎。' });
+  }
+  const { reaction, consume, mark } = profile;
+  const status = statusOf(battle, target);
+  if (!dealt.damage) return { ...dealt, affinity: profile.affinity, counter: profile.counter };
+  if (battle.path === 'sword' && !skill) {
+    battle.swordIntent = (battle.swordIntent + 1) % 3;
+    if (!battle.swordIntent) events.push({ kind: 'good', reaction: '剑意爆发', text: '剑意贯虹，此击威力提升七成五。' });
+  }
+  if (battle.path === 'blood' && !skill?.source && battle.playerHp < battle.playerMaxHp * 0.4) {
+    const heal = Math.min(battle.playerMaxHp - battle.playerHp, Math.max(1, Math.round(dealt.damage * 0.1)));
+    battle.playerHp += heal;
+    events.push({ kind: 'good', target: 'player', heal, text: '血煞回流，恢复 ' + heal + ' 点气血。' });
+  }
+  if (skill?.mechanic === 'drain') {
+    const heal = Math.min(battle.playerMaxHp - battle.playerHp, Math.round((beforeHp - target.hp) * 0.2));
+    if (heal > 0) {
+      battle.playerHp += heal;
+      events.push({ kind: 'good', target: 'player', heal, text: '摄取精元，恢复 ' + heal + ' 点气血。' });
+    }
+  }
+  if (consume) delete status[consume];
+  if (reaction) events.push({ kind: 'good', reaction, text: target.name + '触发「' + reaction + '」。' });
+  if (reaction === '风助火势') spread.push({ target, value: Math.max(1, Math.round(dealt.damage * 0.2)) });
+  if (target.hp > 0) {
+    for (const key of new Set([mark, profile.added].filter(Boolean))) {
+      status[key] = key === 'burn' || key === 'poison'
+        ? { turns: 2, value: Math.max(status[key]?.value || 0, 1, Math.round(dealt.damage * 0.15)) }
+        : { turns: 3 };
+      events.push({ kind: 'system', text: target.name + '陷入' + STATUS_LABELS[key] + '。' });
+    }
+    if (reaction === '冻结' || (reaction === '雷暴' && rng.d100() <= 50)) {
+      status.stun = { turns: 1 };
+    } else if (['freeze', 'stun'].includes(skill?.mechanic) && rng.d100() <= controlChance(skill)) {
+      status.stun = { turns: 1 };
+      const frozen = skill.mechanic === 'freeze';
+      if (frozen) status.frozen = { turns: 2 };
+      events.push({ kind: 'good', reaction: frozen ? '冰冻' : '眩晕',
+        text: target.name + (frozen ? '被寒冰封住' : '陷入眩晕') + '，无法行动一次。' });
+    }
+  }
+  return { ...dealt, affinity: profile.affinity, counter: profile.counter };
+}
+
 function playerAttack(state, battle, rng, events, atk, enemy) {
   const player = state.player;
   const check = attackCheck(battle, {
@@ -752,14 +1039,7 @@ function playerAttack(state, battle, rng, events, atk, enemy) {
     });
     return;
   }
-  let raw = Math.round(
-    damageThrough(atk, enemy.def, player.combat?.penPhys, enemy.realm, rng.float(0.85, 1.15)) *
-      CHECK_DAMAGE[check.level]
-  );
-  if (charge) raw = Math.round(raw * charge.mult);
-  const dealt = dealTargetDamage(battle, enemy, raw);
-  trackHit(battle, dealt, check);
-  check.damage = dealt.damage;
+  const dealt = strike(state, battle, enemy, null, charge, rng, check, events, []);
   events.push({
     kind: 'player',
     text: `你欺身而进，攻向${enemy.name}（判定 ${check.label}），造成 ${dealt.damage} 点伤害${
@@ -898,7 +1178,7 @@ function chooseEnemySkill(battle, rng, actor = battle.enemy) {
   const hpRatio = (Number(actor?.hp) || 0) / Math.max(1, Number(actor?.maxHp) || 1);
   const playerRatio =
     (Number(battle.playerHp) || 0) / Math.max(1, Number(battle.playerMaxHp) || 1);
-  const actorStatus = statusOf(battle, actor);
+  const actorStatus = readStatus(battle, actor);
   const playerStatus = battle.playerStatus || {};
   const skills = (actor.skills || []).filter((skill) => {
     if (!skill || !skill.type) return false;
@@ -931,7 +1211,19 @@ function chooseEnemySkill(battle, rng, actor = battle.enemy) {
   return rng.d100() <= chance ? chosen : null;
 }
 
-function enemyTurn(state, battle, rng, events, playerDef, actor = battle.enemy, wasDefending = false) {
+function trialHit(state, battle, events, label, ratio, guarding) {
+  const raw = Math.max(1, Math.round(battle.playerMaxHp * ratio * (guarding ? 0.5 : 1)));
+  const { damage, absorbed } = absorbPlayerShield(battle, raw);
+  battle.playerHp = Math.max(0, battle.playerHp - damage);
+  trackTaken(battle, damage);
+  events.push({ kind: 'bad', target: 'player', damage, absorbed, reaction: label,
+    text: label + '袭来，损失 ' + damage + ' 点气血。' });
+  if (battle.playerHp <= 0 && !tryTalisman(state, battle, events, damage)) {
+    endTrial(battle, events, 'enemy', '你没能挡住' + label + '。');
+  }
+}
+
+function enemyTurn(state, battle, rng, events, playerDef, actor, wasDefending, skill) {
   if (!actor || actor.hp <= 0) return;
   if (Number(statusOf(battle, actor).stun?.turns) > 0) {
     events.push({
@@ -942,7 +1234,19 @@ function enemyTurn(state, battle, rng, events, playerDef, actor = battle.enemy, 
     });
     return;
   }
-  const skill = chooseEnemySkill(battle, rng, actor);
+  if (skill?.type === 'boat') {
+    if (!wasDefending) battle.boat--;
+    events.push({ kind: wasDefending ? 'good' : 'bad', text: wasDefending ? '你挡下了凿舟一击。' : '灵舟受损，舟体 −1。' });
+    if (battle.boat <= 0) endTrial(battle, events, 'enemy', '灵舟倾覆，护送失败。');
+    return;
+  }
+  if (skill?.type === 'burst') {
+    trialHit(state, battle, events, '焚身自爆', 0.55, wasDefending);
+    battle.selfDestructed = true;
+    actor.hp = 0;
+    if (!battle.over && !livingTargets(battle).length) endTrial(battle, events, 'player', '你撑过了自爆。');
+    return;
+  }
   if (skill) {
     castEnemySkill(state, battle, skill, events, playerDef, wasDefending, actor);
     return;
@@ -1166,7 +1470,7 @@ function enemyBasicAttack(state, battle, rng, events, playerDef, wasDefending = 
 }
 
 function tryTalisman(state, battle, events, damage) {
-  if (battle.testMode) return false;
+  if (battle.testMode || battle.mode === 'spar') return false;
   if (battle.talismanUsed || countItem(state, 'talisman') <= 0) return false;
   removeItem(state, 'talisman', 1);
   battle.talismanUsed = true;
@@ -1208,12 +1512,21 @@ function tickStatuses(state, battle, events) {
   }
   for (const target of battle.targets || [battle.enemy]) {
     if (!target || target.hp <= 0) continue;
+    const burn = statusOf(battle, target).burn;
+    if (burn?.turns > 0) {
+      const dealt = dealTargetDamage(battle, target, burn.value);
+      trackHit(battle, dealt);
+      events.push({ kind: 'good', status: 'burn', damage: dealt.damage, target: 'enemy',
+        tickTarget: target.name, text: target.name + '受灼烧，损失 ' + dealt.damage + ' 点气血。' });
+      if (target.hp <= 0) continue;
+    }
     const enemyPoison = statusOf(battle, target).poison;
     if (!enemyPoison || enemyPoison.turns <= 0) continue;
-    const damage = Math.max(1, Math.round(Number(enemyPoison.value) || 1));
+    const damage = trialDamage(battle, target, Math.max(1, Math.round(Number(enemyPoison.value) || 1)));
     target.hp = Math.max(0, target.hp - damage);
     events.push({
       kind: 'good',
+      tickTarget: target.name,
       text: `毒性在${target.name}体内发作，损失 ${damage} 点气血。`,
       target: 'enemy',
       damage,
@@ -1232,7 +1545,7 @@ function tickStatuses(state, battle, events) {
     battle.over = true;
     battle.winner = 'player';
     if ((battle.targets || [battle.enemy]).length > 1) {
-      events.push({ kind: 'good', text: '场中群敌毒发，尽数倒下。' });
+      events.push({ kind: 'good', text: '场中群敌尽数倒下。' });
     }
   }
   decayStatuses(battle.playerStatus, true);
@@ -1282,46 +1595,89 @@ function syncPlayer(state, battle) {
   state.player.spirit = Math.round(battle.playerSpirit);
 }
 
-export function finishBattle(state, battle) {
+export function finishBattle(state, battle, choice = 'normal') {
+  if (battle.settled) return battle.settled;
+  if (!battle.over || battle.testMode) return null;
+  battle.settled = settleBattle(state, battle, choice);
+  rememberBattle(state, battle, battle.settled);
+  return battle.settled;
+}
+
+function settleBattle(state, battle, choice) {
   const enemy = battle.enemy;
   const targets = battle.targets || [enemy];
   battle.skillCooldowns = {};
   battle.enemySkillCooldowns = [];
 
   if (battle.winner === 'player') {
+    const extra = settleChoice(state, battle, choice);
+    const bond = extra && choice === 'bond';
+    const challenge = TRIALS[battle.mode];
+    if (battle.mode === 'ordeal') state.player.heartDemon = Math.max(0, (state.player.heartDemon || 0) - 5);
+    if (battle.mode === 'race') addItem(state, 'beast_core', 1);
     const totalExp = targets.reduce((sum, target) => sum + (Number(target.exp) || 0), 0);
-    const totalStones = targets.reduce((sum, target) => sum + (Number(target.stones) || 0), 0);
+    const rate = !extra ? 1 : ['levy', 'plunder'].includes(choice) ? 1.5 : 0;
+    const totalStones = Math.round(rate * targets.reduce((sum, target) => sum + (Number(target.stones) || 0), 0));
     const events = gainExp(state, totalExp);
     state.player.stones += totalStones;
     const rng = createRng((battle.seed ^ 0x9e3779b9) >>> 0);
-    const manual = dropSkillManual(state, enemy, () => rng.next());
+    const allowDrop = !bond && !['spar', 'escort', 'ordeal'].includes(battle.mode);
+    const manual = allowDrop && dropSkillManual(state, enemy, () => rng.next());
     let drop = manual ? manual.id : null;
-    if (!drop && rng.next() < 0.5) drop = 'beast_core';
-    else if (!drop && rng.next() < 0.5) drop = 'spirit_herb';
+    if (allowDrop && !drop && rng.next() < 0.5) drop = 'beast_core';
+    else if (allowDrop && !drop && rng.next() < 0.5) drop = 'spirit_herb';
     if (drop && !manual) addItem(state, drop, 1);
     const dropName = drop ? getItemDef(state, drop)?.name || ITEMS[drop]?.name || '' : '';
     const names = targets.map((target) => target.name).filter(Boolean);
     const party = names.length > 1;
     const foeText = party ? names.join('、') : enemy.name;
-    const narrative = `你与${foeText}斗法得胜，气机渐平${
+    const detail = battle.mode === 'race' ? '另得一阶妖丹一枚。' : battle.mode === 'ordeal' ? '心魔消退。' : '';
+    const narrative = challenge
+      ? challenge.name + '得胜。' + (battle.trialEnd || extra || '你击退了' + enemy.name + '。') + detail +
+        (dropName ? '另获' + dropName + '。' : '')
+      : `你与${foeText}斗法得胜，气机渐平${
       dropName ? `，并从其身上取得${dropName}。` : '。'
     }`;
-    const summary = party
+    const summary = challenge ? narrative + '修为 +' + totalExp + '，灵石 +' + totalStones + '。' : party
       ? `你击退 ${names.length} 名对手，得修为 ${totalExp}、灵石 ${totalStones}${
           dropName ? `、${dropName}×1` : ''
         }。`
       : `你击败了${foeText}，得修为 ${totalExp}、灵石 ${totalStones}${
           dropName ? `、${dropName}×1` : ''
         }。`;
-    addLog(state, 'battle', summary);
+    let masteryNote = '';
+    if (battle.natalUsed && !battle.testMode && !battle.equalTurns) {
+      const id = battle.natalUsed;
+      const level = natalLevel(state, id);
+      if (level < 10) {
+        state.player.natalMastery = { ...state.player.natalMastery, [id]: level + 1 };
+        masteryNote = getItemDef(state, id).name + '温养至第 ' + (level + 1) + ' 层。';
+        events.push(masteryNote);
+        addLog(state, 'battle', masteryNote);
+      }
+    }
+    addLog(state, 'battle', summary + (challenge ? '' : extra));
     return {
       rewards: { exp: totalExp, stones: totalStones, drop },
+      masteryNote,
       events: [...events, summary],
-      narrative,
+      narrative: challenge ? narrative : narrative + extra,
+      choice: extra ? choice : 'normal',
       winner: 'player'
     };
   }
 
+  if (battle.trialEnd && (battle.winner === 'fled' || battle.boat === 0 || battle.mode === 'spar')) {
+    const narrative = battle.trialEnd;
+    addLog(state, 'battle', narrative);
+    return { winner: battle.winner, narrative, rewards: null, events: [narrative] };
+  }
+  if (battle.mode === 'spar' && battle.winner === 'enemy') {
+    state.player.hp = Math.max(1, battle.playerHp);
+    const narrative = '擂台切磋点到为止，你向同门拱手认输。';
+    addLog(state, 'battle', narrative);
+    return { winner: 'enemy', narrative, rewards: null, events: [narrative] };
+  }
   if (battle.winner === 'enemy') {
     state.player.hp = 1;
     // 败北代价：气血只余一线，慌乱中遗失部分灵石与修为

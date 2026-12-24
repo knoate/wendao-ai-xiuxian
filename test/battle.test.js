@@ -257,22 +257,21 @@ test('群攻技能命中所有木人，单体技能只命中当前目标', () =>
   battle.playerSpirit = 60;
   battle.playerMaxSpirit = 60;
 
+  // 固定命中骰，仅验证选取范围。
+  battle.dice = { pool: Array(32).fill(16), index: 0, draws: 0 };
   const groupResult = battleAction(state, battle, 'skill', '测试流火');
   assert.ok(battle.enemy.hp < 500);
   assert.ok(extra.hp < 500);
   assert.equal(groupResult.events.filter((event) => event.groupTarget).length, 2);
 
+  // 重置靶场时一并清除群攻留下的灼烧，单独验证单体术法的目标范围。
+  assert.ok(extra.status.burn);
+  battle.enemyStatus = {};
+  extra.status = {};
   primary.hp = primary.maxHp;
   extra.hp = extra.maxHp;
   battle.playerSpirit = 60;
   battleAction(state, battle, 'skill', '测试火弹');
-  // 命中率上限为 95%，极小概率落空；多试几次避免随机波动导致误判。
-  for (let attempt = 0; attempt < 8 && primary.hp === primary.maxHp; attempt += 1) {
-    primary.hp = primary.maxHp;
-    extra.hp = extra.maxHp;
-    battle.playerSpirit = 60;
-    battleAction(state, battle, 'skill', '测试火弹');
-  }
   assert.ok(primary.hp < 500);
   assert.equal(extra.hp, 500);
 });

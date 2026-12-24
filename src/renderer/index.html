@@ -15,6 +15,7 @@
     <link rel="stylesheet" href="css/layout.css" />
     <link rel="stylesheet" href="css/components.css" />
     <link rel="stylesheet" href="css/mobile.css" />
+    <link rel="stylesheet" href="css/immersion.css" />
   </head>
   <body>
     <div id="app">
@@ -52,6 +53,7 @@
             <span id="scene-time">—</span>
             <span id="scene-weather">—</span>
             <span id="scene-realm">—</span>
+            <button id="reading-toggle" aria-pressed="false" title="收起两侧面板">静读</button>
           </div>
           <div class="narrative" id="narrative"></div>
           <div class="composer">
@@ -59,8 +61,9 @@
             <div class="input-row">
               <textarea
                 id="action-input"
+                aria-label="本回合行动"
                 rows="2"
-                placeholder="写下你的行动……（Enter 发送，Shift+Enter 换行）"
+                placeholder="写下你的行动……"
               ></textarea>
               <button id="send-btn" class="primary">行 动</button>
               <button id="stop-btn" class="ghost hidden">中止</button>

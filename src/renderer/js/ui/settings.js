@@ -139,6 +139,8 @@ export async function openSettings({ onSaved } = {}) {
   });
   choicePrompt.value = settings.gen?.choicePrompt || '';
 
+  const battleStory = el('input', { type: 'checkbox', id: 'settings-battle-story' });
+  battleStory.checked = settings.gen?.battleStory !== false;
   const summaryCfg = settings.summary || {};
   const summaryEnabled = el('input', { type: 'checkbox', id: 'settings-summary-enabled' });
   summaryEnabled.checked = summaryCfg.enabled !== false;
@@ -1243,6 +1245,7 @@ export async function openSettings({ onSaved } = {}) {
     temperature: Number(temperature.value) || 0.9,
     topP: Number(topP.value) || 1,
     maxTokens: Math.round(Number(maxTokens.value) || 1200),
+    battleStory: battleStory.checked,
     choicePrompt: choicePrompt.value.trim()
   });
 
@@ -1382,6 +1385,7 @@ export async function openSettings({ onSaved } = {}) {
     topP.value = next.gen?.topP ?? 1;
     maxTokens.value = next.gen?.maxTokens ?? 1200;
     choicePrompt.value = next.gen?.choicePrompt || '';
+    battleStory.checked = next.gen?.battleStory !== false;
     summaryEnabled.checked = next.summary?.enabled !== false;
     summaryBase.value = next.summary?.baseURL || '';
     summaryModel.value = next.summary?.model || '';
@@ -1632,6 +1636,8 @@ export async function openSettings({ onSaved } = {}) {
         '用于生成与「重新生成选项」；留空使用默认提示词。输出格式由系统保证，无需在提示词中重复。'
       )
     ),
+    el('label', { class: 'checkbox-field' }, battleStory, 'AI 斗法叙事与战后选项'),
+    el('small', { class: 'field-hint' }, '结算后向叙事模型发送关键战况与少量前情，一次生成战斗描写、余波和行动选项。关闭后使用本地战报和选项。演武不请求。'),
     status,
     el('h4', { class: 'form-title' }, '阅读体验'),
     el(
