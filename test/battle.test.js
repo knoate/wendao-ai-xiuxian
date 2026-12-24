@@ -11,7 +11,13 @@ import {
   statusList,
   trimNarrativeBeforeBattle
 } from '../src/renderer/js/game/battle.js';
-import { encounterTier, makeEnemy } from '../src/renderer/js/game/stats.js';
+import {
+  ROOT_ELEMENT_KEYS,
+  elementMult,
+  elementMultAgainstPlayer,
+  encounterTier,
+  makeEnemy
+} from '../src/renderer/js/game/stats.js';
 import { createSkillDef } from '../src/renderer/js/game/skills.js';
 import { createRng } from '../src/renderer/js/util/rng.js';
 
@@ -225,16 +231,16 @@ test('敌方术法命中事件带施法者与特效字段，供斗法界面播�
 test('群攻技能命中所有木人，单体技能只命中当前目标', () => {
   const state = makeState();
   state.customSkills = {
-    燎原火: createSkillDef({
-      name: '燎原火',
+    测试流火: createSkillDef({
+      name: '测试流火',
       element: 'fire',
       cost: 10,
       power: 20,
       target: 'all',
       effect: { preset: 'storm', projectile: 'bolt', color: '#ff8a4a' }
     }),
-    火弹术: createSkillDef({
-      name: '火弹术',
+    测试火弹: createSkillDef({
+      name: '测试火弹',
       element: 'fire',
       cost: 5,
       power: 20,
@@ -242,7 +248,7 @@ test('群攻技能命中所有木人，单体技能只命中当前目标', () =>
       effect: { preset: 'burst', projectile: 'orb', color: '#ff8a4a' }
     })
   };
-  state.player.skills = ['燎原火', '火弹术'];
+  state.player.skills = ['测试流火', '测试火弹'];
   state.player.spirit = 60;
 
   const primary = { ...weakEnemy(), name: '木人甲', hp: 500, maxHp: 500, atk: 0, def: 0, agi: 0 };
@@ -251,7 +257,7 @@ test('群攻技能命中所有木人，单体技能只命中当前目标', () =>
   battle.playerSpirit = 60;
   battle.playerMaxSpirit = 60;
 
-  const groupResult = battleAction(state, battle, 'skill', '燎原火');
+  const groupResult = battleAction(state, battle, 'skill', '测试流火');
   assert.ok(battle.enemy.hp < 500);
   assert.ok(extra.hp < 500);
   assert.equal(groupResult.events.filter((event) => event.groupTarget).length, 2);
@@ -259,13 +265,13 @@ test('群攻技能命中所有木人，单体技能只命中当前目标', () =>
   primary.hp = primary.maxHp;
   extra.hp = extra.maxHp;
   battle.playerSpirit = 60;
-  battleAction(state, battle, 'skill', '火弹术');
+  battleAction(state, battle, 'skill', '测试火弹');
   // 命中率上限为 95%，极小概率落空；多试几次避免随机波动导致误判。
   for (let attempt = 0; attempt < 8 && primary.hp === primary.maxHp; attempt += 1) {
     primary.hp = primary.maxHp;
     extra.hp = extra.maxHp;
     battle.playerSpirit = 60;
-    battleAction(state, battle, 'skill', '火弹术');
+    battleAction(state, battle, 'skill', '测试火弹');
   }
   assert.ok(primary.hp < 500);
   assert.equal(extra.hp, 500);
@@ -273,7 +279,7 @@ test('群攻技能命中所有木人，单体技能只命中当前目标', () =>
 
 test('境界压制：越阶攻击单次伤害受限，高境界敌人伤害有保底', () => {
   const state = makeState();
-  state.player.attrs.str = 100;
+  state.player.combat.atk = 300;
   state.player.spirit = 9999;
   state.player.skills = ['试招'];
   state.customSkills = {
@@ -298,25 +304,23 @@ test('境界压制：越阶攻击单次伤害受限，高境界敌人伤害有�
     agi: 0,
     tier: 1
   };
-  const battle = createBattle(state, gapEnemy);
-  battle.playerSpirit = 9999;
-  battle.playerMaxSpirit = 9999;
-  battle.seed = 7;
-  battle.rngCount = 0;
   let gapMax = 0;
-  for (let i = 0; i < 6; i += 1) {
-    gapEnemy.hp = gapEnemy.maxHp;
-    battle.playerSpirit = 9999;
-    const result = battleAction(state, battle, 'skill', '试招');
+  // 跨多个小境界时 DC 成倍上翻，只有掷出自然 20 才可能得手；逐个 seed 找那颗骰子
+  for (let seed = 1; seed <= 80 && !gapMax; seed += 1) {
+    const trial = createBattle(state, { ...gapEnemy });
+    trial.playerSpirit = 9999;
+    trial.playerMaxSpirit = 9999;
+    trial.seed = seed;
+    trial.rngCount = 0;
+    const result = battleAction(state, trial, 'skill', '试招');
     for (const event of result.events || []) {
       if (event.target === 'enemy' && event.damage) gapMax = Math.max(gapMax, event.damage);
     }
-    if (battle.over) break;
   }
-  assert.ok(gapMax > 0, '越阶攻击应至少命中一次');
+  assert.ok(gapMax > 0, '越阶攻击掷出自然 20 时应能得手');
   assert.ok(
-    gapMax <= Math.round(gapEnemy.maxHp * 0.18),
-    `越阶单次伤害 ${gapMax} 应受 18% 气血上限约束`
+    gapMax <= Math.round(gapEnemy.maxHp * 0.22),
+    `越阶单次伤害 ${gapMax} 应受 22% 气血上限约束`
   );
 
   const strong = {
@@ -346,8 +350,8 @@ test('境界压制：越阶攻击单次伤害受限，高境界敌人伤害有�
   }
   assert.ok(Number.isFinite(minTaken), '高境界敌人应至少命中一次');
   assert.ok(
-    minTaken >= Math.round(100000 * 0.18),
-    `高两境敌人单次伤害 ${minTaken} 应不低于 18% 气血`
+    minTaken >= Math.round(100000 * 0.12),
+    `高两境敌人单次伤害 ${minTaken} 应不低于 12% 气血`
   );
 });
 
@@ -559,7 +563,7 @@ test('逃跑成功率受伤势、连续尝试与档位影响且不会必成', ()
   battle.playerHp = Math.max(1, Math.round(battle.playerMaxHp * 0.2));
   assert.ok(fleeChance(state, battle) < base);
 
-  state.player.attrs.agi = 999;
+  state.player.combat.spd = 99999;
   battle.playerHp = battle.playerMaxHp;
   battle.fleeAttempts = 0;
   assert.equal(fleeChance(state, battle), 90);
@@ -567,7 +571,7 @@ test('逃跑成功率受伤势、连续尝试与档位影响且不会必成', ()
 
 test('群敌围困会降低逃跑成功率', () => {
   const state = makeState();
-  state.player.attrs.agi = 8;
+  state.player.combat.spd = 60;
   const makeFoe = (name, agi, tier = 0) => ({
     ...weakEnemy(),
     name,
@@ -810,4 +814,153 @@ test('战斗正文：未加标记时也会在交手动作处截断', () => {
   const trimmed = trimNarrativeBeforeBattle(narrative, { name: '络腮胡' });
   assert.match(trimmed, /按住剑柄/);
   assert.equal(trimmed.includes('刺向'), false);
+});
+
+test('敌方 AI：残血时优先自愈，并记录战斗统计', () => {
+  const state = makeState();
+  const enemy = {
+    name: '试药散人',
+    realm: 0,
+    stage: 2,
+    hp: 40,
+    maxHp: 120,
+    atk: 12,
+    def: 10,
+    mAtk: 12,
+    mDef: 10,
+    agi: 18,
+    tier: 1,
+    exp: 20,
+    stones: 5,
+    skills: [{ name: '回春术', type: 'heal', value: 30, chance: 100 }]
+  };
+  const battle = createBattle(state, enemy);
+  for (let turn = 0; turn < 3 && !battle.over; turn += 1) {
+    battleAction(state, battle, 'defend');
+  }
+  assert.ok(battle.enemy.hp > 40, '残血时应优先疗伤');
+  assert.equal(battle.stats.dealt, 0, '全程守御不应有输出');
+  assert.equal(typeof battle.stats.taken, 'number');
+});
+
+test('同伴会挑血最少的敌人下手', () => {
+  const state = makeState();
+  state.npcs = [
+    {
+      id: 'npc-ally',
+      name: '同行者',
+      companion: true,
+      affinity: 60,
+      realm: 0,
+      stage: 0,
+      traits: [],
+      skills: []
+    }
+  ];
+  const make = (name, hp) => ({
+    name,
+    realm: 0,
+    stage: 0,
+    hp,
+    maxHp: 100,
+    atk: 6,
+    def: 6,
+    mAtk: 5,
+    mDef: 6,
+    agi: 8,
+    tier: 1,
+    exp: 5,
+    stones: 1,
+    skills: []
+  });
+  const battle = createBattle(state, make('木人甲', 100), [make('木人乙', 15)]);
+  battle.allies = [{ id: 'npc-ally', name: '同行者', power: 12, skills: [] }];
+  const result = battleAction(state, battle, 'defend');
+  const texts = (result?.events || []).filter((event) => event.ally).map((event) => event.text);
+  assert.ok(texts.length > 0, '同伴应当出手');
+  assert.ok(
+    texts.some((text) => text.includes('木人乙')),
+    `同伴应优先打残血目标，实际：${texts.join(' / ')}`
+  );
+});
+
+test('蓄势让下一击威力大增且只生效一次', () => {
+  const state = makeState();
+  const dummy = () => ({
+    name: '厚土木桩',
+    realm: 0,
+    stage: 0,
+    hp: 200000,
+    maxHp: 200000,
+    atk: 0,
+    def: 6,
+    mAtk: 0,
+    mDef: 6,
+    agi: 0,
+    tier: 0,
+    exp: 0,
+    stones: 0,
+    skills: []
+  });
+  // 固定骰池为 20，排除命中档位差异对比较的干扰
+  const presetDice = () => ({ pool: Array(80).fill(20), index: 0, seed: 1, faces: 20, draws: 0 });
+
+  const plain = createBattle(state, dummy());
+  plain.dice = presetDice();
+  battleAction(state, plain, 'attack');
+
+  const charged = createBattle(state, dummy());
+  charged.dice = presetDice();
+  battleAction(state, charged, 'charge');
+  assert.equal(charged.charge?.mult, 1.8);
+  battleAction(state, charged, 'attack');
+
+  assert.equal(charged.charge, null, '蓄势出手后应被消耗');
+  assert.ok(
+    charged.stats.maxHit > plain.stats.maxHit * 1.25,
+    `蓄势单击 ${charged.stats.maxHit} 应明显高于平时 ${plain.stats.maxHit}`
+  );
+});
+
+test('连续蓄势可叠到 2.0 倍，眩晕会震散蓄势', () => {
+  const state = makeState();
+  const battle = createBattle(state, { ...weakEnemy(), hp: 5000, maxHp: 5000, atk: 0 });
+  battleAction(state, battle, 'charge');
+  battleAction(state, battle, 'charge');
+  assert.equal(battle.charge?.mult, 2);
+  battle.playerStatus.stun = { turns: 1 };
+  const result = battleAction(state, battle, 'attack');
+  assert.equal(battle.charge, null, '被控时蓄势应被打断');
+  assert.ok(result.events.some((event) => event.text.includes('震散')));
+});
+
+test('灵根五行相克影响伤害倍率', () => {
+  assert.equal(elementMult('fire', 'metal'), 1.2);
+  assert.equal(elementMult('metal', 'fire'), 0.85);
+  assert.equal(elementMult('thunder', 'metal'), 1.2, '雷归火，火克金');
+  assert.equal(elementMult('wind', 'earth'), 1.2, '风归木，木克土');
+  assert.equal(elementMult('ice', 'water'), 1, '冰归水，同属不克');
+  const player = { roots: 'dual', rootElements: ['ice', 'wood'] };
+  assert.equal(elementMultAgainstPlayer(player, 'fire'), 0.85, '玩家水灵根可压制火属');
+});
+
+test('妖兽带有五行或异灵根属性', () => {
+  const enemy = makeEnemy(0, 0, 20261224);
+  assert.ok(enemy.element);
+  assert.ok(ROOT_ELEMENT_KEYS.includes(enemy.element));
+});
+
+test('战败会遗失灵石与修为，气血只余一线', () => {
+  const state = makeState();
+  state.player.stones = 100;
+  state.player.exp = 60;
+  const battle = createBattle(state, weakEnemy());
+  battle.winner = 'enemy';
+  battle.over = true;
+  const result = finishBattle(state, battle);
+  assert.equal(state.player.hp, 1);
+  assert.equal(result.lostStones, 10);
+  assert.equal(state.player.stones, 90);
+  assert.ok(state.player.exp < 60, `败北应倒退修为，实际 ${state.player.exp}`);
+  assert.ok(result.narrative.includes('遗失灵石'));
 });

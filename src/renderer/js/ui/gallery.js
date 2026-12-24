@@ -24,13 +24,17 @@ function copyText(text) {
 }
 
 function promptText(item) {
+  const used = String(item.usedPrompt || '').trim();
   return [
-    item.prompt || '（未记录提示词）',
-    item.negative ? `\n负面提示词：${item.negative}` : '',
+    used ? `实际提交：${used}` : '',
+    item.prompt ? `${used ? '原始请求：' : ''}${item.prompt}` : '',
+    item.usedNegative || item.negative
+      ? `\n负面提示词：${item.usedNegative || item.negative}`
+      : '',
     item.size ? `\n尺寸：${item.size}` : ''
   ]
     .filter(Boolean)
-    .join('');
+    .join('\n');
 }
 
 /**

@@ -1,4 +1,12 @@
-import { randomUUID } from 'node:crypto';
+import { bytesToBase64 } from '../shared/bytes.js';
+
+/** 桌面 Node 与手机 WebView 都能生成请求 id。 */
+function randomUUID() {
+  if (globalThis.crypto?.randomUUID) return globalThis.crypto.randomUUID();
+  const bytes = new Uint8Array(16);
+  globalThis.crypto.getRandomValues(bytes);
+  return [...bytes].map((item) => item.toString(16).padStart(2, '0')).join('');
+}
 
 export const DEFAULT_COMFY_WORKFLOW = {
   3: {
@@ -298,13 +306,20 @@ export async function generateOpenAIImage({
   if (!base64 && item?.url) {
     const imageRes = await fetchImpl(item.url, { signal });
     if (!imageRes.ok) throw new Error(`下载生成图片失败（HTTP ${imageRes.status}）`);
-    const buffer = Buffer.from(await imageRes.arrayBuffer());
-    base64 = buffer.toString('base64');
+    base64 = bytesToBase64(new Uint8Array(await imageRes.arrayBuffer()));
     mime = imageRes.headers.get('content-type') || 'image/png';
   }
 
   if (!base64) throw new Error('生图接口未返回图片数据');
-  return { base64, mime, dataUrl: `data:${mime};base64,${base64}`, provider: 'openai' };
+  return {
+    base64,
+    mime,
+    dataUrl: `data:${mime};base64,${base64}`,
+    provider: 'openai',
+    prompt: String(prompt || ''),
+    negative: '',
+    params: { model, size, n: 1 }
+  };
 }
 
 function findComfyImage(historyEntry) {
@@ -429,15 +444,335 @@ export async function generateComfyUIImage({
     )}&type=${encodeURIComponent(image.type || 'output')}`;
     const imageRes = await fetchImpl(viewUrl, { headers, signal });
     if (!imageRes.ok) throw new Error(`取回 ComfyUI 图片失败（HTTP ${imageRes.status}）`);
-    const buffer = Buffer.from(await imageRes.arrayBuffer());
     const mime = imageRes.headers.get('content-type') || 'image/png';
-    const base64 = buffer.toString('base64');
-    return { base64, mime, dataUrl: `data:${mime};base64,${base64}`, provider: 'comfyui', seed: finalSeed };
+    const base64 = bytesToBase64(new Uint8Array(await imageRes.arrayBuffer()));
+    return {
+      base64,
+      mime,
+      dataUrl: `data:${mime};base64,${base64}`,
+      provider: 'comfyui',
+      seed: finalSeed,
+      prompt: String(prompt || ''),
+      negative: String(negative || ''),
+      params: {
+        checkpoint: checkpoint || '',
+        width: Math.round(width),
+        height: Math.round(height),
+        steps: Math.round(steps),
+        cfg: Number(cfg),
+        sampler: sampler || 'euler',
+        scheduler: scheduler || 'normal',
+        seed: finalSeed
+      }
+    };
   }
+}
+
+const NOVELAI_OFFICIAL_BASE = 'https://api.novelai.net';
+
+function novelAiBase(baseURL) {
+  const url = String(baseURL || '').trim().replace(/\/+$/, '');
+  return url || NOVELAI_OFFICIAL_BASE;
+}
+
+function imageMimeOf(bytes) {
+  if (bytes.length > 8 && bytes[0] === 0x89 && bytes[1] === 0x50) return 'image/png';
+  if (bytes.length > 3 && bytes[0] === 0xff && bytes[1] === 0xd8) return 'image/jpeg';
+  if (
+    bytes.length > 12 &&
+    bytes[0] === 0x52 &&
+    bytes[1] === 0x49 &&
+    bytes[2] === 0x46 &&
+    bytes[3] === 0x46 &&
+    bytes[8] === 0x57 &&
+    bytes[9] === 0x45
+  ) {
+    return 'image/webp';
+  }
+  return '';
+}
+
+async function inflateRaw(bytes) {
+  if (typeof DecompressionStream === 'undefined') {
+    throw new Error('当前环境不支持 ZIP 解压，无法读取 NovelAI 图片');
+  }
+  const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
+  return new Uint8Array(await new Response(stream).arrayBuffer());
+}
+
+/**
+ * NovelAI 的 /ai/generate-image 返回一个 zip，这里取出其中第一张图片。
+ */
+export async function extractImageFromZip(buffer) {
+  const bytes = buffer instanceof Uint8Array ? buffer : new Uint8Array(buffer);
+  const direct = imageMimeOf(bytes);
+  if (direct) return { bytes, mime: direct };
+  if (bytes.length < 22) throw new Error('NovelAI 返回的数据不完整');
+
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+
+  // 中央目录缺失或损坏时，按本地文件头顺序扫描
+  const scanLocalEntries = async () => {
+    let cursor = 0;
+    while (cursor + 30 <= bytes.length) {
+      if (view.getUint32(cursor, true) !== 0x04034b50) {
+        cursor += 1;
+        continue;
+      }
+      const method = view.getUint16(cursor + 8, true);
+      const compressedSize = view.getUint32(cursor + 18, true);
+      const nameLen = view.getUint16(cursor + 26, true);
+      const extraLen = view.getUint16(cursor + 28, true);
+      const name = new TextDecoder().decode(bytes.subarray(cursor + 30, cursor + 30 + nameLen));
+      const start = cursor + 30 + nameLen + extraLen;
+      if (compressedSize && /\.(png|jpe?g|webp)$/i.test(name)) {
+        try {
+          const data = bytes.subarray(start, start + compressedSize);
+          const raw = method === 0 ? data : await inflateRaw(data);
+          const mime = imageMimeOf(raw);
+          if (mime) return { bytes: raw, mime };
+        } catch {
+          /* 单个条目损坏时继续找下一个 */
+        }
+      }
+      cursor = start + compressedSize;
+    }
+    return null;
+  };
+
+  const textHint = () => {
+    try {
+      const head = new TextDecoder().decode(bytes.subarray(0, 240)).trim();
+      if (head && /^[[{]|error|message|html/i.test(head)) return `：${head.slice(0, 200)}`;
+    } catch {
+      /* ignore */
+    }
+    return '';
+  };
+
+  const min = Math.max(0, bytes.length - 66000);
+  let eocd = -1;
+  for (let index = bytes.length - 22; index >= min; index -= 1) {
+    if (view.getUint32(index, true) === 0x06054b50) {
+      eocd = index;
+      break;
+    }
+  }
+  if (eocd < 0) {
+    const fallback = await scanLocalEntries();
+    if (fallback) return fallback;
+    throw new Error(
+      `NovelAI 返回的不是图片或 zip${textHint() || '，请检查接口地址是否为 NovelAI API'}`
+    );
+  }
+
+  const total = view.getUint16(eocd + 10, true);
+  let offset = view.getUint32(eocd + 16, true);
+  for (let index = 0; index < total; index += 1) {
+    if (offset + 46 > bytes.length || view.getUint32(offset, true) !== 0x02014b50) break;
+    const method = view.getUint16(offset + 10, true);
+    const compressedSize = view.getUint32(offset + 20, true);
+    const nameLen = view.getUint16(offset + 28, true);
+    const extraLen = view.getUint16(offset + 30, true);
+    const commentLen = view.getUint16(offset + 32, true);
+    const localOffset = view.getUint32(offset + 42, true);
+    const name = new TextDecoder().decode(bytes.subarray(offset + 46, offset + 46 + nameLen));
+    offset += 46 + nameLen + extraLen + commentLen;
+    if (!/\.(png|jpe?g|webp)$/i.test(name)) continue;
+    if (localOffset + 30 > bytes.length) continue;
+    const localNameLen = view.getUint16(localOffset + 26, true);
+    const localExtraLen = view.getUint16(localOffset + 28, true);
+    const start = localOffset + 30 + localNameLen + localExtraLen;
+    const data = bytes.subarray(start, start + compressedSize);
+    try {
+      const raw = method === 0 ? data : await inflateRaw(data);
+      const mime = imageMimeOf(raw) || 'image/png';
+      if (raw.length) return { bytes: raw, mime };
+    } catch {
+      /* 该条目解压失败时继续找下一个 */
+    }
+  }
+
+  const fallback = await scanLocalEntries();
+  if (fallback) return fallback;
+  throw new Error(`NovelAI 返回的压缩包中没有找到图片${textHint() || '，请检查站点是否返回了图片 zip'}`);
+}
+
+/** 组装 NovelAI 生图请求体，便于复用与测试。 */
+export function buildNovelAiPayload({
+  prompt,
+  negative = '',
+  model = 'nai-diffusion-4-5-full',
+  width = 832,
+  height = 1216,
+  steps = 28,
+  scale = 5,
+  sampler = 'k_euler_ancestral',
+  noise = 'karras',
+  cfgRescale = 0,
+  ucPreset = 3,
+  quality = false,
+  variety = false,
+  useCoords = false,
+  seed = -1,
+  prefix = '',
+  suffix = ''
+} = {}) {
+  const input = [String(prefix || '').trim(), String(prompt || '').trim(), String(suffix || '').trim()]
+    .filter(Boolean)
+    .join(', ');
+  const seedNumber = Number(seed);
+  const finalSeed =
+    Number.isFinite(seedNumber) && seedNumber >= 0
+      ? Math.floor(seedNumber)
+      : Math.floor(Math.random() * 2 ** 32);
+  const parameters = {
+    params_version: 3,
+    width: Math.round(width),
+    height: Math.round(height),
+    scale: Number(scale) || 5,
+    sampler: sampler || 'k_euler_ancestral',
+    steps: Math.round(steps) || 28,
+    n_samples: 1,
+    ucPreset: Math.min(3, Math.max(0, Math.round(Number(ucPreset) || 0))),
+    qualityToggle: Boolean(quality),
+    dynamic_thresholding: false,
+    controlnet_strength: 1,
+    legacy: false,
+    add_original_image: false,
+    cfg_rescale: Math.min(1, Math.max(0, Number(cfgRescale) || 0)),
+    noise_schedule: noise || 'karras',
+    negative_prompt: String(negative || ''),
+    seed: finalSeed,
+    sm: false,
+    sm_dyn: false,
+    use_coords: Boolean(useCoords)
+  };
+  // 多样性为新版接口的可选开关，未开启时不传，避免旧后端不识别
+  if (variety) parameters.variety_boost = 1;
+  if (/^nai-diffusion-4/.test(model)) {
+    parameters.v4_prompt = {
+      caption: { base_caption: input, char_captions: [] },
+      use_coords: Boolean(useCoords),
+      use_order: true
+    };
+    parameters.v4_negative_prompt = {
+      caption: { base_caption: String(negative || ''), char_captions: [] },
+      legacy_uc: false
+    };
+  }
+  return { input, model, action: 'generate', parameters, seed: finalSeed };
+}
+
+export async function generateNovelAIImage({
+  baseURL,
+  apiKey,
+  model = 'nai-diffusion-4-5-full',
+  prompt,
+  negative = '',
+  prefix = '',
+  suffix = '',
+  width = 832,
+  height = 1216,
+  steps = 28,
+  cfg = 5,
+  sampler = 'k_euler_ancestral',
+  noise = 'karras',
+  cfgRescale = 0,
+  ucPreset = 3,
+  quality = false,
+  variety = false,
+  useCoords = false,
+  seed,
+  signal,
+  onProgress,
+  fetchImpl = fetch
+} = {}) {
+  if (!apiKey) throw new Error('尚未配置 NovelAI API Key');
+  if (!String(prompt || '').trim()) throw new Error('生图提示词不能为空');
+  const base = novelAiBase(baseURL);
+  const payload = buildNovelAiPayload({
+    prompt,
+    negative,
+    model,
+    width,
+    height,
+    steps,
+    scale: cfg,
+    sampler,
+    noise,
+    cfgRescale,
+    ucPreset,
+    quality,
+    variety,
+    useCoords,
+    seed,
+    prefix,
+    suffix
+  });
+
+  onProgress?.({ stage: 'request', text: '正在请求 NovelAI 生图……' });
+  const res = await fetchImpl(`${base}/ai/generate-image`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Accept: '*/*',
+      Authorization: `Bearer ${apiKey}`
+    },
+    body: JSON.stringify({
+      input: payload.input,
+      model: payload.model,
+      action: payload.action,
+      parameters: payload.parameters
+    }),
+    binary: true,
+    signal
+  });
+
+  if (!res.ok) {
+    let detail = '';
+    try {
+      detail = await res.text();
+    } catch {
+      /* ignore */
+    }
+    let message = truncate(detail, 300);
+    try {
+      const parsed = JSON.parse(detail);
+      message = parsed?.message || parsed?.error?.message || message;
+    } catch {
+      /* 非 JSON 直接截断 */
+    }
+    throw new Error(`NovelAI 生图失败（HTTP ${res.status}）${message ? `：${message}` : ''}`);
+  }
+
+  onProgress?.({ stage: 'decoding', text: '正在解析 NovelAI 图片……' });
+  const buffer = new Uint8Array(await res.arrayBuffer());
+  const image = await extractImageFromZip(buffer);
+  const base64 = bytesToBase64(image.bytes);
+  return {
+    base64,
+    mime: image.mime,
+    dataUrl: `data:${image.mime};base64,${base64}`,
+    provider: 'novelai',
+    seed: payload.seed,
+    prompt: payload.input,
+    negative: String(negative || ''),
+    params: {
+      model,
+      width: Math.round(width),
+      height: Math.round(height),
+      steps: Math.round(steps),
+      scale: Number(cfg),
+      sampler: sampler || 'k_euler_ancestral',
+      seed: payload.seed
+    }
+  };
 }
 
 export async function generateImage({ provider, ...options }) {
   if (provider === 'comfyui') return generateComfyUIImage(options);
+  if (provider === 'novelai') return generateNovelAIImage(options);
   return generateOpenAIImage(options);
 }
 

@@ -5,7 +5,6 @@ import {
   ITEM_SLOTS,
   SKILLS,
   TRAITS,
-  FORTUNES,
   ROOT_ELEMENT_KEYS,
   backgroundOf,
   getItemDef,
@@ -21,10 +20,17 @@ import {
   stageNeed,
   realmTitle,
   maxStageOf,
+  startRealmById,
+  startRealmLifespan,
+  findTrait,
   isReadyToBreakthrough,
   STAMINA_MAX,
-  staminaOf
+  staminaOf,
+  baselineCombat,
+  ensureCombat,
+  advanceCombat
 } from './stats.js';
+import { createRng } from '../util/rng.js';
 import { clamp, clampInt, signed } from '../util/clamp.js';
 import { uid } from '../util/id.js';
 import { extractSpeakerNames } from '../util/dialogue.js';
@@ -44,8 +50,13 @@ import {
   NPC_FIELDS,
   affinityForRelation,
   autoNpcSkills,
+  autoNpcTraits,
+  mergeNpcSkills,
   normalizeAffinity,
+  normalizeNpcLife,
+  normalizeNpcProfile,
   normalizeNpcSkills,
+  normalizeNpcTraits,
   npcAffinity,
   relationForAffinity,
   npcRelationKind
@@ -88,17 +99,6 @@ import {
 } from './weather.js';
 import { rollTravelEvent } from './travel-events.js';
 
-const ATTR_NAMES = {
-  str: '根骨',
-  agi: '身法',
-  con: '体魄',
-  spr: '神识',
-  wit: '悟性',
-  luck: '气运'
-};
-
-export { ATTR_NAMES };
-
 export function createGameState({
   name,
   gender,
@@ -107,17 +107,27 @@ export function createGameState({
   rootElements,
   backgroundId,
   traitId,
-  fortuneId,
+  traitIds,
+  customTraits,
   presetId,
   legacyBoonId,
+  startRealmId,
+  startCombat,
   startSceneId,
   startScene: providedScene,
   lifePath
 }) {
   const root = ROOTS.find((item) => item.id === rootId) || ROOTS[2];
   const bg = backgroundOf(backgroundId);
-  const trait = TRAITS.find((item) => item.id === traitId) || null;
-  const fortune = FORTUNES.find((item) => item.id === fortuneId) || null;
+  const customTraitDefs = Array.isArray(customTraits) ? customTraits : [];
+  const traitIdList = [
+    ...new Set(
+      (Array.isArray(traitIds) && traitIds.length ? traitIds : traitId ? [traitId] : []).filter(
+        (id) => typeof id === 'string' && id
+      )
+    )
+  ];
+  const traits = traitIdList.map((id) => findTrait(id, customTraitDefs)).filter(Boolean);
   const startScene =
     providedScene ||
     startSceneById(startSceneId) ||
@@ -127,21 +137,7 @@ export function createGameState({
     root,
     Array.isArray(rootElements) ? rootElements : rootElement ? [rootElement] : []
   );
-  const attrs = { str: 5, agi: 5, con: 5, spr: 5, wit: 5, luck: 5 };
-  attrs.wit += root.wit || 0;
-  if (bg.id === 'mortal') attrs.con += 1;
-  if (bg.id === 'rogue') attrs.agi += 1;
-  if (bg.id === 'clan') attrs.luck += 1;
-  if (bg.id === 'sect') attrs.spr += 1;
-  for (const [key, value] of Object.entries(bg.attrs || {})) {
-    attrs[key] = (attrs[key] || 0) + value;
-  }
-  for (const [key, value] of Object.entries(trait?.attrs || {})) {
-    attrs[key] = (attrs[key] || 0) + value;
-  }
-  for (const [key, value] of Object.entries(fortune?.attrs || {})) {
-    attrs[key] = (attrs[key] || 0) + value;
-  }
+  const baseLuck = 5 + traits.reduce((sum, trait) => sum + (Number(trait.luck) || 0), 0);
 
   const player = {
     realm: 0,
@@ -152,19 +148,30 @@ export function createGameState({
     hp: 0,
     spirit: 0,
     stamina: STAMINA_MAX,
-    stones: bg.stones + (trait?.stones || 0) + (fortune?.stones || 0),
+    stones: bg.stones,
     backgroundId: bg.id,
     roots: root.id,
     rootElement: elements[0] || '',
     rootElements: elements,
     rootAwakened: false,
-    reputation: bg.reputation + (trait?.reputation || 0) + (fortune?.reputation || 0),
-    attrs,
+    reputation:
+      bg.reputation +
+      traits.reduce((sum, trait) => sum + (Number(trait.reputation) || 0), 0),
+    luck: baseLuck,
+    charm: 5 + traits.reduce((sum, trait) => sum + (Number(trait.charm) || 0), 0),
+    combat: baselineCombat(0, 0),
+    combatDebuff: {},
     proficiency: defaultProficiency(),
     skills: [
-      ...new Set([...bg.skills, ...(trait?.skills || []), ...(fortune?.skills || [])])
+      ...new Set([
+        ...bg.skills,
+        ...traits.flatMap((trait) => trait.skills || [])
+      ])
     ],
-    traits: trait ? [trait.id] : [],
+    traits: traits.map((trait) => trait.id),
+    customTraits: Object.fromEntries(
+      traits.filter((trait) => trait.custom).map((trait) => [trait.id, trait])
+    ),
     karma: [],
     heartDemon: 0,
     gender: gender || '男',
@@ -216,18 +223,22 @@ export function createGameState({
     visited: [startScene.id],
     time: { year: 1, month: 1, day: 1, hour: 8 },
     weather: initialWeather('春'),
-    inventory: mergeItems([...(bg.items || []), ...(trait?.items || []), ...(fortune?.items || [])]),
+    inventory: mergeItems([
+      ...(bg.items || []),
+      ...traits.flatMap((trait) => trait.items || [])
+    ]),
     history: [],
     summary: '',
     log: [],
-    flags: { ...(bg.flags || {}), ...(trait?.flags || {}), ...(fortune?.flags || {}) },
+    flags: {
+      ...(bg.flags || {}),
+      ...Object.assign({}, ...traits.map((trait) => trait.flags || {}))
+    },
     opening: {
       backgroundId: bg.id,
       backgroundName: bg.name,
-      traitId: trait?.id || '',
-      traitName: trait?.name || '',
-      fortuneId: fortune?.id || '',
-      fortuneName: fortune?.name || '',
+      traitId: traits[0]?.id || '',
+      traitName: traits.map((trait) => trait.name).join('、'),
       startSceneName: startScene.name
     },
     battle: null,
@@ -248,9 +259,6 @@ export function createGameState({
   const boon = LEGACY_BOONS.find((item) => item.id === legacyBoonId);
   if (boon) {
     player.stones += Number(boon.stones) || 0;
-    for (const [key, value] of Object.entries(boon.attrs || {})) {
-      if (key in player.attrs) player.attrs[key] += value;
-    }
     for (const name of boon.skills || []) {
       if (!player.skills.includes(name)) player.skills.push(name);
     }
@@ -263,12 +271,6 @@ export function createGameState({
 
   const path = lifePath && typeof lifePath === 'object' ? lifePath : null;
   if (path) {
-    for (const [key, value] of Object.entries(path.attrs || {})) {
-      if (key in player.attrs) player.attrs[key] += clampInt(value, 0, 30, 0);
-    }
-    for (const [key, value] of Object.entries(path.talent?.attrs || {})) {
-      if (key in player.attrs) player.attrs[key] += clampInt(value, 0, 30, 0);
-    }
     player.stones += Math.max(0, Math.round(Number(path.stones) || 0));
     player.reputation += Math.round(Number(path.reputation) || 0);
     player.heartDemon = Math.max(
@@ -303,20 +305,58 @@ export function createGameState({
     player.spirit = maxSpirit(player, state);
   }
 
+  const startRealm = startRealmById(startRealmId) || startRealmById('r0-0');
+  applyStartRealm(state, startRealm);
+  // 开局属性先在「上一层～下一层」之间随机，再由玩家加点，结果覆盖基准值
+  if (startCombat && typeof startCombat === 'object') {
+    const merged = { ...(player.combat || baselineCombat(player.realm, player.stage)) };
+    for (const [key, value] of Object.entries(startCombat)) {
+      if (!Number.isFinite(Number(value))) continue;
+      merged[key] = Math.max(0, Math.round(Number(value)));
+    }
+    player.combat = merged;
+    ensureCombat(player);
+    player.hp = maxHp(player, state);
+    player.spirit = maxSpirit(player, state);
+  }
+  // 命格、传承与前半生附带的属性，最后统一叠在开局属性之上
+  ensureCombat(player);
+  const bonusList = [
+    ...traits.map((trait) => trait.combat || {}),
+    boon?.combat || {},
+    path?.combat || {},
+    path?.talent?.combat || {}
+  ];
+  for (const bonus of bonusList) {
+    for (const [key, value] of Object.entries(bonus)) {
+      if (!(key in player.combat)) continue;
+      player.combat[key] = Math.max(0, Math.round((player.combat[key] || 0) + (Number(value) || 0)));
+    }
+  }
+  player.luck = clampInt(
+    baseLuck +
+      Math.round(Number(boon?.luck) || 0) +
+      Math.round(Number(path?.luck) || 0) +
+      Math.round(Number(path?.talent?.luck) || 0),
+    1,
+    60
+  );
+  player.hp = maxHp(player, state);
+  player.spirit = maxSpirit(player, state);
+
   for (const item of state.inventory) recordCodexItem(state, item.id, 0);
 
   addLog(state, 'system', `你以${root.name}之资、${bg.name}之身，踏入仙途。`, {
     root: root.name,
     background: bg.name,
-    trait: trait?.name || '',
-    fortune: fortune?.name || ''
+    trait: traits.map((trait) => trait.name).join('、')
   });
   addTimeline(state, {
     kind: 'world',
     title: '踏入仙途',
     text: `${root.name}之资，${bg.name}之身${
-      trait ? `，命格「${trait.name}」` : ''
-    }${fortune ? `，开局机缘「${fortune.name}」` : ''}，落脚于${startScene.name}，仙途自此而始。`
+      traits.length ? `，命格「${traits.map((trait) => trait.name).join('、')}」` : ''
+    }，落脚于${startScene.name}，仙途自此而始。`
   });
   if (path) {
     addLog(state, 'system', `前半生：${path.summary}`, {
@@ -330,6 +370,43 @@ export function createGameState({
     });
   }
   return ensureStateDefaults(state);
+}
+
+/**
+ * 开局直接给定境界：按 gainExp / 突破的规则补齐属性成长，再按境界重算寿元与气血灵力。
+ * 凡人不设修为，仅保留 80 年寿元，由叙事引导其引气入体。
+ */
+function applyStartRealm(state, option) {
+  const player = state.player;
+  if (!option) return;
+  player.exp = 0;
+  if (option.mortal) {
+    player.mortal = true;
+    player.realm = 0;
+    player.stage = 0;
+    player.lifespan = 80;
+  } else {
+    player.mortal = false;
+    player.realm = option.realm;
+    player.stage = option.stage;
+    player.lifespan = startRealmLifespan(option.realm, option.stage);
+  }
+  // 开局属性按「境界下限 + 每层晋阶增量」正向推演，不反向凑数
+  player.combat = baselineCombat(player.realm, player.stage);
+  player.hp = maxHp(player, state);
+  player.spirit = maxSpirit(player, state);
+  state.flags.startRealmId = option.id;
+  if (option.mortal) state.flags.mortalStart = true;
+  state.opening.startRealm = option.mortal ? '凡人' : realmTitle(player);
+  if (option.id !== 'r0-0') {
+    addLog(
+      state,
+      'system',
+      option.mortal
+        ? '开局为凡人，尚未引气入体，仙途需自寻门径。'
+        : `开局即为${realmTitle(player)}，寿元约${player.lifespan}年。`
+    );
+  }
 }
 
 /**
@@ -380,13 +457,25 @@ export function ensureStateDefaults(state) {
   player.stamina = clampInt(player.stamina ?? STAMINA_MAX, 0, STAMINA_MAX);
   player.age = Math.max(1, Number(player.age) || 16);
   player.lifespan = Math.max(player.age + 1, Number(player.lifespan) || REALMS[player.realm].lifespan);
-  player.attrs = { str: 5, agi: 5, con: 5, spr: 5, wit: 5, luck: 5, ...(player.attrs || {}) };
-  for (const key of Object.keys(player.attrs)) player.attrs[key] = clampInt(player.attrs[key], 1, 60);
+  // 旧存档的六维「资质」不再保留，只把气运折算进属性，其余一律以 combat 为准
+  const legacyLuck = Number(player.attrs?.luck);
+  delete player.attrs;
+  player.luck = clampInt(
+    Number.isFinite(Number(player.luck)) ? Number(player.luck) : legacyLuck || 5,
+    1,
+    60
+  );
+  player.charm = clampInt(player.charm ?? 5, 0, 60);
+  player.combatDebuff =
+    player.combatDebuff && typeof player.combatDebuff === 'object' ? player.combatDebuff : {};
+  ensureCombat(player);
   player.proficiency = normalizeProficiency(player.proficiency);
   player.skills = Array.isArray(player.skills) ? player.skills.filter((name) => typeof name === 'string') : [];
   player.traits = Array.isArray(player.traits)
     ? player.traits.filter((id) => typeof id === 'string')
     : [];
+  player.customTraits =
+    player.customTraits && typeof player.customTraits === 'object' ? player.customTraits : {};
   const rootDef = rootOf(player);
   player.roots = rootDef.id;
   const rawElements = Array.isArray(player.rootElements)
@@ -428,6 +517,7 @@ export function ensureStateDefaults(state) {
       desc: typeof def.desc === 'string' ? def.desc.slice(0, 120) : ''
     };
   }
+  mergeInventoryByName(state);
   player.equipment = {
     ...Object.fromEntries(ITEM_SLOTS.map((slot) => [slot, null])),
     ...(player.equipment && typeof player.equipment === 'object' ? player.equipment : {})
@@ -439,6 +529,7 @@ export function ensureStateDefaults(state) {
       player.equipment[slot] = null;
     }
   }
+  mergeInventoryByName(state);
   player.hp = clampInt(player.hp, 0, maxHp(player, state));
   player.spirit = clampInt(player.spirit, 0, maxSpirit(player, state));
   player.rngSeed = (Number(player.rngSeed) >>> 0) || (Date.now() >>> 0);
@@ -477,13 +568,16 @@ export function ensureStateDefaults(state) {
           const age = Number(next.age);
           if (Number.isFinite(age)) next.age = Math.max(0, Math.round(age));
           else delete next.age;
+        } else if (key === 'traits' || key === 'life') {
+          continue;
         } else if (typeof next[key] === 'string') {
           next[key] = next[key].slice(0, 200);
         }
       }
+      Object.assign(next, normalizeNpcProfile(next));
       if (next.firstMetTurn !== undefined) next.firstMetTurn = Math.max(0, Number(next.firstMetTurn) || 0);
+      // 读档只保留存档里已有的本领与命格，缺了也不补，避免老人物被凭空改写
       next.skills = normalizeNpcSkills(next.skills);
-      if (!next.skills.length) next.skills = autoNpcSkills(next);
       if (next.updatedTurn !== undefined) next.updatedTurn = Math.max(0, Number(next.updatedTurn) || 0);
       next.affinity = npcAffinity(next);
       next.companion = Boolean(next.companion);
@@ -525,7 +619,8 @@ export function ensureStateDefaults(state) {
     'traitName',
     'fortuneId',
     'fortuneName',
-    'startSceneName'
+    'startSceneName',
+    'startRealm'
   ]) {
     if (typeof opening[key] === 'string') state.opening[key] = opening[key].slice(0, 60);
   }
@@ -830,6 +925,9 @@ export function ensureStateDefaults(state) {
       backup.turn = Math.max(0, Number(backup.turn) || 0);
     }
   }
+  // 旧存档：正文已写到更高境界而数值没跟上时，按最近一段正文对齐一次
+  const lastAssistant = [...state.history].reverse().find((message) => message?.role === 'assistant');
+  if (lastAssistant?.content) syncRealmFromNarration(state, lastAssistant.content);
   return state;
 }
 
@@ -844,6 +942,36 @@ function mergeItems(items) {
     else result.push({ id, qty });
   }
   return result;
+}
+
+/**
+ * 把同名的多堆物品并作一堆：模型常给同一物品换 id，避免越积越多。
+ */
+function mergeInventoryByName(state) {
+  if (!Array.isArray(state.inventory) || !state.inventory.length) return;
+  const byName = new Map();
+  const kept = [];
+  for (const entry of state.inventory) {
+    const name = getItemDef(state, entry.id)?.name;
+    if (!name) {
+      kept.push(entry);
+      continue;
+    }
+    const exist = byName.get(name);
+    if (!exist) {
+      byName.set(name, entry);
+      kept.push(entry);
+      continue;
+    }
+    exist.qty = Math.min(999, exist.qty + entry.qty);
+    const equipment = state.player?.equipment;
+    if (equipment) {
+      for (const slot of ITEM_SLOTS) {
+        if (equipment[slot] === entry.id) equipment[slot] = exist.id;
+      }
+    }
+  }
+  state.inventory = kept;
 }
 
 export function addItem(state, id, qty = 1) {
@@ -1163,6 +1291,11 @@ export function gainExp(state, amount) {
   );
   const events = [];
   if (gained <= 0) return events;
+  if (player.mortal) {
+    player.mortal = false;
+    player.lifespan = Math.max(player.lifespan, REALMS[player.realm]?.lifespan || 100);
+    events.push('引气入体，正式踏入修行。');
+  }
   const wasReady = isReadyToBreakthrough(player);
   player.exp += gained;
   events.push(`修为 +${gained}`);
@@ -1175,15 +1308,14 @@ export function gainExp(state, amount) {
     if (player.stage < maxStageOf(player.realm)) {
       player.exp -= need;
       player.stage += 1;
-      const attrs = ['con', 'spr', 'str', 'agi', 'wit'];
-      const key = attrs[player.stage % attrs.length];
-      player.attrs[key] += 1;
+      player.rngSeed = ((player.rngSeed || 1) + 1) >>> 0;
+      advanceCombat(player, createRng(player.rngSeed));
       player.hp = Math.min(maxHp(player, state), player.hp + Math.round(maxHp(player, state) * 0.2));
       player.spirit = Math.min(
         maxSpirit(player, state),
         player.spirit + Math.round(maxSpirit(player, state) * 0.2)
       );
-      events.push(`修为精进，晋入${realmTitle(player)}（${ATTR_NAMES[key]} +1）`);
+      events.push(`修为精进，晋入${realmTitle(player)}（诸项属性随境界增长）`);
     } else {
       player.exp = need;
       if (!wasReady) events.push('修为已至圆满，可尝试突破');
@@ -1191,6 +1323,140 @@ export function gainExp(state, amount) {
     }
   }
   return events;
+}
+
+const REALM_MENTION =
+  /(炼气|练气|筑基|结丹|金丹|元婴|化神|炼虚|合体|大乘|渡劫)[期境]?(大圆满|初期|中期|后期|十三层|十二层|十一层|十层|九层|八层|七层|六层|五层|四层|三层|二层|一层)/g;
+
+const REALM_ADVANCE_HINTS = [
+  '晋入',
+  '晋阶',
+  '晋升',
+  '进阶',
+  '进境',
+  '突破至',
+  '踏入',
+  '步入',
+  '迈入',
+  '臻至',
+  '已至',
+  '已达',
+  '已是',
+  '已到',
+  '修为至',
+  '修为已',
+  '修为到',
+  '结成金丹'
+];
+
+const REALM_MENTION_BLOCKS = [
+  '未',
+  '没有',
+  '不到',
+  '未到',
+  '差',
+  '若',
+  '待',
+  '等到',
+  '将',
+  '即将',
+  '欲',
+  '试图',
+  '尝试',
+  '距',
+  '冲击',
+  '期望',
+  '盼'
+];
+
+function realmIndexOf(name) {
+  if (name === '练气') return 0;
+  if (name === '金丹') return 2;
+  const index = REALMS.findIndex((realm) => realm.name === name);
+  return Math.max(0, index);
+}
+
+function stageIndexOf(name) {
+  const layer = REALMS[0].stageNames.indexOf(name);
+  if (layer >= 0) return layer;
+  return Math.max(0, ['初期', '中期', '后期', '大圆满'].indexOf(name));
+}
+
+/** 判断这条境界描述是否在讲主角自身的进境，而非旁人或假设。 */
+function isAdvanceMention(text, start, length) {
+  const before = text.slice(Math.max(0, start - 16), start);
+  if (REALM_MENTION_BLOCKS.some((word) => before.includes(word))) return false;
+  if (REALM_ADVANCE_HINTS.some((word) => before.includes(word))) return true;
+  const lineStart = text.lastIndexOf('\n', start) + 1;
+  const lineEnd = text.indexOf('\n', start + length);
+  const line = text
+    .slice(lineStart, lineEnd === -1 ? text.length : lineEnd)
+    .replace(/[\s。！？；、，,.!?;:：""''「」『』【】（）()—…·]+/g, '');
+  return line === text.slice(start, start + length).replace(/\s+/g, '');
+}
+
+/**
+ * 从叙事文本里识别境界提升（如「炼气三层」），只升不降。
+ */
+export function syncRealmFromNarration(state, text) {
+  const player = state?.player;
+  if (!player || typeof text !== 'string' || !text) return [];
+  let best = null;
+  REALM_MENTION.lastIndex = 0;
+  let matched = REALM_MENTION.exec(text);
+  while (matched) {
+    const realm = realmIndexOf(matched[1]);
+    const stage = stageIndexOf(matched[2]);
+    const isLayer = REALMS[0].stageNames.includes(matched[2]);
+    if (!(isLayer && realm !== 0) && isAdvanceMention(text, matched.index, matched[0].length)) {
+      if (!best || realm > best.realm || (realm === best.realm && stage > best.stage)) {
+        best = { realm, stage };
+      }
+    }
+    matched = REALM_MENTION.exec(text);
+  }
+  if (!best) return [];
+  if (player.mortal && best.realm === 0 && best.stage === 0) {
+    // 凡人首次引气入体：炼气一层与当前层级相同，也要摘掉凡人标记
+    player.mortal = false;
+    player.lifespan = Math.max(player.lifespan, startRealmLifespan(0, 0));
+    return ['引气入体，正式踏入炼气期一层。'];
+  }
+  player.mortal = false;
+  const currentRealm = Number(player.realm) || 0;
+  const currentStage = Number(player.stage) || 0;
+  if (best.realm < currentRealm) return [];
+  if (best.realm === currentRealm && best.stage <= currentStage) return [];
+
+  const before = realmTitle(player);
+  if (best.realm > currentRealm) {
+    player.realm = best.realm;
+    player.stage = clampInt(best.stage, 0, maxStageOf(best.realm));
+    player.exp = 0;
+    player.lifespan = Math.max(player.age + 1, REALMS[best.realm].lifespan);
+    player.rngSeed = ((player.rngSeed || 1) + 1) >>> 0;
+    const rng = createRng(player.rngSeed);
+    for (let step = 0; step <= player.stage; step += 1) advanceCombat(player, rng);
+    player.hp = maxHp(player, state);
+    player.spirit = maxSpirit(player, state);
+  } else {
+    player.rngSeed = ((player.rngSeed || 1) + 1) >>> 0;
+    const rng = createRng(player.rngSeed);
+    while (player.stage < best.stage) {
+      player.stage += 1;
+      advanceCombat(player, rng);
+    }
+    player.hp = Math.min(
+      maxHp(player, state),
+      player.hp + Math.round(maxHp(player, state) * 0.2 * Math.max(1, best.stage - currentStage))
+    );
+    player.spirit = Math.min(
+      maxSpirit(player, state),
+      player.spirit +
+        Math.round(maxSpirit(player, state) * 0.2 * Math.max(1, best.stage - currentStage))
+    );
+  }
+  return [`修为精进，晋入${realmTitle(player)}（原${before}）`];
 }
 
 export function advanceTime(state, days, { onRoad = false } = {}) {
@@ -1429,12 +1695,23 @@ export function upsertNpc(state, npc) {
   const found = state.npcs.find((item) => item.name === name);
   if (found) {
     for (const key of NPC_FIELDS) {
-      if (key === 'skills') continue;
+      if (['skills', 'traits', 'life'].includes(key)) continue;
       if (npc[key] === undefined || npc[key] === '') continue;
       found[key] = key === 'age' ? Math.round(Number(npc.age)) : npc[key];
     }
-    if (npc.skills !== undefined) found.skills = normalizeNpcSkills(npc.skills);
-    if (!found.skills?.length) found.skills = autoNpcSkills(found);
+    // 人物会自己长进：新本领并入旧本领，同名以新数据覆盖
+    if (npc.skills !== undefined) found.skills = mergeNpcSkills(found.skills, npc.skills);
+    if (npc.traits !== undefined) {
+      const merged = [
+        ...normalizeNpcTraits(found.traits),
+        ...normalizeNpcTraits(Array.isArray(npc.traits) ? npc.traits : [])
+      ];
+      found.traits = [...new Set(merged)].slice(0, 3);
+    }
+    if (npc.life && typeof npc.life === 'object') {
+      found.life = normalizeNpcLife({ ...found.life, ...npc.life });
+    }
+    Object.assign(found, normalizeNpcProfile(found));
     if (npc.affinity !== undefined) {
       found.affinity = normalizeAffinity(npc.affinity);
       if (npc.relationship === undefined) {
@@ -1458,12 +1735,17 @@ export function upsertNpc(state, npc) {
     updatedAt: new Date().toISOString()
   };
   for (const key of NPC_FIELDS) {
-    if (key === 'skills') continue;
+    if (['skills', 'traits', 'life'].includes(key)) continue;
     if (npc[key] === undefined || npc[key] === '') continue;
     next[key] = key === 'age' ? Math.round(Number(npc.age)) : npc[key];
   }
   next.skills = normalizeNpcSkills(npc.skills);
+  next.traits = normalizeNpcTraits(npc.traits);
+  // 首次登场的人物才补默认命格与本领；已收录的人物读档时一律不补
   if (!next.skills.length) next.skills = autoNpcSkills(next);
+  if (!next.traits.length) next.traits = autoNpcTraits(next);
+  next.life = normalizeNpcLife(npc.life);
+  Object.assign(next, normalizeNpcProfile(next));
   next.affinity =
     npc.affinity !== undefined ? normalizeAffinity(npc.affinity) : affinityForRelation(next.relationship);
   next.companion = false;
@@ -1935,13 +2217,6 @@ export function applyStateDelta(state, delta) {
     player.age += clampInt(delta.age, 0, 10);
     changes.push(`年岁 ${signed(delta.age)}`);
   }
-  if (delta.attrs && typeof delta.attrs === 'object') {
-    for (const [key, value] of Object.entries(delta.attrs)) {
-      if (!(key in player.attrs) || !Number.isFinite(value) || value === 0) continue;
-      player.attrs[key] = clampInt(player.attrs[key] + value, 1, 60);
-      changes.push(`${ATTR_NAMES[key] || key} ${signed(value)}`);
-    }
-  }
   if (delta.proficiency && typeof delta.proficiency === 'object') {
     for (const [id, value] of Object.entries(delta.proficiency)) {
       const result = addProficiency(state, id, value);
@@ -1953,16 +2228,32 @@ export function applyStateDelta(state, delta) {
       );
     }
   }
+  // 同名物品只保留一个 id，避免模型换 id 导致同一物品反复堆叠
+  const idByName = new Map();
+  for (const [id, def] of Object.entries(ITEMS)) {
+    if (def?.name) idByName.set(def.name, id);
+  }
+  for (const [id, def] of Object.entries(state.customItems || {})) {
+    if (def?.name && !idByName.has(def.name)) idByName.set(def.name, id);
+  }
+  const aliasedIds = new Map();
   for (const def of delta.itemDefs || []) {
     if (!def?.id || !def.name || ITEMS[def.id] || state.customItems[def.id]) continue;
+    const known = idByName.get(def.name);
+    if (known) {
+      aliasedIds.set(def.id, known);
+      continue;
+    }
     if (Object.keys(state.customItems).length >= 80) break;
     state.customItems[def.id] = def;
+    idByName.set(def.name, def.id);
     changes.push(`识得「${def.name}」`);
   }
   for (const item of delta.addItems || []) {
-    addItem(state, item.id, item.qty || 1);
-    changes.push(`获得${getItemDef(state, item.id)?.name || item.id}×${item.qty || 1}`);
-    recordCodexItem(state, item.id, state.turn);
+    const id = aliasedIds.get(item.id) || item.id;
+    addItem(state, id, item.qty || 1);
+    changes.push(`获得${getItemDef(state, id)?.name || id}×${item.qty || 1}`);
+    recordCodexItem(state, id, state.turn);
   }
   if (Array.isArray(delta.codexAdd) && delta.codexAdd.length) {
     const result = applyCodexDelta(state, delta.codexAdd, state.turn);

@@ -5,7 +5,12 @@ import {
   sanitizeSect,
   sanitizeTimelineEvent
 } from './quests.js';
-import { NPC_RELATIONS, normalizeNpcSkills } from './npcs.js';
+import {
+  NPC_RELATIONS,
+  normalizeNpcLife,
+  normalizeNpcSkills,
+  normalizeNpcTraits
+} from './npcs.js';
 import { BEAST_KINDS, BEAST_STATUS, normalizeBeastAbilities } from './beasts.js';
 import { MEMORY_KINDS } from './memory.js';
 import { MAP_TYPES, MAP_STATUS, PLACE_TYPES } from './map.js';
@@ -25,11 +30,8 @@ const NUMERIC_LIMITS = {
   timeHours: 24
 };
 
-const ATTR_KEYS = ['str', 'agi', 'con', 'spr', 'wit', 'luck'];
-
 const KNOWN_KEYS = new Set([
   ...Object.keys(NUMERIC_LIMITS),
-  'attrs',
   'proficiency',
   'itemDefs',
   'addItems',
@@ -231,17 +233,6 @@ export function parseStateDelta(raw, options = {}) {
     delta[key] = bounded;
   }
 
-  if (obj.attrs && typeof obj.attrs === 'object' && !Array.isArray(obj.attrs)) {
-    const attrs = {};
-    for (const key of ATTR_KEYS) {
-      if (!(key in obj.attrs)) continue;
-      const value = Number(obj.attrs[key]);
-      if (!Number.isFinite(value) || value === 0) continue;
-      attrs[key] = clampInt(value, -5, 5);
-    }
-    if (Object.keys(attrs).length) delta.attrs = attrs;
-  }
-
   if (
     obj.proficiency &&
     typeof obj.proficiency === 'object' &&
@@ -380,6 +371,10 @@ export function parseStateDelta(raw, options = {}) {
       if (NPC_RELATIONS.includes(relation)) npc.relationship = relation;
       const skills = normalizeNpcSkills(value.skills);
       if (skills.length) npc.skills = skills;
+      const traits = normalizeNpcTraits(value.traits);
+      if (traits.length) npc.traits = traits;
+      const life = normalizeNpcLife(value.life);
+      if (Object.keys(life).length) npc.life = life;
       npcs.push(npc);
     }
     if (npcs.length) delta.npcs = npcs;

@@ -1,0 +1,15 @@
+{
+  "appId": "com.wendao.ai.xiuxian",
+  "appName": "问道·AI修仙",
+  "webDir": "src",
+  "backgroundColor": "#0e0d0b",
+  "server": {
+    "androidScheme": "https",
+    "appStartPath": "/renderer/index.html"
+  },
+  "android": {
+    "backgroundColor": "#0e0d0b",
+    "loggingBehavior": "none",
+    "webContentsDebuggingEnabled": false
+  }
+}

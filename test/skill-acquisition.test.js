@@ -99,4 +99,6 @@ test('技能协议明确包含玉简研读与成功施展的授予条件', () =>
   assert.match(system, /"visual":"特效id"/);
   assert.match(system, /flamePillar（火柱）/);
   assert.match(system, /magicCircle（法阵）/);
+  assert.match(system, /cost 至少约为 power 的四成/);
+  assert.match(system, /单门被动最多两项、功法最多三项/);
 });

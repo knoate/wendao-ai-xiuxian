@@ -39,9 +39,9 @@ test('灵根属性提供常驻加成与显示名', () => {
   assert.equal(rootTitle(state.player), '双灵根·木火');
   assert.equal(rootBonus(state.player, 'hp'), 15);
   assert.equal(rootBonus(state.player, 'atk'), 1);
-  assert.equal(maxHp(state.player), 60 + 5 * 10 + 15);
-  assert.equal(attackOf(state.player), 10 + 5 * 2 + 1);
-  assert.equal(maxSpirit(state.player), 40 + 5 * 8 + 6);
+  assert.equal(maxHp(state.player), 100 + 15);
+  assert.equal(attackOf(state.player), 10 + 1);
+  assert.equal(maxSpirit(state.player), 20 + 6);
 });
 
 test('契合灵根属性的术法获得加成', () => {

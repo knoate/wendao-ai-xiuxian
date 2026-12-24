@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { matchLore, sillyTavernToLore } from '../src/renderer/js/game/lorebook.js';
+import { buildLoreCopies, matchLore, sillyTavernToLore } from '../src/renderer/js/game/lorebook.js';
 import { BAIYI_LORE } from '../src/main/baiyi-lore.js';
 
 const entries = [
@@ -130,4 +130,27 @@ test('内置百艺知识书条目完整且关键词可命中', () => {
   assert.ok(art.some(({ entry }) => entry.title.includes('炼丹')));
   const sect = matchLore(BAIYI_LORE, '铸痕门', { budget: 1500 });
   assert.ok(sect.some(({ entry }) => entry.title.includes('铸痕门')));
+});
+
+test('批量复制世界书条目：换新 id 与目标方案，内容原样保留', () => {
+  const source = [
+    { id: 'a', bookId: 'default', title: '黄枫谷', keys: ['黄枫谷'], content: '正文', priority: 7, constant: true },
+    { id: 'b', bookId: 'default', title: '掩月宗', keys: [], content: '正文2', enabled: false }
+  ];
+  const copies = buildLoreCopies(source, 'book_x', 'stamp1');
+  assert.equal(copies.length, 2);
+  assert.deepEqual(
+    copies.map((entry) => entry.id),
+    ['book_x_copy_stamp1_0', 'book_x_copy_stamp1_1']
+  );
+  for (const copy of copies) assert.equal(copy.bookId, 'book_x');
+  assert.equal(copies[0].title, '黄枫谷');
+  assert.deepEqual(copies[0].keys, ['黄枫谷']);
+  assert.equal(copies[0].constant, true);
+  assert.equal(copies[1].enabled, false);
+  // 原条目不被改写
+  assert.equal(source[0].id, 'a');
+  assert.equal(source[0].bookId, 'default');
+  assert.deepEqual(buildLoreCopies([], 'book_x'), []);
+  assert.deepEqual(buildLoreCopies(source, ''), []);
 });

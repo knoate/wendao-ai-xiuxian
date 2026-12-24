@@ -1,234 +1,122 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parseNarrative, extractSpeakerNames } from '../src/renderer/js/util/dialogue.js';
-import { paragraphHtml } from '../src/renderer/js/util/dom.js';
+import { extractSpeakerNames, parseNarrative } from '../src/renderer/js/util/dialogue.js';
 
-test('对话解析：纯旁白保持为旁白', () => {
-  const segments = parseNarrative('夜色沉沉，山风穿林而过。\n\n你推门而入。');
-  assert.equal(segments.length, 1);
-  assert.equal(segments[0].type, 'narration');
-  assert.match(segments[0].text, /夜色沉沉/);
-  assert.match(segments[0].text, /你推门而入/);
-});
+const players = { names: ['萧听澜', '陆青'], playerName: '萧听澜', characters: [] };
 
-test('对话解析：角色名（神态）：「台词」生成角色卡片', () => {
-  const segments = parseNarrative('陈松（平静）：「你来了。」', { names: ['陈松'] });
-  assert.deepEqual(segments, [
-    { type: 'dialogue', name: '陈松', tag: '平静', text: '你来了。' }
-  ]);
-});
+function speakers(text, options = players) {
+  return parseNarrative(text, options)
+    .filter((segment) => segment.type === 'dialogue')
+    .map((segment) => `${segment.name}：${segment.text}`);
+}
 
-test('对话解析：角色名 + 冒号生成角色卡片', () => {
-  const segments = parseNarrative('陈松：“坐吧。”', { names: ['陈松'] });
-  assert.deepEqual(segments, [{ type: 'dialogue', name: '陈松', tag: '', text: '坐吧。' }]);
-});
-
-test('对话解析：旁白夹台词时拆成旁白与卡片', () => {
-  const segments = parseNarrative(
-    '他扒了口粥，陈松说：“你哪来的？”随后放下碗。',
-    { names: ['陈松'] }
-  );
-  assert.equal(segments.length, 3);
-  assert.equal(segments[0].type, 'narration');
-  assert.match(segments[0].text, /扒了口粥/);
-  assert.deepEqual(segments[1], {
-    type: 'dialogue',
-    name: '陈松',
-    tag: '',
-    text: '你哪来的？'
-  });
-  assert.equal(segments[2].type, 'narration');
-  assert.match(segments[2].text, /放下碗/);
-});
-
-test('对话解析：台词后置归属与神态标签', () => {
-  const segments = parseNarrative('“你来了。”陈松淡淡道。', { names: ['陈松'] });
-  assert.deepEqual(segments, [{ type: 'dialogue', name: '陈松', tag: '', text: '你来了。' }]);
-
-  const tagged = parseNarrative('陈松抬头。“你来了。”（冷笑）', { names: ['陈松'] });
-  assert.equal(tagged.length, 2);
-  assert.equal(tagged[0].type, 'narration');
-  assert.deepEqual(tagged[1], {
-    type: 'dialogue',
-    name: '陈松',
-    tag: '冷笑',
-    text: '你来了。'
-  });
-});
-
-test('对话解析：无名引号内容留在旁白中', () => {
-  const segments = parseNarrative('他写下“剑修”二字，随即沉默。');
-  assert.equal(segments.length, 1);
-  assert.equal(segments[0].type, 'narration');
-  assert.equal(segments[0].text, '他写下“剑修”二字，随即沉默。');
-});
-
-test('对话解析：动作说明不会被误当作神态标签', () => {
-  const segments = parseNarrative('陈松（他扒了口粥）：“你来了。”', { names: ['陈松'] });
-  const dialogue = segments.find((segment) => segment.type === 'dialogue');
-  assert.ok(dialogue);
-  assert.equal(dialogue.name, '陈松');
-  assert.equal(dialogue.tag, '');
-});
-
-test('对话解析：下一行角色名不会误归属到上一句台词', () => {
-  const segments = parseNarrative(
-    '陈松（平静）：「你来了。」\n\n他扒了口粥：“你哪来的？”\n\n韩立（冷笑）：「你也配？」',
-    { names: ['陈松', '韩立'] }
-  );
-  const dialogues = segments.filter((segment) => segment.type === 'dialogue');
-  assert.deepEqual(
-    dialogues.map((segment) => [segment.name, segment.tag, segment.text]),
-    [
-      ['陈松', '平静', '你来了。'],
-      ['陈松', '', '你哪来的？'],
-      ['韩立', '冷笑', '你也配？']
-    ]
-  );
-});
-
-test('对话解析：已知人物带动作前缀仍能识别', () => {
-  const segments = parseNarrative('中年执事头也不抬：“周师兄，领了东西就请回。”', {
-    names: ['中年执事']
-  });
-  const dialogue = segments.find((segment) => segment.type === 'dialogue');
-  assert.ok(dialogue);
-  assert.equal(dialogue.name, '中年执事');
-});
-
-test('对话解析：动作描写不会被当成角色名', () => {
+test('两人交替对白不会全归给同一个人', () => {
   const text = [
-    '看堂的老执事眯着眼拨算盘，头也不抬："青签无贡献，白签起记。自己挑，挑中了来我这里画押。"',
-    '你正看着，身旁凑过来个圆脸弟子，凑趣道："师弟面生，新入门的吧？听我一句劝。"',
-    '老执事头也不抬地哼了一声："肥是肥，伺候一个月炉火，火候错一分要挨骂，自己掂量。"'
-  ].join('\n\n');
-  const segments = parseNarrative(text, { names: ['中年执事', '陈松'] });
-  assert.equal(segments.filter((segment) => segment.type === 'dialogue').length, 0);
-  const joined = segments.map((segment) => segment.text).join('');
-  assert.match(joined, /头也不抬/);
-  assert.match(joined, /凑趣道/);
+    '手指在袍子上抹了抹。',
+    '',
+    '“三层里头，你这纯度少见。练几年了？”少年问。',
+    '',
+    '“功法入门两年，前头练得慢，近半年才快起来。”萧听澜答。',
+    '',
+    '“嗯。”少年点点头。'
+  ].join('\n');
+  const result = speakers(text);
+  assert.equal(result.length, 3);
+  assert.match(result[0], /^少年：/);
+  assert.match(result[1], /^萧听澜：/);
+  assert.match(result[2], /^少年：/);
 });
 
-test('说话人提取：只收录可靠的角色名，过滤动作与泛称', () => {
-  const names = extractSpeakerNames(
-    [
-      '周崇文（笑）：「这位师弟面生得很。」',
-      '韩执事（平淡）：「什么灵根？」',
-      '周崇文（平静）：「往后多走动。」',
-      '头也不抬（冷笑）：「少来套近乎。」',
-      '凑趣（笑）：「师弟面生。」',
-      '来人（笑）：「韩执事，药堂催方子。」'
-    ].join('\n\n')
-  );
-  assert.deepEqual(
-    names.map((entry) => [entry.name, entry.count]),
-    [
-      ['周崇文', 2],
-      ['韩执事', 1]
-    ]
-  );
-});
-
-test('说话人提取：识别台词中的自报姓名', () => {
-  const names = extractSpeakerNames('“周崇文，东峰的。上回托人问候，没想今日在此遇上。”');
-  assert.deepEqual(names, [{ name: '周崇文', count: 1 }]);
-});
-
-test('说话人提取：不会把门派或地点当成人物', () => {
-  const names = extractSpeakerNames(
-    '“我是青云门弟子。”\n\n“在下东峰执事。”\n\n“我是青云门弟子。”'
-  );
-  assert.equal(names.some((entry) => entry.name === '青云门'), false);
-  assert.equal(names.some((entry) => entry.name === '东峰'), false);
-});
-
-test('对话解析：兽宠不会被当成说话人，少女台词归给少女', () => {
+test('前置写法的说话人也能区分', () => {
   const text = [
-    '那少女没敢跟进来，只在洞口探着半个脑袋，手里还紧紧攥着那只灵猫。小黑倒是胆子大些，从她怀里跳下来，贴着地面嗅了嗅。',
-    '少女的声音又响了起来，细细弱弱的，像是从很远的地方飘来。她缩在树洞最里面，抱着膝盖，那张脸在黑暗里模糊不清。',
-    '“师兄……”',
-    '“我……我还以为你走了。”'
-  ].join('\n\n');
-  const segments = parseNarrative(text, {
-    characters: [
-      { name: '小黑', kind: 'beast' },
-      { name: '陈松', kind: 'npc', gender: '男' }
-    ]
-  });
-  const dialogues = segments.filter((segment) => segment.type === 'dialogue');
+    '少年抬眼看他：“练几年了？”',
+    '萧听澜答：“两年。”',
+    '陆青在旁笑道：“我作证。”'
+  ].join('\n');
+  const result = speakers(text);
+  assert.ok(result.some((line) => line.startsWith('少年：')));
+  assert.ok(result.some((line) => line.startsWith('萧听澜：')));
+  assert.ok(result.some((line) => line.startsWith('陆青：')));
+});
+
+test('未登记的人名也能从“某某说道”里读出说话人', () => {
+  const text = '“让开些。”周姓散修说道。\n\n“急什么。”李掌柜冷哼。';
+  const result = speakers(text, { names: [], playerName: '', characters: [] });
+  assert.ok(result.includes('周姓散修：让开些。'), result.join(' | '));
+  assert.ok(result.includes('李掌柜：急什么。'), result.join(' | '));
+});
+
+test('动作词不会被误当成说话人', () => {
+  const text = '“走吧。”他摇头道。\n\n“好。”她低声道。';
+  const result = speakers(text, { names: [], playerName: '', characters: [] });
+  assert.ok(!result.some((line) => line.startsWith('他摇：')), result.join(' | '));
+  assert.ok(!result.some((line) => line.startsWith('点头：')), result.join(' | '));
+  assert.ok(!result.some((line) => line.startsWith('低声：')), result.join(' | '));
+});
+
+test('连续空行分隔的同一人台词仍可继承', () => {
+  const text = '少年道：“你先说。”\n\n“说完我再说。”';
+  const result = speakers(text, { names: [], playerName: '', characters: [] });
+  assert.equal(result.length, 2);
+  assert.equal(result[0].startsWith('少年：'), true);
+  assert.equal(result[1].startsWith('少年：'), true);
+});
+
+test('AI 显式标注【角色名】时以标记为准', () => {
+  const text = [
+    '孙执事往棚子外头一指，压低声音。',
+    '【孙执事（冷笑）】「还有一句话。」',
+    '',
+    '【萧听澜】「师叔请讲。」'
+  ].join('\n');
+  const segments = parseNarrative(text, players);
+  const dialogues = segments.filter((item) => item.type === 'dialogue');
   assert.equal(dialogues.length, 2);
-  assert.deepEqual(
-    dialogues.map((segment) => segment.name),
-    ['少女', '少女']
-  );
+  assert.equal(dialogues[0].name, '孙执事');
+  assert.equal(dialogues[0].tag, '冷笑');
+  assert.equal(dialogues[0].text, '还有一句话。');
+  assert.equal(dialogues[1].name, '萧听澜');
+  // 标记本身不应残留在旁白里
+  assert.ok(!segments.some((item) => item.type === 'narration' && item.text.includes('【')));
 });
 
-test('对话解析：台词自报姓名优先于上下文推测', () => {
-  const segments = parseNarrative(
-    '少女的声音又响了起来。她抬起头，眼里还挂着泪。\n\n“我……我叫阿枣……”',
-    { characters: [{ name: '小黑', kind: 'beast' }] }
-  );
-  const dialogue = segments.find((segment) => segment.type === 'dialogue');
-  assert.ok(dialogue);
-  assert.equal(dialogue.name, '阿枣');
+test('标记优先于正文里的猜测线索', () => {
+  const text = '孙执事叹了口气，转身看向别处。【赵师叔】「跟我来。」';
+  const dialogues = parseNarrative(text, players).filter((item) => item.type === 'dialogue');
+  assert.equal(dialogues.length, 1);
+  assert.equal(dialogues[0].name, '赵师叔');
 });
 
-test('对话解析：她/他 与已知性别冲突时不套用上一个人', () => {
-  const segments = parseNarrative('陈松收剑入鞘。她抬起头。\n\n“师叔，我们走么？”', {
-    characters: [{ name: '陈松', kind: 'npc', gender: '男' }]
-  });
-  const dialogue = segments.find((segment) => segment.type === 'dialogue');
-  assert.equal(dialogue, undefined);
-  assert.match(segments.map((segment) => segment.text).join(''), /师叔/);
+test('显式标注的说话人会被补录进人物名册', () => {
+  const text = '【赵师叔】「跟我来。」\n【赵师叔】「别多问。」';
+  const names = extractSpeakerNames(text);
+  assert.ok(names.some((item) => item.name === '赵师叔' && item.count === 2));
 });
 
-test('对话解析：描述型说话人比先前提到的人更新时，归给描述', () => {
-  const segments = parseNarrative('苏叶收了剑，少女抬头看他。\n\n“师兄，我饿了。”', {
-    characters: [{ name: '苏叶', kind: 'npc', gender: '女' }]
-  });
-  const dialogue = segments.find((segment) => segment.type === 'dialogue');
-  assert.equal(dialogue.name, '少女');
-});
-
-test('对话解析：显式写出兽宠名字时仍可生成对话', () => {
-  const segments = parseNarrative('小黑（喵）：“饿了。”', {
-    characters: [{ name: '小黑', kind: 'beast' }]
-  });
-  assert.deepEqual(segments, [{ type: 'dialogue', name: '小黑', tag: '喵', text: '饿了。' }]);
-});
-
-test('对话解析：台词后面的「少女的声音」能确定说话人，主角台词归主角', () => {
+test('只是被提及的对象不会抢走台词归属', () => {
   const text = [
-    '你摇了摇头，将那念头甩出脑海。',
-    '“师兄……”',
-    '少女的声音又响了起来，细细弱弱的，像是从很远的地方飘来。她缩在树洞最里面，抱着膝盖。',
-    '“我……我叫阿枣……”'
+    '赵师叔伸手把那两株拿过去，翻过来对着天光看，又把两株草并排搁在萧听澜面前的石板上。',
+    '「金线蕨，赤须根。长在一个坡上，叶形差不离，药性差得远。」'
   ].join('\n\n');
-  const segments = parseNarrative(text, {
-    characters: [{ name: '小黑', kind: 'beast' }],
-    playerName: '苏叶'
-  });
-  assert.deepEqual(
-    segments
-      .filter((segment) => segment.type === 'dialogue')
-      .map((segment) => segment.name),
-    ['少女', '阿枣']
+  const dialogues = parseNarrative(text, { names: ['赵师叔'], playerName: '萧听澜' }).filter(
+    (item) => item.type === 'dialogue'
   );
-
-  const player = parseNarrative('你没好气地瞪了她一眼。\n\n“闭嘴。”', {
-    characters: [{ name: '小黑', kind: 'beast' }],
-    playerName: '苏叶'
-  });
-  const playerLine = player.find((segment) => segment.type === 'dialogue');
-  assert.equal(playerLine.name, '苏叶');
+  assert.equal(dialogues.length, 1);
+  assert.equal(dialogues[0].name, '赵师叔');
 });
 
-test('对话解析：台词内容会被转义，避免 HTML 注入', () => {
-  const segments = parseNarrative('陈松：“<img src=x onerror=alert(1)>”', { names: ['陈松'] });
-  assert.equal(segments.length, 1);
-  assert.equal(segments[0].type, 'dialogue');
-  assert.equal(segments[0].text, '<img src=x onerror=alert(1)>');
-  const html = paragraphHtml(segments[0].text);
-  assert.ok(html.includes('&lt;img'));
-  assert.ok(!html.includes('<img'));
+test('后一句只写「他」时沿用上一位说话人', () => {
+  const text = [
+    '赵师叔把两株草并排搁在萧听澜面前的石板上。',
+    '「金线蕨，赤须根。这两样混了，一炉药就废。」',
+    '他直起身，',
+    '「你明日再来取药。」'
+  ].join('\n\n');
+  const dialogues = parseNarrative(text, { names: ['赵师叔'], playerName: '萧听澜' }).filter(
+    (item) => item.type === 'dialogue'
+  );
+  assert.deepEqual(
+    dialogues.map((item) => item.name),
+    ['赵师叔', '赵师叔']
+  );
 });

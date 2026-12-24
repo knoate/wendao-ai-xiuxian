@@ -10,7 +10,22 @@ import {
   getActivePresetId,
   setActivePresetId
 } from './core/persist.js';
-import { initModal, toast, confirmDialog, forceClose, openModal, isModalOpen } from './ui/modal.js';
+import {
+  initModal,
+  toast,
+  confirmDialog,
+  forceClose,
+  openModal,
+  isModalOpen,
+  promptDialog
+} from './ui/modal.js';
+import { initFpsMeter } from './ui/fps-meter.js';
+import { createRunTracker } from './ui/run-status.js';
+import {
+  EVOLUTION_STAGES,
+  buildEvolutionMessages,
+  parseEvolutionDelta
+} from './game/evolution.js';
 import {
   initNarrative,
   clearNarrative,
@@ -59,6 +74,7 @@ import { openBeastDetail } from './ui/beast.js';
 import { openDungeon } from './ui/dungeon.js';
 import { openWorldMap } from './ui/worldmap.js';
 import { openEnding } from './ui/ending.js';
+import { openTimeEditDialog } from './ui/time-edit.js';
 import { buildMessages, buildChoiceMessages } from './game/prompt.js';
 import {
   splitResponse,
@@ -73,7 +89,9 @@ import { extractLearnedSkills } from './game/skills.js';
 import {
   ensurePlanCount,
   extractIllustrationPlans,
-  parseIllustrationReply
+  isEnglishPrompt,
+  parseIllustrationReply,
+  sanitizeEnglishPrompt
 } from './game/illustration.js';
 import {
   LEGACY_BOONS,
@@ -107,6 +125,7 @@ import {
   advanceTime,
   enterMapPlace,
   leaveMapPlace,
+  syncRealmFromNarration,
   touch,
   travelTo,
   upsertNpc
@@ -135,6 +154,16 @@ let rewinding = false;
 let currentReqId = null;
 let streamText = '';
 let rightTab = 'world';
+let runTracker = null;
+
+/** 分阶段演化：正文只写故事，随后并行结算角色/地图/物品。默认开启，可在设置关闭回退到单请求模式。 */
+export function stagedEvolutionEnabled() {
+  try {
+    return localStorage.getItem('wendao:staged-evolution') !== '0';
+  } catch {
+    return true;
+  }
+}
 
 
 async function boot() {
@@ -142,6 +171,7 @@ async function boot() {
   initNarrative($('#narrative'));
   bindEvents();
   renderQuickActions();
+  initFpsMeter();
 
   try {
     const api = getApi();
@@ -207,12 +237,12 @@ function bindEvents() {
     settings: openSettingsDialog
   };
 
-  for (const button of $$('[data-open]')) {
-    button.addEventListener('click', () => {
-      const key = button.dataset.open;
-      openers[key]?.();
-    });
-  }
+  // 顶栏入口统一走委托，底部「更多」里动态生成的按钮也能用
+  document.addEventListener('click', (event) => {
+    const button = event.target?.closest?.('[data-open]');
+    if (!button) return;
+    openers[button.dataset.open]?.();
+  });
 
   $('#right-tabs').addEventListener('click', (event) => {
     const button = event.target.closest('button[data-tab]');
@@ -244,6 +274,17 @@ function bindEvents() {
     } else if (['1', '2', '3', '4'].includes(key)) {
       if (chooseVisibleOption(Number(key) - 1)) event.preventDefault();
     }
+  });
+
+  $('#scene-time').addEventListener('click', () => {
+    const state = getState();
+    if (!state) return;
+    openTimeEditDialog(state, {
+      onConfirm: () => {
+        renderAll();
+        saveNow(state).catch((error) => toast(`存档失败：${error.message}`, 'error'));
+      }
+    });
   });
 
   $('#send-btn').addEventListener('click', () => sendAction($('#action-input').value));
@@ -333,6 +374,7 @@ function applyReadingSettings(reading = {}) {
     body.classList.add(`bg-${reading.background}`);
   }
   body.classList.toggle('reduce-motion', Boolean(reading.reduceMotion));
+  body.classList.toggle('fx-lite', localStorage.getItem('wendao:fx-lite') === '1');
 }
 
 function switchRightTab(tab) {
@@ -381,6 +423,27 @@ function openSavesDialog() {
     },
     onChanged: () => renderAll()
   });
+}
+
+async function openRenameDialog() {
+  const state = getState();
+  if (!state) return;
+  const next = await promptDialog({
+    title: '改换道号',
+    label: '道号（最多 12 字）',
+    value: state.name || '',
+    okText: '确定'
+  });
+  if (!next) return;
+  if (next.length > 12) {
+    toast('道号最多 12 个字', 'warn');
+    return;
+  }
+  if (next === state.name) return;
+  state.name = next;
+  renderAll();
+  saveNow(state).catch((error) => toast(`存档失败：${error.message}`, 'error'));
+  toast(`道号已改为「${next}」`, 'success');
 }
 
 function openNpcDetailDialog(npc) {
@@ -739,6 +802,130 @@ function pushStory() {
   });
 }
 
+/** 限流时返回需要等待的秒数（0 表示不是限流）。 */
+function rateLimitDelay(message) {
+  const text = String(message || '');
+  if (!(/429|rate.?limit|too many requests|限流/i.test(text))) return 0;
+  const matched =
+    text.match(/retry in\s*(\d+)\s*s/i) || text.match(/retry[-_ ]after["':\s]+(\d+)/i);
+  const seconds = matched ? Number(matched[1]) : 5;
+  return Math.min(30, Math.max(1, Math.round(Number(seconds) || 5)));
+}
+
+/** 把接口原始报错翻译成一句能看懂的话。 */
+function describeLlmError(message) {
+  const text = String(message || '').replace(/\s+/g, ' ').trim();
+  if (!text) return '模型未返回任何内容';
+  if (/429|rate.?limit|too many requests|限流/i.test(text)) {
+    return '模型接口限流（429），稍等片刻再试';
+  }
+  if (/401|unauthorized|invalid api key|incorrect api key|api key/i.test(text)) {
+    return 'API Key 无效或未授权，请到设置里检查';
+  }
+  if (/403|forbidden/i.test(text)) return '接口拒绝访问（403），请检查账号权限或模型名';
+  if (/404|model not found|no such model/i.test(text)) return '模型不存在，请到设置里检查模型名';
+  if (/timeout|timed out|ETIMEDOUT|ECONNRESET|ECONNREFUSED|ENOTFOUND|network|socket/i.test(text)) {
+    return '网络连接失败，请检查网络或代理后重试';
+  }
+  if (/\b5\d\d\b/.test(text) && /error|code|status/i.test(text)) {
+    return '模型服务暂时不可用（5xx），请稍后再试';
+  }
+  return text.length > 120 ? `${text.slice(0, 120)}…` : text;
+}
+
+/** 单路演化：限流自动重试一次，其余错误由运行详情里的「重试」单独重跑。 */
+async function callEvolutionStage(stage, ctx, tracker) {
+  tracker.start(stage.key, stage.label);
+  const startedAt = Date.now();
+  let result;
+  for (let attempt = 1; attempt <= 2; attempt += 1) {
+    try {
+      const messages = buildEvolutionMessages(stage.key, ctx);
+      result = await getApi().llm.chat(uid(`evo-${stage.key}`), messages, {
+        route: 'summary',
+        temperature: 0.1,
+        maxTokens: 1200
+      });
+    } catch (error) {
+      result = { ok: false, error: error.message };
+    }
+    if (result?.aborted) break;
+    if (result?.ok) {
+      const parsed = parseEvolutionDelta(stage.key, result.text, {
+        customItems: ctx.state.customItems
+      });
+      if (!parsed.errors.length) {
+        const applied = applyStateDelta(ctx.state, parsed.delta);
+        tracker.finish(stage.key, {
+          ms: Date.now() - startedAt,
+          response: parsed.raw,
+          changes: applied.changes
+        });
+        return applied;
+      }
+      result = { ok: false, error: '演化结果不是有效 JSON' };
+    }
+    const wait = rateLimitDelay(result?.error);
+    if (attempt === 2) break;
+    if (wait) {
+      tracker.note(stage.key, `限流，${wait} 秒后自动重试`);
+      await new Promise((resolve) => setTimeout(resolve, wait * 1000));
+    } else if (result?.error === '演化结果不是有效 JSON') {
+      // JSON 被截断或掺了说明文字：立刻重跑一次，不必等限流
+      tracker.note(stage.key, '返回不是有效 JSON，自动重试一次');
+    } else {
+      break;
+    }
+  }
+  const message = describeLlmError(result?.error || '演化失败');
+  tracker.fail(stage.key, message, () => void retryEvolutionStage(stage, ctx, tracker));
+  addLog(ctx.state, 'danger', `${stage.label}失败：${message}（可在运行详情中重试）`);
+  return null;
+}
+
+async function retryEvolutionStage(stage, ctx, tracker) {
+  if (busy) {
+    toast('正在推演，请稍候', 'warn');
+    return;
+  }
+  const current = getState();
+  if (!current || current.id !== ctx.state.id || current.turn !== ctx.turn) {
+    toast('该回合已过去，请直接继续游戏', 'warn');
+    return;
+  }
+  busy = true;
+  updateComposerState();
+  try {
+    const applied = await callEvolutionStage(stage, ctx, tracker);
+    if (applied) {
+      for (const eventText of applied.events) addLog(current, 'story', eventText);
+      toast(`${stage.label}已更新`, 'success');
+    }
+    tracker.complete();
+    renderAll();
+    if (isModalOpen()) tracker.open();
+    await saveNow(current).catch((error) => toast(`存档失败：${error.message}`, 'error'));
+  } finally {
+    busy = false;
+    updateComposerState();
+  }
+}
+
+/** 正文之后并行跑三路演化，返回合并后的事件供日志展示。 */
+async function runEvolutionStages(ctx, tracker) {
+  const results = await Promise.all(
+    EVOLUTION_STAGES.map((stage) => callEvolutionStage(stage, ctx, tracker))
+  );
+  const events = [];
+  const changes = [];
+  for (const applied of results) {
+    if (!applied) continue;
+    events.push(...applied.events);
+    changes.push(...applied.changes);
+  }
+  return { events, changes };
+}
+
 async function sendAction(rawText, { extraInstruction = '' } = {}) {
   const state = getState();
   const text = String(rawText || '').trim();
@@ -771,6 +958,7 @@ async function sendAction(rawText, { extraInstruction = '' } = {}) {
   }
 
   const preset = pickPreset(presets, syncPresetSelection(state));
+  const staged = stagedEvolutionEnabled();
   // 行动检定改为自动：从本轮行动里推断属性与难度，掷骰后直接写进本轮提示词
   const autoCheck = autoCheckFor(text);
   const check = autoCheck ? rollCheck(state, autoCheck) : null;
@@ -780,7 +968,8 @@ async function sendAction(rawText, { extraInstruction = '' } = {}) {
     preset,
     userInput: text,
     choicePrompt: settings?.gen?.choicePrompt || '',
-    check
+    check,
+    narrativeOnly: staged
   });
   if (extraInstruction) {
     messages.push({ role: 'system', content: extraInstruction });
@@ -802,15 +991,28 @@ async function sendAction(rawText, { extraInstruction = '' } = {}) {
   state.turn += 1;
   addLog(state, 'action', `第 ${state.turn} 回合：${text}`);
 
+  runTracker = createRunTracker();
+  runTracker.start('narrative', '正文生成');
+  const narrativeStart = Date.now();
   let result;
-  try {
-    result = await api.llm.chat(currentReqId, messages, {
-      temperature: preset.params?.temperature,
-      topP: preset.params?.topP,
-      maxTokens: preset.params?.maxTokens
-    });
-  } catch (error) {
-    result = { ok: false, error: error.message };
+  for (let attempt = 1; attempt <= 3; attempt += 1) {
+    try {
+      result = await api.llm.chat(currentReqId, messages, {
+        temperature: preset.params?.temperature,
+        topP: preset.params?.topP,
+        maxTokens: preset.params?.maxTokens
+      });
+    } catch (error) {
+      result = { ok: false, error: error.message };
+    }
+    if (result.aborted) break;
+    if (result.ok && String(result.text || '').trim()) break;
+    const waitSeconds = rateLimitDelay(result.error);
+    if (!waitSeconds || attempt === 3) break;
+    runTracker?.note('narrative', `限流，${waitSeconds} 秒后自动重试（第 ${attempt + 1} 次）`);
+    updateStream(`（模型接口限流，${waitSeconds} 秒后自动重试……）`);
+    await new Promise((resolve) => setTimeout(resolve, waitSeconds * 1000));
+    streamText = '';
   }
 
   if (!result.ok || !String(result.text || '').trim()) {
@@ -820,10 +1022,27 @@ async function sendAction(rawText, { extraInstruction = '' } = {}) {
     popTurn(state, state.turn);
     userBubble?.remove();
     if (result.aborted) {
+      runTracker?.note('narrative', '已中止，本回合不进入演化');
+      runTracker?.complete();
       endStreamWithError('（已中止本回合）');
     } else {
-      const message = result.ok ? '模型未返回任何内容' : result.error;
-      endStreamWithError(`（生成失败：${message}）`);
+      const message = result.ok ? '模型未返回任何内容' : describeLlmError(result.error);
+      // 正文失败：标记失败并直接结束，不再触发角色/地图/物品演化
+      runTracker?.fail('narrative', message, () => void sendAction(text));
+      runTracker?.complete();
+      const node = endStreamWithError(`（生成失败：${message}）`);
+      if (node) {
+        node.append(
+          el(
+            'button',
+            {
+              class: 'ghost small system-retry-btn',
+              onclick: () => void sendAction(text)
+            },
+            '重新生成'
+          )
+        );
+      }
       addLog(state, 'danger', `生成失败：${message}`);
       toast(message || '生成失败', 'error', 5000);
     }
@@ -834,10 +1053,18 @@ async function sendAction(rawText, { extraInstruction = '' } = {}) {
     return;
   }
 
+  const narrativeMs = Date.now() - narrativeStart;
   const split = splitResponse(result.text || '');
-  let parsed = parseStateDelta(split.rawState, { customItems: state.customItems });
+  runTracker?.finish('narrative', {
+    ms: narrativeMs,
+    response: String(result.text || '').slice(0, 2000)
+  });
+  // 分阶段模式下正文不含状态块，角色/地图/物品由随后三路演化分别结算
+  let parsed = staged
+    ? { delta: {}, errors: [], warnings: [] }
+    : parseStateDelta(split.rawState, { customItems: state.customItems });
 
-  if (parsed.errors.length) {
+  if (!staged && parsed.errors.length) {
     const fixed = await requestStateFix(result.text || '', state);
     if (fixed) {
       parsed = fixed;
@@ -847,7 +1074,7 @@ async function sendAction(rawText, { extraInstruction = '' } = {}) {
     }
   }
 
-  if (!parsed.errors.length && needsResourceSupplement(split.narrative, parsed.delta)) {
+  if (!staged && !parsed.errors.length && needsResourceSupplement(split.narrative, parsed.delta)) {
     const supplement = await requestStateSupplement(result.text || '', state, split.narrative, split.rawState);
     if (supplement) mergeStateDelta(parsed.delta, supplement.delta);
   }
@@ -869,9 +1096,11 @@ async function sendAction(rawText, { extraInstruction = '' } = {}) {
   pushHistory(state, 'assistant', body || '（沉默）');
   const lastMessage = state.history[state.history.length - 1];
   if (lastMessage && choices.length) lastMessage.choices = choices;
+  if (lastMessage) lastMessage.narrativeMs = narrativeMs;
 
   const realmBefore = realmTitle(state.player);
   const applied = applyStateDelta(state, parsed.delta);
+  applied.events.push(...syncRealmFromNarration(state, body || ''));
   const learningIntent = /(练习|研习|研读|修炼|参悟|学习|请教|尝试|施展|练成|习得)/.test(
     String(text || '')
   );
@@ -926,12 +1155,26 @@ async function sendAction(rawText, { extraInstruction = '' } = {}) {
     });
   }
   appendDeltaChips(applied.changes);
+  if (staged && !state.flags?.dead && !state.flags?.ascended) {
+    // 正文已落版，角色演化、地图更新、物品演化并行结算；单路失败不影响其他两路
+    const evolution = await runEvolutionStages(
+      { state, input: text, narrative: body || '', turn: state.turn },
+      runTracker
+    );
+    for (const eventText of evolution.events) addLog(state, 'story', eventText);
+    if (evolution.changes.length) {
+      addLog(state, 'state', `演化结算：${evolution.changes.join('、')}`);
+      appendDeltaChips(evolution.changes);
+    }
+    applied.events.push(...evolution.events);
+    touch(state);
+  }
   const realmAfter = realmTitle(state.player);
   if (realmAfter !== realmBefore) {
     const advanceEvent = applied.events.find((item) => item.includes('晋入'));
     appendSystem(
       advanceEvent
-        ? `修为精进：${advanceEvent}。`
+        ? `${advanceEvent}。`
         : `修为精进：你已由${realmBefore}晋入${realmAfter}。`,
       'good'
     );
@@ -940,10 +1183,12 @@ async function sendAction(rawText, { extraInstruction = '' } = {}) {
     bubble,
     plans: illustrationPlans
   });
-  const stateIssues = detectStateIssues(body || '', parsed.delta, {
-    parseErrors: parsed.errors.length,
-    hasStateBlock: split.hadStateBlock
-  });
+  const stateIssues = staged
+    ? []
+    : detectStateIssues(body || '', parsed.delta, {
+        parseErrors: parsed.errors.length,
+        hasStateBlock: split.hadStateBlock
+      });
   if (stateIssues.length) {
     const checkTurn = state.turn;
     appendStateCheck(stateIssues, {
@@ -961,6 +1206,7 @@ async function sendAction(rawText, { extraInstruction = '' } = {}) {
     }
   }
 
+  runTracker?.complete();
   busy = false;
   currentReqId = null;
   updateComposerState();
@@ -1016,8 +1262,27 @@ const SCENE_PLAN_SYSTEM = [
   '5. title 不超过 12 字；tags 2-4 个，用顿号分隔。'
 ].join('\n');
 
+/** NovelAI 模式下分镜直接产出英文 tag，避免中文提示词二次翻译后跑偏。 */
+const SCENE_PLAN_NOVELAI_RULES = [
+  '6. 每个场景必须额外给出 prompt 字段：NovelAI 可用的英文 Danbooru tag，30-60 个，英文逗号分隔的全小写标签。',
+  '7. prompt 必须覆盖：人数与性别（1boy/1girl/2girls 等）、发型发色、服饰、动作姿势、表情、手持道具、场景建筑、天气、光线、镜头构图，并带 2-3 个画风 tag；把抽象描写落成看得见的元素。',
+  '8. prompt 只写画面里真实存在的东西，不要写 best quality、masterpiece 这类质量词（系统会自动追加），不要中文、不要句子、不要引号。',
+  '示例："prompt":"1boy, solo, black hair, long hair, high ponytail, white hanfu, holding wooden sword, standing, rainy courtyard, wet stone floor, ancient chinese building, weapon rack, overcast sky, soft light, from side, medium shot, chinese ink wash painting, xianxia"'
+].join('\n');
+
+const SCENE_PROMPT_TRANSLATE_SYSTEM = [
+  '你是 Danbooru 标签写手，把一段中文仙侠画面描述转写成 NovelAI 可用的英文 tag。',
+  '只输出英文 tag，用英文逗号分隔；不要句子、解释、引号、编号或换行。',
+  '必须覆盖：人数与性别、发型发色、服饰、动作姿势、表情、手持道具、场景建筑、天气、光线、镜头构图。',
+  '至少 18 个 tag，最多 60 个；不要输出 best quality 一类质量词。'
+].join('\n');
+
 function minSceneCount() {
   return Math.min(4, Math.max(1, Math.round(Number(settings?.image?.count) || 1)));
+}
+
+function needsEnglishScenePrompt() {
+  return settings?.image?.provider === 'novelai';
 }
 
 /** 让模型重读一回合叙事，给出若干配图分镜；失败时返回 { error }。 */
@@ -1027,14 +1292,22 @@ async function requestIllustrationPlans(narrative, limit) {
     .trim()
     .slice(-3500);
   if (!story) return { need: false, plans: [] };
+  const novelai = needsEnglishScenePrompt();
+  const system = [
+    SCENE_PLAN_SYSTEM,
+    novelai ? SCENE_PLAN_NOVELAI_RULES : '',
+    `本次最多给出 ${limit} 处场景。`
+  ]
+    .filter(Boolean)
+    .join('\n');
   try {
     const result = await getApi().llm.chat(
       uid('scene'),
       [
-        { role: 'system', content: `${SCENE_PLAN_SYSTEM}\n本次最多给出 ${limit} 处场景。` },
+        { role: 'system', content: system },
         { role: 'user', content: story }
       ],
-      { route: 'summary', temperature: 0.2, maxTokens: 600 }
+      { route: 'summary', temperature: 0.2, maxTokens: novelai ? 1400 : 900 }
     );
     if (!result.ok) return { error: result.error || '配图解析失败' };
     const parsed = parseIllustrationReply(result.text, story, limit);
@@ -1042,6 +1315,63 @@ async function requestIllustrationPlans(narrative, limit) {
   } catch (error) {
     return { error: error.message || '配图解析失败' };
   }
+}
+
+/** NovelAI 模式下把中文画面补写成英文 tag，供内联标记与旧计划使用。 */
+async function translateScenePrompt(state, plan) {
+  const scene = [
+    String(plan?.description || '').trim(),
+    plan?.tags ? `画面气质：${plan.tags}` : '',
+    state?.location ? `地点：${state.location}` : '',
+    state?.name ? `人物：${state.name}（${state.player?.gender || '男'}）` : ''
+  ]
+    .filter(Boolean)
+    .join('\n')
+    .slice(0, 800);
+  if (!scene) return '';
+  try {
+    const result = await getApi().llm.chat(
+      uid('nai'),
+      [
+        { role: 'system', content: SCENE_PROMPT_TRANSLATE_SYSTEM },
+        { role: 'user', content: scene }
+      ],
+      { route: 'summary', temperature: 0.3, maxTokens: 600 }
+    );
+    if (!result.ok) return '';
+    const tags = sanitizeEnglishPrompt(result.text);
+    return isEnglishPrompt(tags) ? tags : '';
+  } catch {
+    return '';
+  }
+}
+
+/** 给缺少英文 prompt 的分镜补 tag；失败则保持中文，交给生图端兜底翻译。 */
+async function fillEnglishPrompts(state, narrative, plans) {
+  if (!needsEnglishScenePrompt()) return plans;
+  const list = Array.isArray(plans) ? plans : [];
+  const missing = list.filter((plan) => !isEnglishPrompt(plan?.prompt));
+  if (!missing.length) return list;
+  // 先让分镜模型一次性给出全部场景，再按顺序补到缺 tag 的计划上
+  const parsed = await requestIllustrationPlans(narrative, Math.max(minSceneCount(), list.length));
+  const prompts = (parsed?.plans || []).map((plan) => plan.prompt).filter(isEnglishPrompt);
+  if (prompts.length) {
+    let cursor = 0;
+    for (const plan of missing) {
+      if (cursor >= prompts.length) break;
+      plan.prompt = prompts[cursor];
+      cursor += 1;
+    }
+  }
+  await Promise.all(
+    list
+      .filter((plan) => !isEnglishPrompt(plan?.prompt))
+      .map(async (plan) => {
+        const tags = await translateScenePrompt(state, plan);
+        if (tags) plan.prompt = tags;
+      })
+  );
+  return list;
 }
 
 /** AI 重读指定回合并重新配图；没有合适画面时保留原图。 */
@@ -1065,7 +1395,11 @@ async function reillustrateTurn(state, message, bubble) {
       toast('这一回合没有找到适合配图的画面', 'warn', 3200);
       return;
     }
-    const plans = ensurePlanCount(message.content, parsed.plans, min);
+    const plans = await fillEnglishPrompts(
+      state,
+      message.content,
+      ensurePlanCount(message.content, parsed.plans, min)
+    );
     // 重新配图时整组替换，避免新旧插图叠在一起
     for (const old of Array.from(bubble.querySelectorAll('.scene-illustration'))) old.remove();
     const items = [];
@@ -1128,6 +1462,11 @@ async function generateScene(node, item) {
       return false;
     }
     setIllustrationImages(node, images.map((entry) => entry.dataUrl), item.title);
+    const used = images[0] || {};
+    if (used.prompt) {
+      item.usedPrompt = used.prompt;
+      item.usedNegative = used.negative || '';
+    }
     await saveSceneImages(item, images);
     return true;
   } catch (error) {
@@ -1202,7 +1541,11 @@ async function maybeAutoSceneImage(state, narrative, delta, { bubble = null, pla
   if (!shouldAutoIllustrate(state, settings, narrative, delta, plans)) return;
   const image = settings?.image || {};
   if (image.provider === 'openai' && !image.hasKey && !settings?.hasKey) return;
-  const chosen = ensurePlanCount(narrative, Array.isArray(plans) ? plans : [], minSceneCount());
+  const chosen = await fillEnglishPrompts(
+    state,
+    narrative,
+    ensurePlanCount(narrative, Array.isArray(plans) ? plans : [], minSceneCount())
+  );
   if (!chosen.length) return;
   state.flags = state.flags || {};
   state.flags.lastAutoImageTurn = state.turn;
@@ -1290,7 +1633,7 @@ async function requestStateFix(fullText, state = null) {
     },
     {
       role: 'user',
-      content: `以下叙事文本末尾的状态块无法解析。请根据叙事推断本回合发生的数值变化，并只输出 JSON 对象。允许字段：hp, spirit, exp, stones, age, reputation, karma, attrs, itemDefs, addItems, removeItems, skills, flags, npcs, memoryAdd, memoryResolve, encounter, quests, sect, factions, timelineAdd, timeAdvance, summary。若无法判断，输出 {}。\n\n${String(fullText).slice(-2500)}`
+      content: `以下叙事文本末尾的状态块无法解析。请根据叙事推断本回合发生的数值变化，并只输出 JSON 对象。允许字段：hp, spirit, exp, stones, age, reputation, karma, itemDefs, addItems, removeItems, skills, flags, npcs, memoryAdd, memoryResolve, encounter, quests, sect, factions, timelineAdd, timeAdvance, summary。若无法判断，输出 {}。\n\n${String(fullText).slice(-2500)}`
     }
   ];
   const result = await api.llm.chat(uid('fix'), messages, {
@@ -1448,25 +1791,13 @@ function renderQuickActions() {
 
   const actions = [
     { label: '推动剧情', run: pushStory },
-    {
-      label: '打坐修炼',
-      run: () => {
-        const current = getState();
-        const weather = current ? weatherOf(current) : null;
-        sendAction(`（此刻天色${weather?.name || '晴'}）我盘膝坐下，运转功法，缓缓吐纳灵气。`);
-      }
-    },
     { label: '探查四周', run: () => sendAction('我留神观察四周的动静。') },
     { label: '历练寻敌', run: openBattleDialog },
     { label: '探索秘境', run: openDungeonDialog },
-    { label: '演武测试', run: openSandboxBattle },
-    { label: '功法与技能', run: openSkillBookDialog },
     { label: '储物袋', run: openBagDialog },
     { label: '知识书', run: openCodexDialog },
     { label: '洞府', run: openCaveDialog },
-    { label: '查看舆图', run: openMapDialog },
-    { label: '绘制画卷', run: openImageGenDialog },
-    { label: '冲击瓶颈', run: openBreakthroughDialog }
+    { label: '查看舆图', run: openMapDialog }
   ];
   for (const action of actions) addButton(action.label, action.run);
 }
@@ -2016,7 +2347,8 @@ function renderAll() {
     onBag: openBagDialog,
     onSkills: openSkillBookDialog,
     onSandbox: openSandboxBattle,
-    onMeditate: () => sendAction('我盘膝坐下，运转功法，缓缓吐纳灵气。')
+    onRename: openRenameDialog,
+    onMeditate: () => runLocationAction({ id: 'meditate', label: '打坐调息', kind: 'rest' })
   });
   renderRightPanel($('#right-body'), state, rightTab, rightPanelHandlers(state));
   renderSceneBar(state);
@@ -2041,7 +2373,7 @@ function renderSceneBar(state) {
   const period = periodOf(state.time);
   $('#scene-location').textContent = `所在：${state.location}`;
   $('#scene-time').textContent = `第 ${state.time.year} 年 ${state.time.month} 月 ${state.time.day} 日 · ${period.name}`;
-  $('#scene-time').title = `${period.name}（${period.range}）`;
+  $('#scene-time').title = `${period.name}（${period.range}）· 点按校正时序`;
   $('#scene-weather').textContent = `天色：${weather.name}`;
   $('#scene-weather').title = weather.desc;
   $('#scene-realm').textContent = `${state.name} · ${realmTitle(state.player)}`;

@@ -1,13 +1,14 @@
 import { createRng } from '../util/rng.js';
-import { equipmentBonus, passiveBonus, rootBonus } from './stats.js';
+import { COMBAT_LABELS, combatOf, realmStatRange } from './stats.js';
 import { ARTS, artInfo, artPower } from './proficiency.js';
 
+/** 判定用的都是「属性」面板上的同一套数值，气运单列。 */
 export const CHECK_ATTRIBUTES = [
-  { id: 'str', name: '力道' },
-  { id: 'agi', name: '身法' },
-  { id: 'con', name: '体魄' },
-  { id: 'spr', name: '神识' },
-  { id: 'wit', name: '悟性' },
+  { id: 'atk', name: COMBAT_LABELS.atk },
+  { id: 'spd', name: COMBAT_LABELS.spd },
+  { id: 'def', name: COMBAT_LABELS.def },
+  { id: 'sense', name: COMBAT_LABELS.sense },
+  { id: 'mp', name: COMBAT_LABELS.mp },
   { id: 'luck', name: '气运' }
 ];
 
@@ -32,49 +33,62 @@ function signed(value) {
   return number >= 0 ? `+${number}` : `${number}`;
 }
 
-/** 属性、百艺、装备、被动、灵根与境界提供的检定修正。 */
+/**
+ * 把属性换算成一个小的检定加值：同境界内越接近该境界上限，加值越高。
+ * 十项属性动辄上千，直接当修正会彻底压过 d20，所以按境界区间归一化。
+ */
+export function checkAttrModifier(state, key) {
+  const player = state?.player || {};
+  if (key === 'luck') {
+    const luck = Number(player.luck);
+    return Math.max(-4, Math.min(6, Math.round((Number.isFinite(luck) ? luck : 5) - 5)));
+  }
+  const value = Math.max(0, Number(combatOf(player, state)?.[key]) || 0);
+  const [min, max] = realmStatRange(player.realm, key);
+  const span = Math.max(1, max - min);
+  return Math.max(-2, Math.min(6, Math.round(((value - min) / span) * 5)));
+}
+
+/** 属性与境界提供的检定修正；属性里已含装备、被动与灵根加成。 */
 export function modifierBreakdown(state, attribute, artId = '') {
   const player = state?.player || {};
   const attr = attrOf(attribute);
-  const base = Math.max(0, Math.round(Number(player.attrs?.[attr.id]) || 5));
-  const attrMod = base - 5;
+  const base =
+    attr.id === 'luck'
+      ? Math.max(0, Math.round(Number(player.luck) || 5))
+      : Math.max(0, Math.round(Number(combatOf(player, state)?.[attr.id]) || 0));
+  const attrMod = checkAttrModifier(state, attr.id);
   const artMod = artId ? Math.round(artPower(state, artId) * 2) : 0;
-  const equipMod = equipmentBonus(player, attr.id, state);
-  const passiveMod = passiveBonus(player, attr.id, state);
-  const rootMod = rootBonus(player, attr.id);
   const realmMod = Math.max(0, Math.round(Number(player.realm) || 0)) * 2;
   return {
     base,
     attrMod,
     artMod,
-    equipMod,
-    passiveMod,
-    rootMod,
     realmMod,
-    total: attrMod + artMod + equipMod + passiveMod + rootMod + realmMod
+    total: attrMod + artMod + realmMod
   };
 }
 
 // 自动检定：按玩家行动里的动作词推断属性，按语气与处境词推断难度
 const AUTO_ATTRIBUTE_RULES = [
   {
-    id: 'agi',
+    id: 'spd',
     pattern: /潜行|潜入|溜走|溜过去|躲开|闪避|闪身|跃起|跃过|攀上|攀爬|翻墙|跳下|跳过|跟踪|尾随|脱身|绕开|轻手轻脚|屏息/
   },
   {
-    id: 'str',
+    id: 'atk',
     pattern: /搬起|推开|拉起|抬起|举起|劈开|砸开|硬闯|破门|掰开|扛起|撞开|撬开|拽住/
   },
   {
-    id: 'con',
+    id: 'def',
     pattern: /忍住|硬撑|撑住|熬过|抗住|抵御|中毒|寒毒|负重|憋气|长途|硬挨/
   },
   {
-    id: 'spr',
+    id: 'sense',
     pattern: /观察|探查|感知|神识|聆听|倾听|听出|嗅出|搜寻|辨识|察觉|凝神|扫视|留意|打量|端详/
   },
   {
-    id: 'wit',
+    id: 'mp',
     pattern: /推演|推理|破解|参悟|研究|分析|解阵|布阵|设局|算计|回忆|推断|琢磨|筹划/
   },
   { id: 'luck', pattern: /赌一把|碰运气|抽签|随缘|听天由命/ }
@@ -128,11 +142,9 @@ export function checkText(check) {
   const art = check.artName ? `，${check.artName} ${signed(check.breakdown.artMod)}` : '';
   return `${label}${check.attributeName}检定：d20=${check.roll}，修正 ${signed(
     check.modifier
-  )}（属性 ${signed(check.breakdown.attrMod)}${art}，装备 ${signed(
-    check.breakdown.equipMod
-  )}，境界 ${signed(check.breakdown.realmMod)}），合计 ${check.total}，难度 ${check.dc}（${
-    check.difficultyName
-  }），结果：${verdict}。`;
+  )}（属性 ${signed(check.breakdown.attrMod)}${art}，境界 ${signed(
+    check.breakdown.realmMod
+  )}），合计 ${check.total}，难度 ${check.dc}（${check.difficultyName}），结果：${verdict}。`;
 }
 
 /** 把检定结果写成提示词中的强约束，避免 AI 自行反转成败。 */

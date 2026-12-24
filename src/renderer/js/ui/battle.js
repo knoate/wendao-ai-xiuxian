@@ -1,20 +1,24 @@
 import { el } from '../util/dom.js';
 import {
+  ROOT_ELEMENTS,
   attackOf,
   agilityOf,
   defenseOf,
   encounterTier,
   getItemDef,
   makeEnemy,
+  maxHp,
   realmTitle,
   staminaOf
 } from '../game/stats.js';
+import { CHECK_LEVELS } from '../game/dice.js';
 import {
   effectForSkill,
   activeSkillEntries,
   sandboxSkillEntries,
   sandboxPassiveEntries,
   skillCooldown,
+  skillGrowthText,
   skillRole,
   skillTarget,
   skillSignature,
@@ -34,10 +38,109 @@ import {
   statusList
 } from '../game/battle.js';
 import { inventoryList, spendStamina } from '../game/state.js';
-import { normalizeNpcSkills } from '../game/npcs.js';
+import { normalizeNpcSkills, npcEnemyFor } from '../game/npcs.js';
 import { isMuted, play as playSfx, playSkillVisual, toggleMuted } from '../sfx.js';
 import { openModal, forceClose, toast } from './modal.js';
 import { playSkillPixelFx, skillImpactProfile } from './pixel-fx.js';
+
+// 采样一帧耗时中位数，用于判断特效播放期间是否掉帧
+const MOUNT_SLOT_ORDER = [
+  'topbar',
+  'arena',
+  'groups',
+  'log',
+  'test',
+  'passive',
+  'result',
+  'picker',
+  'items',
+  'actions',
+  'hint'
+];
+
+function checkCard(check) {
+  const level = CHECK_LEVELS.find((item) => item.id === check.level) || CHECK_LEVELS[2];
+  const sign = check.modifier >= 0 ? '+' : '-';
+  const damageText = check.damage ? `造成 ${check.damage} 点伤害` : level.success ? '未造成伤害' : '未能得手';
+  return el(
+    'div',
+    { class: 'battle-check', style: `border-left:3px solid ${level.color}` },
+    el(
+      'div',
+      { class: 'battle-check-head' },
+      el('span', { style: `color:${level.color}` }, `> EVENT_INIT: ${check.title || '斗法判定'}`),
+      el('span', { class: 'battle-check-realm' }, `[${check.attackerTitle || '—'}]`)
+    ),
+    el(
+      'div',
+      { class: 'battle-check-body' },
+      el(
+        'div',
+        {},
+        el('span', { class: 'dim' }, '动作：'),
+        `${check.action} vs ${check.targetName || '目标'}`
+      ),
+      el(
+        'div',
+        {},
+        el('span', { class: 'dim' }, '命中：'),
+        `🎲 ${check.die} ${sign} ${Math.abs(check.modifier)} = `,
+        el('b', { style: `color:${level.color}` }, String(check.total))
+      ),
+      el(
+        'div',
+        {},
+        el('span', { class: 'dim' }, '本次难度：'),
+        `${check.dc}${check.gap ? `（境界差 ${Math.abs(check.gap)}）` : '（同境）'}`
+      )
+    ),
+    el(
+      'div',
+      { class: 'battle-check-foot' },
+      el('span', { style: `color:${level.color};font-weight:600` }, `${level.mark} 【${level.label}】`),
+      el('span', { class: 'dim' }, '|'),
+      el('span', { style: 'color:#ff9800' }, damageText)
+    )
+  );
+}
+
+function logLine(entry, latest) {
+  const node = el(
+    'div',
+    { class: `battle-line ${entry.kind || 'system'} ${latest ? 'latest' : ''}` },
+    entry.check ? checkCard(entry.check) : null,
+    el('div', {}, entry.text)
+  );
+  return node;
+}
+
+// 只追加新增的战斗记录，不重画历史
+function appendLog(list, entries, from) {
+  const prev = list.lastElementChild;
+  if (prev) prev.classList.remove('latest');
+  for (let index = from; index < entries.length; index += 1) {
+    list.append(logLine(entries[index], index === entries.length - 1));
+  }
+}
+
+// 复用已挂载的战场：同步外观、回合横幅与参战者，保留光效层与浮字
+function patchArena(oldArena, newArena) {
+  oldArena.className = newArena.className;
+  const oldBanner = oldArena.querySelector('.round-banner');
+  const newBanner = newArena.querySelector('.round-banner');
+  if (oldBanner && newBanner) oldBanner.replaceWith(newBanner);
+  else if (newBanner) oldArena.append(newBanner);
+  else if (oldBanner) oldBanner.remove();
+  const oldFighters = [...oldArena.querySelectorAll('.combatant')];
+  const newFighters = [...newArena.querySelectorAll('.combatant')];
+  newFighters.forEach((node, index) => {
+    if (oldFighters[index]) oldFighters[index].replaceWith(node);
+    else oldArena.append(node);
+  });
+  for (let index = newFighters.length; index < oldFighters.length; index += 1) {
+    oldFighters[index].remove();
+  }
+}
 
 export function openBattle({
   state,
@@ -57,6 +160,8 @@ export function openBattle({
   let testMode = Boolean(sandbox);
   let introPlayed = false;
   let bannerRound = 0;
+  // 已挂载的斗法界面，用于逐回合增量更新，避免整块重建造成的顿挫
+  let mounted = null;
   const sandboxExtraSkill = testSkillName || null;
   const sandboxExtraDef = testSkillDef?.name === sandboxExtraSkill ? testSkillDef : null;
   const originalVitals = { hp: state.player.hp, spirit: state.player.spirit };
@@ -67,12 +172,13 @@ export function openBattle({
   };
   const TEST_DUMMY_NAMES = ['甲', '乙', '丙', '丁', '戊'];
   const TARGET_TIER_LABELS = ['同境', '高阶', '强敌', '死斗'];
+  const dummyHp = Math.max(100, Math.round(maxHp(state.player, state) * 1.5));
   const makeTestDummy = (suffix) => ({
     name: `试炼木人·${suffix}`,
     realm: state.player.realm,
     stage: state.player.stage,
-    hp: 600,
-    maxHp: 600,
+    hp: dummyHp,
+    maxHp: dummyHp,
     atk: 1,
     def: 2,
     agi: 1,
@@ -89,7 +195,9 @@ export function openBattle({
     ];
     const grid = el('div', { class: 'option-grid battle-setup-grid' });
     for (const item of tiers) {
-      const enemy = makeEnemy(state.player.realm, item.tier, (Date.now() ^ Math.floor(Math.random() * 1e9)) >>> 0);
+      const enemy = makeEnemy(state.player.realm, item.tier, (Date.now() ^ Math.floor(Math.random() * 1e9)) >>> 0, {
+        playerStage: state.player.stage
+      });
       grid.append(
         el(
           'button',
@@ -137,7 +245,9 @@ export function openBattle({
               el(
                 'span',
                 {},
-                `气血 ${enemy.maxHp} · 攻 ${enemy.atk} · 防 ${enemy.def} · 速 ${enemy.agi}`
+                `气血 ${enemy.maxHp} · 攻 ${enemy.atk} · 防 ${enemy.def} · 速 ${enemy.agi}${
+                  ROOT_ELEMENTS[enemy.element]?.name ? ` · ${ROOT_ELEMENTS[enemy.element].name}属` : ''
+                }`
               )
             )
           )
@@ -276,6 +386,7 @@ export function openBattle({
     const skillCooldownLeft = skillName ? cooldownRemaining(battle, skillName) : 0;
     const skillBaseCooldown = skill ? skillCooldown(skill) : 0;
     const skillRoleLabel = skill ? SKILL_ROLE_LABELS[skillRole(skill)] || '术法' : '术法';
+    const skillGrowth = skillGrowthText(battle.playerRealm);
     const skillTargetText =
       skill && skillRole(skill) === 'attack'
         ? skillTarget(skill) === 'all'
@@ -337,20 +448,10 @@ export function openBattle({
           ? '气机渐定'
           : '气机流转';
 
-    const logList = el(
+    let logList = el(
       'div',
       { class: 'battle-log' },
-      ...battle.log.map((entry, index) =>
-        el(
-          'div',
-          {
-            class: `battle-line ${entry.kind || 'system'} ${
-              index === battle.log.length - 1 ? 'latest' : ''
-            }`
-          },
-          entry.text
-        )
-      )
+      ...battle.log.map((entry, index) => logLine(entry, index === battle.log.length - 1))
     );
 
     const arenaClass = [
@@ -364,7 +465,7 @@ export function openBattle({
       .filter(Boolean)
       .join(' ');
 
-    const arena = el(
+    let arena = el(
       'div',
       { class: arenaClass },
       el('div', { class: 'battle-sky' }),
@@ -376,7 +477,7 @@ export function openBattle({
       combatant({
         side: 'enemy',
         name: enemy.name,
-        subtitle: realmTitle({ realm: enemy.realm, stage: enemy.stage }),
+        subtitle: enemySubtitle(enemy),
         hp: enemy.hp,
         maxHp: enemy.maxHp,
         prevHp: before?.targetName === enemy.name ? before.targetHp : undefined,
@@ -406,7 +507,12 @@ export function openBattle({
           def: Math.round(defenseOf(state.player, state)),
           agi: Math.round(agilityOf(state.player, state))
         },
-        statuses: statusList(battle.playerStatus),
+        statuses: [
+          ...statusList(battle.playerStatus),
+          ...(battle.charge
+            ? [{ kind: 'charge', label: `蓄势 ×${battle.charge.mult}`, turns: 1, value: 0 }]
+            : [])
+        ],
         low: lowPlayer,
         down: over && battle.winner === 'enemy'
       }),
@@ -440,11 +546,19 @@ export function openBattle({
                 ? `调息中 · ${skillCooldownLeft} 回合 · 可切换其他术法`
                 : `消耗 ${skill.active.cost} 灵力 · ${skillRoleLabel}${skillTargetText}${
                     skillBaseCooldown > 0 ? ` · 冷却 ${skillBaseCooldown} 回合` : ''
-                  }${skillTemp ? ' · 演武试用' : ''}`
+                  }${skillGrowth ? ` · ${skillGrowth}` : ''}${skillTemp ? ' · 演武试用' : ''}`
               : '尚无主动术法，被动只提供常驻属性',
             () => doAction('skill'),
             false,
             !skill || skillCooldownLeft > 0
+          ),
+          actionButton(
+            '蓄',
+            battle.charge ? `蓄势 ×${battle.charge.mult}` : '蓄势',
+            battle.charge
+              ? `再凝一层，下一击 ×${Math.min(2.2, battle.charge.mult + 0.2).toFixed(1)} · 被控会散势`
+              : '沉腰蓄势，下一击威力 ×1.8，此回合不出手',
+            () => doAction('charge')
           ),
           actionButton('守', '守御', '减半伤害，回复 8 灵力', () => doAction('defend')),
           actionButton(
@@ -494,7 +608,9 @@ export function openBattle({
                 },
                 `${entry.name} · ${SKILL_ROLE_LABELS[skillRole(entry.def)] || '术法'}${targetText} · ${
                   entry.def.active.cost
-                } 灵${cooldownText}${entry.sample ? ' · 演武示例' : entry.temp ? ' · 未习得' : ''}`
+                } 灵${cooldownText}${skillGrowth ? ` · ${skillGrowth}` : ''}${
+                  entry.sample ? ' · 演武示例' : entry.temp ? ' · 未习得' : ''
+                }`
               );
             })
           )
@@ -548,9 +664,14 @@ export function openBattle({
           'div',
           { class: 'battle-test-bar' },
           el(
-            'span',
-            {},
-            `演武测试 · 当前 ${testTargetCount} 具木人 · 攻击、群攻与辅助技能均可试用；功法与被动技能仅提供常驻属性`
+            'div',
+            { class: 'battle-test-info' },
+            el('b', { class: 'battle-test-title' }, `演武测试 · ${testTargetCount} 具木人`),
+            el(
+              'span',
+              { class: 'battle-test-desc' },
+              '不结算伤害、不耗时，可反复试招；功法与被动只提供常驻属性'
+            )
           ),
           el(
             'div',
@@ -578,14 +699,12 @@ export function openBattle({
         )
       : null;
 
-    openModal({
-      title: '斗法',
-      body: el(
+    const builtBody = el(
+      'div',
+      { class: 'battle' },
+      el(
         'div',
-        { class: 'battle' },
-        el(
-          'div',
-          { class: 'battle-topbar' },
+        { class: 'battle-topbar' },
           el('span', { class: 'battle-round' }, roundText),
           el('span', { class: 'battle-status' }, statusText),
           chips.length
@@ -600,7 +719,7 @@ export function openBattle({
             { class: 'battle-enemy-title' },
             groupTargets
               ? `${testMode ? '群攻靶场' : '群战'} · ${groupTargets.length} 个目标`
-              : `${enemy.name} · ${realmTitle({ realm: enemy.realm, stage: enemy.stage })}`
+              : `${enemy.name} · ${enemySubtitle(enemy)}`
           ),
           el(
             'button',
@@ -725,29 +844,91 @@ export function openBattle({
               }攻击可触发暴击 · 守御减免伤害并回灵 · 术法消耗灵力 · 脱身失败会被追击，连续逃跑成功率递减`
             )
           : null
-      ),
-      footer: el(
-        'div',
-        { class: 'modal-actions' },
-        el('button', { class: 'ghost', onclick: () => forceClose() }, testMode ? '结束测试' : '离开')
-      ),
-      width: '860px',
-      onClose: () => {
-        if (testMode) {
-          state.player.hp = originalVitals.hp;
-          state.player.spirit = originalVitals.spirit;
-          onChanged?.();
-          return;
-        }
-        if (battle && !battle.over && !finished) {
-          battle.over = true;
-          battle.winner = 'fled';
-          completeBattle();
-        }
-        onChanged?.();
-        onClosed?.(lastResult);
+    );
+
+    // 给每个板块打槽位标记，便于逐回合就地替换变化的小块
+    const claimSlot = (node, key) => {
+      if (node && node.nodeType === 1) node.dataset.slot = key;
+    };
+    claimSlot(builtBody.querySelector('.battle-topbar'), 'topbar');
+    claimSlot(arena, 'arena');
+    claimSlot(builtBody.querySelector('.battle-group-targets'), 'groups');
+    claimSlot(builtBody.querySelector('.battle-log-wrap'), 'log');
+    claimSlot(testBar, 'test');
+    claimSlot(passiveNote, 'passive');
+    claimSlot(resultBox, 'result');
+    claimSlot(picker, 'picker');
+    claimSlot(itemPicker, 'items');
+    claimSlot(actions, 'actions');
+    claimSlot(builtBody.querySelector('.battle-hint'), 'hint');
+
+    // 同一场斗法逐回合更新：复用战场与纪事列表，只替换变化的小块
+    const reusable = Boolean(mounted && mounted.battle === battle && mounted.body.isConnected);
+    if (reusable) {
+      const host = mounted.body;
+      const oldArena = mounted.arena;
+      const oldLog = mounted.logList;
+      // 记下当前滚动位置，更新完再还原，避免纪事变长变短时整块界面上跳
+      const scroller = host.closest('.modal-body') || host;
+      const keepScroll = scroller.scrollTop;
+      const incoming = new Map();
+      for (const node of builtBody.children) {
+        if (node.dataset?.slot) incoming.set(node.dataset.slot, node);
       }
-    });
+      const desired = [];
+      for (const key of MOUNT_SLOT_ORDER) {
+        const node = incoming.get(key);
+        if (!node) continue;
+        desired.push(key === 'arena' ? oldArena : key === 'log' ? oldLog : node);
+      }
+      // 先清掉上一轮的旧板块，避免出现重复的技能按钮与顶栏
+      for (const child of [...host.children]) {
+        if (!desired.includes(child)) child.remove();
+      }
+      let cursor = host.firstElementChild;
+      for (const node of desired) {
+        if (node === cursor) {
+          cursor = cursor.nextElementSibling;
+          continue;
+        }
+        host.insertBefore(node, cursor);
+        cursor = node.nextElementSibling;
+      }
+      patchArena(oldArena, arena);
+      appendLog(oldLog, battle.log, mounted.logCount);
+      arena = oldArena;
+      logList = oldLog;
+      mounted.logCount = battle.log.length;
+      scroller.scrollTop = keepScroll;
+    } else {
+      mounted = { battle, body: builtBody, arena, logList, logCount: battle.log.length };
+      openModal({
+        title: '斗法',
+        body: builtBody,
+        footer: el(
+          'div',
+          { class: 'modal-actions' },
+          el('button', { class: 'ghost', onclick: () => forceClose() }, testMode ? '结束测试' : '离开')
+        ),
+        width: '860px',
+        onClose: () => {
+          mounted = null;
+          if (testMode) {
+            state.player.hp = originalVitals.hp;
+            state.player.spirit = originalVitals.spirit;
+            onChanged?.();
+            return;
+          }
+          if (battle && !battle.over && !finished) {
+            battle.over = true;
+            battle.winner = 'fled';
+            completeBattle();
+          }
+          onChanged?.();
+          onClosed?.(lastResult);
+        }
+      });
+    }
 
     logList.scrollTop = logList.scrollHeight;
     if (fx) {
@@ -781,6 +962,7 @@ export function openBattle({
     const actionSound = {
       attack: 'swing',
       skill: null,
+      charge: 'cast',
       defend: 'guard',
       flee: 'flee',
       item: 'guard'
@@ -825,6 +1007,12 @@ export function openBattle({
   if (encounter?.name) {
     const tier = Math.max(0, Math.min(3, Math.round(Number(encounter.tier) || 0)));
     const makeEncounterEnemy = (info, index) => {
+      // 具名人物直接按人物档案参战：战力来自 npcCombat，命格与手段都属于他自己
+      const fromNpc = npcEnemyFor(state, info.name);
+      if (fromNpc) {
+        fromNpc.desc = fromNpc.desc || info.desc || '';
+        return fromNpc;
+      }
       const infoTier = encounterTier(
         { ...info, tier: info.tier ?? tier },
         state.player.realm
@@ -833,7 +1021,7 @@ export function openBattle({
         state.player.realm,
         infoTier,
         ((Date.now() ^ Math.floor(Math.random() * 1e9)) + index * 104729) >>> 0,
-        { name: info.name, desc: info.desc }
+        { name: info.name, desc: info.desc, playerStage: state.player.stage }
       );
       const encounterSkills = normalizeNpcSkills(info.skills);
       if (encounterSkills.length) {
@@ -868,6 +1056,18 @@ export function openBattle({
     battle = createBattle(state, enemy, extras);
     if (!testMode) spendStamina(state, 8);
     if (encounter.desc) battle.log.push({ kind: 'system', text: encounter.desc });
+    if (enemy.npcTraits?.length) {
+      battle.log.push({
+        kind: 'system',
+        text: `${enemy.name}命格「${enemy.npcTraits.join('、')}」，此战按他自己的修为与命格结算。`
+      });
+    }
+    if (enemy.npcEdge > 0) {
+      battle.log.push({
+        kind: 'system',
+        text: `${enemy.name}境界压你一头，出手却留着几分——他要拦你，未必真要杀你。`
+      });
+    }
     if (extras.length) {
       battle.log.push({
         kind: 'system',
@@ -912,6 +1112,17 @@ function bar(label, value, max, kind, prevValue) {
       })
     )
   );
+}
+
+/** 敌人副标题：境界之后带上属性与具名人物的命格，一眼看出对手是谁。 */
+function enemySubtitle(enemy) {
+  const realm = realmTitle({ realm: enemy?.realm, stage: enemy?.stage });
+  const elementName = ROOT_ELEMENTS[enemy?.element]?.name;
+  const traits = (enemy?.npcTraits || []).slice(0, 2);
+  const parts = [realm];
+  if (elementName) parts.push(`${elementName}属`);
+  if (traits.length) parts.push(traits.join('、'));
+  return parts.join(' · ');
 }
 
 function combatant({
@@ -981,9 +1192,24 @@ function combatant({
 }
 
 function actionButton(glyph, name, sub, onclick, primary = false, disabled = false) {
-  return el(
+  const button = el(
     'button',
-    { class: `battle-action ${primary ? 'primary' : ''}`, onclick, disabled },
+    {
+      class: `battle-action ${primary ? 'primary' : ''}`,
+      disabled,
+      onclick: () => {
+        if (button.dataset.busy === '1') return;
+        button.dataset.busy = '1';
+        button.classList.add('pressed');
+        // 先让按下态绘制一帧，再结算并播放特效，避免点击瞬间看起来像没反应
+        requestAnimationFrame(() => {
+          requestAnimationFrame(() => {
+            button.classList.remove('pressed');
+            onclick();
+          });
+        });
+      }
+    },
     el('span', { class: 'action-glyph' }, glyph),
     el(
       'span',
@@ -992,6 +1218,7 @@ function actionButton(glyph, name, sub, onclick, primary = false, disabled = fal
       el('span', { class: 'action-sub' }, sub)
     )
   );
+  return button;
 }
 
 const PASSIVE_LABELS = {
@@ -1016,6 +1243,8 @@ function collectFx(events) {
     missEnemy: false,
     missPlayer: false,
     guard: false,
+    charge: false,
+    charged: false,
     lethal: false,
     skill: null,
     element: null,
@@ -1026,6 +1255,8 @@ function collectFx(events) {
     groupHits: []
   };
   for (const event of events) {
+    if (event.charge) fx.charge = true;
+    if (event.charged) fx.charged = true;
     if (event.target === 'enemy') {
       if (event.damage) fx.enemyDamage += event.damage;
       if (event.groupTarget) {
@@ -1389,6 +1620,12 @@ function animateFx(arena, fx, state, extraDef = null, opts = {}) {
     setTimeout(() => player.classList.remove('guarding'), 700);
   }
 
+  if (fx.charge) {
+    player.classList.add('charging');
+    spawnFloat(player, '蓄势', 'charge');
+    setTimeout(() => player.classList.remove('charging'), 900);
+  }
+
   if (fx.skill) {
     player.classList.add('casting');
     setTimeout(() => player.classList.remove('casting'), 900);
@@ -1431,6 +1668,10 @@ function animateFx(arena, fx, state, extraDef = null, opts = {}) {
         enemy.classList.remove('hit');
         if (skillSig) enemy.classList.remove(`hit-${skillSig}`);
       }, skillSig ? 900 : 520);
+      if (fx.charged) {
+        arena.classList.add('shake');
+        setTimeout(() => arena.classList.remove('shake'), 520);
+      }
     } else if (missEnemy) {
       spawnFloat(enemy, '落空', 'miss');
     }
@@ -1470,9 +1711,19 @@ function animateFx(arena, fx, state, extraDef = null, opts = {}) {
 
 function animateBars(scope) {
   const bars = scope.querySelectorAll('.bar-fill[data-from], .bar-ghost[data-from]');
+  const native = document.body.classList.contains('native-app');
   for (const fill of bars) {
-    const from = fill.getAttribute('data-from');
-    const to = fill.getAttribute('data-to');
+    const from = Math.max(0, Math.min(100, Number(fill.getAttribute('data-from')) || 0));
+    const to = Math.max(0, Math.min(100, Number(fill.getAttribute('data-to')) || 0));
+    if (native) {
+      // 手机上用 transform 缩放代替宽度过渡，避免每帧重排
+      fill.classList.add('bar-scale');
+      fill.style.width = '100%';
+      fill.style.transform = `scaleX(${from / 100})`;
+      void fill.getBoundingClientRect();
+      fill.style.transform = `scaleX(${to / 100})`;
+      continue;
+    }
     fill.style.width = `${from}%`;
     void fill.getBoundingClientRect();
     fill.style.width = `${to}%`;
@@ -1493,6 +1744,24 @@ function buildResult(battle, lastResult) {
         ['战利品', rewards.drop ? getItemDef(state, rewards.drop)?.name || '一件' : '无']
       ]
     : [];
+  const stats = battle.stats;
+  const statCells = stats
+    ? [
+        ['回合', `${battle.turn}`],
+        ['造成伤害', `${stats.dealt}`],
+        ['承受伤害', `${stats.taken}`],
+        ['最高单击', `${stats.maxHit}`],
+        ['大成功', `${stats.crits}`]
+      ]
+    : [];
+  // 败北代价单独列出，让玩家一眼看到损失
+  const costCells =
+    defeat && (lastResult?.lostStones || lastResult?.lostExp)
+      ? [
+          lastResult.lostStones ? ['遗失灵石', `-${lastResult.lostStones}`] : null,
+          lastResult.lostExp ? ['修为倒退', `-${lastResult.lostExp}`] : null
+        ].filter(Boolean)
+      : [];
 
   return el(
     'div',
@@ -1516,6 +1785,34 @@ function buildResult(battle, lastResult) {
           'div',
           { class: 'reward-grid' },
           ...cells.map(([label, value]) =>
+            el(
+              'div',
+              { class: 'reward-cell' },
+              el('span', {}, label),
+              el('b', {}, value)
+            )
+          )
+        )
+      : null,
+    costCells.length
+      ? el(
+          'div',
+          { class: 'reward-grid battle-cost-grid' },
+          ...costCells.map(([label, value]) =>
+            el(
+              'div',
+              { class: 'reward-cell' },
+              el('span', {}, label),
+              el('b', {}, value)
+            )
+          )
+        )
+      : null,
+    statCells.length
+      ? el(
+          'div',
+          { class: 'reward-grid battle-stat-grid' },
+          ...statCells.map(([label, value]) =>
             el(
               'div',
               { class: 'reward-cell' },

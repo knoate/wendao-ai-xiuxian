@@ -14,8 +14,7 @@ const BASE = {
   rootId: 'dual',
   rootElements: ['wood', 'fire'],
   backgroundId: 'rogue',
-  traitId: 'keen',
-  fortuneId: 'jade_slip'
+  traitId: 'keen'
 };
 
 function makeChoices(fields) {
@@ -45,6 +44,7 @@ test('人生字段策略：手动沿用保留核心设定，全自动重新生�
   assert.ok(auto.name);
   assert.ok(auto.rootId);
   assert.ok(auto.backgroundId);
+  assert.equal('fortuneId' in auto, false);
 });
 
 test('五轮推演会汇总属性、天赋、羁绊、落脚点与前半生总结', () => {
@@ -56,7 +56,7 @@ test('五轮推演会汇总属性、天赋、羁绊、落脚点与前半生总�
   assert.ok(result.summary.includes('岁'));
   assert.ok(result.talent?.name);
   assert.ok(result.talent?.rarityName);
-  assert.ok(Object.keys(result.attrs).length > 0);
+  assert.ok(Object.keys(result.combat).length > 0);
   assert.ok(result.bonds.length > 0);
   assert.ok(result.startSceneId);
 });

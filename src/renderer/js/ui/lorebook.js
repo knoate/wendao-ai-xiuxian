@@ -1,7 +1,7 @@
 import { el } from '../util/dom.js';
 import { uid } from '../util/id.js';
 import { getApi } from '../core/api.js';
-import { matchLore, sillyTavernToLore } from '../game/lorebook.js';
+import { buildLoreCopies, matchLore, sillyTavernToLore } from '../game/lorebook.js';
 import { openModal, forceClose, toast, confirmDialog } from './modal.js';
 
 const DEFAULT_BOOK_ID = 'default';
@@ -10,6 +10,8 @@ export async function openLorebook({ onChanged } = {}) {
   const api = getApi();
   let books = [];
   let activeId = DEFAULT_BOOK_ID;
+  const selected = new Set();
+  let currentEntries = [];
 
   const loadBooks = async () => {
     const info = await api.lore.books();
@@ -23,15 +25,29 @@ export async function openLorebook({ onChanged } = {}) {
     await loadBooks();
     const all = await api.lore.list();
     const entries = all.filter((entry) => (entry.bookId || DEFAULT_BOOK_ID) === activeId);
+    currentEntries = entries;
+    for (const id of [...selected]) {
+      if (!entries.some((entry) => entry.id === id)) selected.delete(id);
+    }
     const list = el('div', { class: 'list' });
+    const boxes = new Map();
 
     if (!entries.length) list.append(el('div', { class: 'empty-hint' }, '当前方案还没有世界书条目。'));
 
     for (const entry of entries) {
+      const box = el('input', { class: 'lore-check', type: 'checkbox', title: '选中后可批量复制到其他方案' });
+      box.checked = selected.has(entry.id);
+      box.addEventListener('change', () => {
+        if (box.checked) selected.add(entry.id);
+        else selected.delete(entry.id);
+        syncBulkBar();
+      });
+      boxes.set(entry.id, box);
       list.append(
         el(
           'div',
           { class: 'list-item' },
+          box,
           el(
             'div',
             { class: 'list-main' },
@@ -77,6 +93,92 @@ export async function openLorebook({ onChanged } = {}) {
       );
     }
 
+    const countLabel = el('span', { class: 'muted' }, '未选中条目');
+    const copyBtn = el('button', { class: 'primary small' }, '复制到方案…');
+    copyBtn.disabled = true;
+    copyBtn.addEventListener('click', () => renderCopyPicker());
+    const bulkBar = el(
+      'div',
+      { class: 'inline-row lore-bulk' },
+      countLabel,
+      el(
+        'button',
+        {
+          class: 'ghost small',
+          onclick: () => {
+            for (const entry of entries) {
+              selected.add(entry.id);
+              const box = boxes.get(entry.id);
+              if (box) box.checked = true;
+            }
+            syncBulkBar();
+          }
+        },
+        '全选'
+      ),
+      el(
+        'button',
+        {
+          class: 'ghost small',
+          onclick: () => {
+            for (const box of boxes.values()) box.checked = false;
+            selected.clear();
+            syncBulkBar();
+          }
+        },
+        '取消选择'
+      ),
+      copyBtn
+    );
+    const syncBulkBar = () => {
+      countLabel.textContent = selected.size ? `已选 ${selected.size} 条` : '未选中条目';
+      copyBtn.disabled = !selected.size;
+    };
+    syncBulkBar();
+
+    const renderCopyPicker = () => {
+      const picked = currentEntries.filter((entry) => selected.has(entry.id));
+      const targets = books.filter((book) => book.id !== activeId);
+      const pickBody = el(
+        'div',
+        { class: 'form' },
+        el('p', { class: 'muted' }, `将选中的 ${picked.length} 条条目复制到：`),
+        targets.length
+          ? el(
+              'div',
+              { class: 'list' },
+              ...targets.map((book) =>
+                el(
+                  'button',
+                  {
+                    class: 'ghost',
+                    onclick: async () => {
+                      const copies = buildLoreCopies(picked, book.id, uid('c'));
+                      for (const copy of copies) await api.lore.save(copy);
+                      selected.clear();
+                      toast(`已复制 ${copies.length} 条到「${book.name}」`, 'success', 4000);
+                      onChanged?.();
+                      await renderList();
+                    }
+                  },
+                  book.name
+                )
+              )
+            )
+          : el('div', { class: 'empty-hint' }, '当前没有其他方案，先新建一个方案再复制。')
+      );
+      openModal({
+        title: '复制条目到方案',
+        body: pickBody,
+        footer: el(
+          'div',
+          { class: 'modal-actions' },
+          el('button', { class: 'ghost', onclick: () => renderList() }, '取消')
+        ),
+        width: '520px'
+      });
+    };
+
     openModal({
       title: '世界书',
       body: el(
@@ -86,8 +188,9 @@ export async function openLorebook({ onChanged } = {}) {
         el(
           'p',
           { class: 'muted' },
-          `当前方案「${bookName(activeId)}」共 ${entries.length} 条，只有当前方案的条目会注入提示词。支持导入 SillyTavern 世界书 / character_book JSON。`
+          `当前方案「${bookName(activeId)}」共 ${entries.length} 条，只有当前方案的条目会注入提示词。勾选条目可批量复制到其他方案；支持导入 SillyTavern 世界书 / character_book JSON。`
         ),
+        bulkBar,
         list
       ),
       footer: el(
@@ -159,6 +262,7 @@ export async function openLorebook({ onChanged } = {}) {
         return;
       }
       activeId = result.activeId || target;
+      selected.clear();
       toast(`已切换到「${bookName(activeId)}」`, 'success');
       onChanged?.();
       await renderList();

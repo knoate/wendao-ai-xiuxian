@@ -157,8 +157,9 @@ export const LEGACY_BOONS = [
     id: 'body',
     name: '道体余韵',
     cost: 8,
-    desc: '全属性 +1，气血与灵力随之增长。',
-    attrs: { str: 1, agi: 1, con: 1, spr: 1, wit: 1, luck: 1 }
+    desc: '气血 +30、法力 +20，诸项属性略增，气运 +1。',
+    luck: 1,
+    combat: { hp: 30, mp: 20, atk: 2, def: 2, spd: 2, mAtk: 2, mDef: 2, sense: 1 }
   },
   {
     id: 'pills',
@@ -175,8 +176,7 @@ export const LEGACY_BOONS = [
     id: 'art',
     name: '残篇传承',
     cost: 12,
-    desc: '开局习得青木剑诀，悟性 +1。',
-    attrs: { wit: 1 },
+    desc: '开局习得青木剑诀。',
     skills: ['青木剑诀']
   }
 ];

@@ -94,12 +94,11 @@ test('补全增量不会覆盖模型已写的字段', () => {
 
 test('parseStateDelta 解析合法增量', () => {
   const { delta, errors } = parseStateDelta(
-    '{"hp":-12,"spirit":8,"exp":30,"stones":5,"attrs":{"wit":1},"addItems":[{"id":"heal_pill","qty":2}],"karma":["欠李四一份人情"],"timeAdvance":2,"summary":"雨夜入镇"}'
+    '{"hp":-12,"spirit":8,"exp":30,"stones":5,"addItems":[{"id":"heal_pill","qty":2}],"karma":["欠李四一份人情"],"timeAdvance":2,"summary":"雨夜入镇"}'
   );
   assert.deepEqual(errors, []);
   assert.equal(delta.hp, -12);
   assert.equal(delta.exp, 30);
-  assert.equal(delta.attrs.wit, 1);
   assert.deepEqual(delta.addItems, [{ id: 'heal_pill', qty: 2 }]);
   assert.deepEqual(delta.karma, ['欠李四一份人情']);
   assert.equal(delta.timeAdvance, 2);
@@ -126,10 +125,10 @@ test('parseStateDelta 拒绝坏 JSON 并忽略未知字段/物品', () => {
   assert.equal(warnings.length, 2);
 });
 
-test('parseStateDelta 限制超大数值与属性增量', () => {
+test('parseStateDelta 限制超大数值，且不再接受资质 attrs', () => {
   const { delta } = parseStateDelta('{"hp":99999,"attrs":{"str":50}}');
   assert.equal(delta.hp, 600);
-  assert.equal(delta.attrs.str, 5);
+  assert.equal(delta.attrs, undefined, '资质已删除，模型给的 attrs 应被忽略');
 });
 
 test('parseStateDelta 支持代码围栏', () => {

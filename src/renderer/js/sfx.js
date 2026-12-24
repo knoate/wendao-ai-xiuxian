@@ -5,6 +5,7 @@ let ctx = null;
 let master = null;
 let noiseBuffer = null;
 let muted = false;
+let lastResume = 0;
 /** 预约播放的时间偏移（秒），用于把命中音色对齐到画面峰值 */
 let startOffset = 0;
 
@@ -24,7 +25,11 @@ function ensureContext() {
       master.gain.value = muted ? 0 : VOLUME;
       master.connect(ctx.destination);
     }
-    if (ctx.state === 'suspended') ctx.resume().catch(() => {});
+    // 每次播放都 resume 会在安卓上反复触发音频焦点切换，限制为每秒最多一次
+    if (ctx.state === 'suspended' && performance.now() - lastResume > 1000) {
+      lastResume = performance.now();
+      ctx.resume().catch(() => {});
+    }
     return ctx;
   } catch {
     return null;

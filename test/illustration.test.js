@@ -8,7 +8,9 @@ import {
   ensurePlanCount,
   extractIllustrationPlan,
   extractIllustrationPlans,
+  isEnglishPrompt,
   parseIllustrationReply,
+  sanitizeEnglishPrompt,
   stripIllustrationMarkers
 } from '../src/renderer/js/game/illustration.js';
 import { buildScenePrompt, shouldAutoIllustrate } from '../src/renderer/js/game/scene.js';
@@ -280,4 +282,62 @@ test('图库汇总：空存档与缺字段时不报错', () => {
     collectIllustrationHistory({ history: [{ role: 'assistant', content: '无图' }] }),
     []
   );
+});
+
+test('NovelAI：分镜返回的英文 prompt 会被解析并清洗', () => {
+  const narrative = '雨后的青砖地上积着几汪浅水。\n\n他握了握木剑，花纹边缘的毛刺扎手。';
+  const reply = JSON.stringify({
+    need: true,
+    scenes: [
+      {
+        description: '萧听澜立于雨后庭院，握着木剑',
+        title: '雨后庭院',
+        tags: '凌厉、肃杀',
+        anchor: '花纹边缘的毛刺扎手。',
+        prompt:
+          '```\n1boy, solo, black hair, high ponytail, white hanfu, holding wooden sword, rainy courtyard, wet stone floor, ancient chinese building, chinese ink wash painting\n```'
+      }
+    ]
+  });
+  const parsed = parseIllustrationReply(reply, narrative);
+  assert.equal(parsed.plans[0].title, '雨后庭院');
+  assert.ok(isEnglishPrompt(parsed.plans[0].prompt));
+  assert.ok(parsed.plans[0].prompt.includes('holding wooden sword'));
+  assert.ok(!parsed.plans[0].prompt.includes('```'));
+});
+
+test('NovelAI：中文 prompt 不会被当成英文 tag', () => {
+  const narrative = '少年出剑。';
+  const parsed = parseIllustrationReply(
+    JSON.stringify({
+      need: true,
+      scenes: [{ description: '少年持剑而立，衣袂翻飞', anchor: '少年出剑。', prompt: '少年，持剑，白衣' }]
+    }),
+    narrative
+  );
+  assert.equal(parsed.plans[0].prompt, '');
+  assert.equal(isEnglishPrompt('少年，持剑，白衣'), false);
+  assert.equal(sanitizeEnglishPrompt('  "1boy, blue eyes" \n'), '1boy, blue eyes');
+});
+
+test('NovelAI：英文 prompt 直接作为生图提示词，不再拼中文结构', () => {
+  const settings = { image: { style: '中国水墨仙侠风' } };
+  const state = { name: '萧听澜', location: '清虚门' };
+  const tags =
+    '1boy, solo, black hair, high ponytail, white hanfu, holding wooden sword, rainy courtyard, medium shot';
+  const prompt = buildScenePrompt(settings, state, '整段叙事', {
+    description: '萧听澜立于雨后庭院',
+    tags: '凌厉、肃杀',
+    prompt: tags
+  });
+  assert.equal(prompt, tags);
+  assert.equal(prompt.includes('场景：'), false);
+
+  const withEnglishStyle = buildScenePrompt(
+    { image: { style: 'chinese ink wash painting' } },
+    state,
+    '整段叙事',
+    { description: '庭院', tags: '', prompt: tags }
+  );
+  assert.equal(withEnglishStyle, `chinese ink wash painting, ${tags}`);
 });

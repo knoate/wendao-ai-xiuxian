@@ -31,11 +31,17 @@
   display: grid;
   place-items: center;
   border: 1px solid var(--gold-dim);
-  color: var(--gold-strong);
-  font-size: 22px;
-  border-radius: 4px;
-  background: radial-gradient(circle at 30% 20%, rgba(201, 169, 106, 0.25), transparent 65%);
+  border-radius: 6px;
+  overflow: hidden;
+  background: #0c171c;
   box-shadow: inset 0 0 18px rgba(201, 169, 106, 0.12);
+}
+
+.seal img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
 }
 
 .brand-text h1 {
@@ -140,6 +146,17 @@
 .scene-bar span:last-child {
   margin-left: auto;
   color: var(--gold);
+}
+
+#scene-time {
+  cursor: pointer;
+  border-bottom: 1px dashed rgba(201, 169, 106, 0.32);
+  transition: color 0.15s ease, border-color 0.15s ease;
+}
+
+#scene-time:hover {
+  color: var(--gold);
+  border-bottom-color: var(--gold-dim);
 }
 
 .narrative {

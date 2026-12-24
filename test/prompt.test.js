@@ -289,13 +289,17 @@ test('人物规则与人物档案快照进入提示词', () => {
       identity: '七玄门弟子',
       relationship: '友善',
       affinity: 22,
-      companion: true
+      companion: true,
+      traits: ['lucky'],
+      life: { goal: '拜入黄枫谷' }
     },
     { name: '厉飞雨', note: '好勇斗狠' }
   ];
   const snapshot = buildSnapshot(state);
-  assert.match(snapshot, /人物：.*韩立（炼气四层·七玄门弟子·友善·好感22，同行）/);
-  assert.match(snapshot, /厉飞雨（好感0·好勇斗狠）/);
+  assert.match(snapshot, /人物：.*韩立（炼气四层·七玄门弟子·友善·好感22·命:福缘深厚/);
+  assert.match(snapshot, /韩立（.*·命:福缘深厚/);
+  assert.match(snapshot, /·求:拜入黄枫谷/);
+  assert.match(snapshot, /厉飞雨（好感0·好勇斗狠/);
 
   const { messages } = buildMessages({
     state,

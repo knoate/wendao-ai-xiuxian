@@ -56,6 +56,32 @@ export function formatTime(time) {
   return `${formatDate(time)} · ${periodOf(time).name} · ${seasonOf(time)}季`;
 }
 
+/** 十二时辰序号（0=子时）取一个落在该时辰内的整点，供手动校时使用。 */
+export function hourOfPeriodIndex(index) {
+  const raw = Math.round(Number(index));
+  const safe = (((Number.isFinite(raw) ? raw : 0) % 12) + 12) % 12;
+  return (safe * 2 + 23) % 24;
+}
+
+/** 把手动输入的时序夹到合法范围，非法或缺省值回退到 fallback。 */
+export function normalizeTime(raw, fallback = {}) {
+  const base = { year: 1, month: 1, day: 1, hour: 8, ...fallback };
+  const pick = (key, min, max) => {
+    const source = raw?.[key];
+    const missing = source === null || source === undefined || source === '';
+    const value = missing ? Number.NaN : Math.round(Number(source));
+    if (Number.isFinite(value)) return Math.max(min, Math.min(max, value));
+    const backup = Math.round(Number(base[key]));
+    return Number.isFinite(backup) ? Math.max(min, Math.min(max, backup)) : min;
+  };
+  return {
+    year: pick('year', 1, 9999),
+    month: pick('month', 1, MONTHS_PER_YEAR),
+    day: pick('day', 1, DAYS_PER_MONTH),
+    hour: pick('hour', 0, 23)
+  };
+}
+
 /**
  * 推进小时数，返回跨过的天数与日期变化。
  */

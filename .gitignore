@@ -24,6 +24,25 @@ Desktop.ini
 .env
 .env.*
 *.local
+android/local.properties
+android/keystore.properties
+signing/
+
+# 本地构建工具与缓存（不纳入版本管理）
+/.tooling/
+/.gradle-home/
+/.build-logs/
+/.android-sdk/
+/.preview/
+
+# Android 构建产物与缓存
+android/.gradle/
+android/build/
+android/app/build/
+android/app/.cxx/
+android/capacitor-cordova-android-plugins/build/
+android/*.iml
+android/.idea/
 
 # 测试与调试产出
 coverage/
@@ -31,3 +50,7 @@ coverage/
 *.png.tmp
 .screenshots/
 .trae-html-share-packages/
+
+# 本地导入的云端源码包与压缩包
+apk/
+*.zip

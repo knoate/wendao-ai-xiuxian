@@ -5,6 +5,9 @@ import {
   ITEMS,
   maxHp,
   maxSpirit,
+  advanceCombat,
+  baselineCombat,
+  combatOf,
   rootOf,
   awakenRoot,
   traitBreakthroughBonus,
@@ -22,7 +25,12 @@ export function breakthroughInfo(state, { useElixir = false } = {}) {
   const heartDemon = (player.heartDemon || 0) * 4;
   const root = rootOf(player).chance || 0;
   const trait = traitBreakthroughBonus(player);
-  const wit = Math.floor((player.attrs?.wit || 5) / 10);
+  // 悟性看「法力」：法力比同境界更深厚，冲关时便多一分守住灵台的底气
+  const mpBase = Math.max(1, baselineCombat(player.realm, player.stage).mp);
+  const wit = Math.max(
+    0,
+    Math.min(3, Math.round(((Number(combatOf(player, state).mp) - mpBase) / mpBase) * 10))
+  );
   const elixir = useElixir ? ITEMS.break_pill.value : 0;
   const formation = formationBreakthroughBonus(state);
   const cave = caveBreakthroughBonus(state);
@@ -81,10 +89,11 @@ export function attemptBreakthrough(state, { useElixir = false } = {}) {
     player.exp = 0;
     player.lifespan = REALMS[player.realm].lifespan;
     player.heartDemon = Math.max(0, (player.heartDemon || 0) - 1);
-    for (const key of Object.keys(player.attrs)) player.attrs[key] += 1;
+    // 境界跃迁：先按增量规则掷出理论值，低于新境界下限者修正为「下限 + 一次 0.2x 随机」
+    advanceCombat(player, rng);
     if (roll >= 95) {
-      player.attrs.wit += 3;
-      messages.push('灵台清明，若有所悟（悟性 +3）。');
+      player.combat.mp = Math.round((Number(player.combat.mp) || 0) * 1.1);
+      messages.push('灵台清明，若有所悟（法力 +10%）。');
     }
     const awakening = awakenRoot(player);
     if (awakening) messages.push(awakening.message);

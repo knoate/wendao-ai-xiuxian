@@ -1,11 +1,12 @@
 import { el, clear } from '../util/dom.js';
+import { renderCharPanel } from './char-panel.js';
 import {
   REALMS,
   backgroundOf,
-  attrsOf,
-  attackOf,
-  agilityOf,
-  defenseOf,
+  combatOf,
+  currentCombatOf,
+  COMBAT_KEYS,
+  COMBAT_LABELS,
   maxHp,
   maxSpirit,
   stageNeed,
@@ -27,8 +28,7 @@ import {
 } from '../game/skills.js';
 import { beastKindLabel, beastStatusLabel } from '../game/beasts.js';
 import { ARTS, artInfo } from '../game/proficiency.js';
-import { ATTR_NAMES } from '../game/state.js';
-import { npcAffinity, npcRelationKind } from '../game/npcs.js';
+import { npcAffinity, npcRelationKind, npcTraitNames } from '../game/npcs.js';
 import { MEMORY_SECTIONS, memoryCount } from '../game/memory.js';
 import {
   QUEST_KINDS,
@@ -73,413 +73,11 @@ export function renderLeftPanel(container, state, handlers = {}) {
     );
     return;
   }
-
-  const player = state.player;
-  const root = rootOf(player);
-  const bg = backgroundOf(player.backgroundId || '');
-  const dead = Boolean(state.flags?.dead);
-  const ascended = Boolean(state.flags?.ascended);
-  const ready = isReadyToBreakthrough(player);
-  const attrs = attrsOf(player, state);
-
-  const hpMax = maxHp(player, state);
-  const hpPercent = hpMax > 0 ? player.hp / hpMax : 0;
-  const statuses = [];
-  if (ascended) {
-    statuses.push(['已飞升', 'ascended']);
-  } else if (dead) {
-    statuses.push(['寿元已尽', 'dead']);
-  } else {
-    if (ready) statuses.push(['修为圆满', 'ready']);
-    if (hpPercent <= 0.25) statuses.push(['濒死', 'danger']);
-    else if (hpPercent < 0.7) statuses.push(['负伤', 'warn']);
-    else statuses.push(['气血充盈', 'good']);
-    if ((player.heartDemon || 0) >= 50) statuses.push(['心魔缠身', 'demon']);
-    if (player.lifespan - player.age <= 10) statuses.push(['寿元将尽', 'warn']);
-  }
-
-  container.append(
-    el(
-      'div',
-      { class: 'panel-section char-card' },
-      el(
-        'div',
-        { class: 'char-head' },
-        el(
-          'div',
-          { class: 'char-avatar' },
-          el('span', { class: 'char-avatar-main' }, (state.name || '道').slice(0, 1)),
-          el('i', {}, '道')
-        ),
-        el(
-          'div',
-          { class: 'char-id' },
-          el('div', { class: 'char-name' }, state.name),
-          el(
-            'div',
-            { class: 'char-sub' },
-            `${player.gender || '—'} · ${rootTitle(player)} · ${bg?.name || '散修'}`
-          )
-        )
-      ),
-      el(
-        'div',
-        { class: 'realm-row' },
-        el('span', { class: 'realm-title' }, realmTitle(player)),
-        el(
-          'span',
-          { class: `realm-tag ${ready ? 'ready' : ''} ${dead ? 'dead' : ''}` },
-          ascended ? '已飞升' : dead ? '寿元已尽' : ready ? '修为圆满' : '修行中'
-        )
-      ),
-      el(
-        'div',
-        { class: 'char-status' },
-        ...statuses.map(([text, kind]) =>
-          el('span', { class: `tag mini status-${kind}` }, text)
-        )
-      )
-    )
-  );
-
-  if (state.talent) {
-    container.append(
-      el(
-        'div',
-        { class: 'panel-section' },
-        el('div', { class: 'panel-section-head' }, el('h4', {}, '天赋')),
-        el(
-          'p',
-          { class: 'panel-note' },
-          `${state.talent.name}（${state.talent.rarityName || '凡品'}）：${state.talent.desc}`
-        )
-      )
-    );
-  }
-
-  const need = stageNeed(player);
-  const remaining = Math.max(0, Math.ceil(need - player.exp));
-  const realmInfo = REALMS[player.realm] || REALMS[0];
-  const atMaxStage = player.stage >= maxStageOf(player.realm);
-  const nextRealm = REALMS[player.realm + 1];
-  const progressNote = ready
-    ? '修为已圆满，可在下方冲击瓶颈。'
-    : atMaxStage
-      ? `距冲击${nextRealm?.name || '飞升'}还需 ${remaining} 修为。`
-      : `距${realmInfo.name}${realmInfo.suffix || ''}${stageNameOf(player.realm, player.stage + 1)}还需 ${remaining} 修为。`;
-
-  container.append(
-    el(
-      'div',
-      { class: 'panel-section' },
-      bar('气血', player.hp, hpMax, 'hp'),
-      bar('灵力', player.spirit, maxSpirit(player, state), 'spirit'),
-      bar('精力', staminaOf(player), STAMINA_MAX, 'stamina'),
-      bar('修为', player.exp, need, 'exp'),
-      bar('心魔', player.heartDemon || 0, 100, 'demon'),
-      el('p', { class: 'panel-note' }, progressNote)
-    )
-  );
-
-  const atk = attackOf(player, state);
-  const def = defenseOf(player, state);
-  const agi = agilityOf(player, state);
-  const power = Math.round(atk * 2 + def * 1.5 + agi * 1.2 + hpMax * 0.12 + (player.realm + 1) * 20);
-
-  container.append(
-    el(
-      'div',
-      { class: 'panel-section' },
-      el(
-        'div',
-        { class: 'panel-section-head' },
-        el('h4', {}, '斗法'),
-        el(
-          'button',
-          { class: 'text-btn', onclick: () => handlers.onSandbox?.() },
-          '演武'
-        )
-      ),
-      el(
-        'div',
-        { class: 'combat-grid' },
-        combatItem('攻伐', atk),
-        combatItem('护体', def),
-        combatItem('身法', agi),
-        combatItem('战力', power)
-      )
-    )
-  );
-
-  container.append(
-    el(
-      'div',
-      { class: 'panel-section meta-grid' },
-      meta('寿元', `${player.age} / ${player.lifespan}`),
-      meta('灵石', player.stones),
-      meta('声望', player.reputation),
-      meta('气运', attrs.luck)
-    )
-  );
-  container.append(
-    el('p', { class: 'panel-note' }, `当前时序：${formatTime(state.time)}`)
-  );
-
-  const attrGrid = el('div', { class: 'attr-grid' });
-  for (const [key, label] of Object.entries(ATTR_NAMES)) {
-    attrGrid.append(el('div', { class: 'attr-item' }, el('span', {}, label), el('b', {}, attrs[key])));
-  }
-  container.append(el('div', { class: 'panel-section' }, el('h4', {}, '根骨资质'), attrGrid));
-
-  const artGrid = el('div', { class: 'art-grid' });
-  for (const art of ARTS) {
-    const info = artInfo(player.proficiency?.[art.id]);
-    artGrid.append(
-      el(
-        'div',
-        {
-          class: `art-item ${info.levelIndex > 0 ? 'unlocked' : ''}`,
-          title: `${art.name}：${art.effect}`
-        },
-        el(
-          'div',
-          { class: 'art-head' },
-          el('b', {}, art.name),
-          el('span', { class: 'art-level' }, `${info.levelName} · ${info.percent}%`)
-        ),
-        el(
-          'div',
-          { class: 'art-track' },
-          el('div', { class: 'art-fill', style: `width:${info.percent}%` })
-        ),
-        el('div', { class: 'art-effect' }, info.desc)
-      )
-    );
-  }
-  container.append(
-    el(
-      'div',
-      { class: 'panel-section' },
-      el(
-        'div',
-        { class: 'panel-section-head' },
-        el('h4', {}, '百艺'),
-        el(
-          'button',
-          {
-            class: 'ghost small',
-            onclick: () => window.dispatchEvent(new CustomEvent('wendao:open-arts'))
-          },
-          '修习'
-        )
-      ),
-      artGrid
-    )
-  );
-
-  container.append(
-    el(
-      'div',
-      { class: 'panel-section' },
-      el('h4', {}, '道基'),
-      el(
-        'div',
-        { class: 'origin-block' },
-        el(
-          'div',
-          { class: 'origin-head' },
-          el('b', {}, rootTitle(player)),
-          el('span', { class: 'tag mini' }, `修为 ×${root.exp}`),
-          root.chance ? el('span', { class: 'tag mini' }, `突破 +${root.chance}%`) : null,
-          root.wit ? el('span', { class: 'tag mini' }, `悟性 +${root.wit}`) : null,
-          ...rootElementsOf(player).map((element) =>
-            el(
-              'span',
-              { class: 'tag mini root-element', style: `color:${element.color}` },
-              `${element.name}灵根`
-            )
-          ),
-          el('span', { class: 'tag mini' }, '同属性术法 +15%')
-        ),
-        el('p', { class: 'origin-desc' }, root.desc),
-        el(
-          'p',
-          { class: 'origin-desc' },
-          rootElementsOf(player)
-            .map((element) => `${element.name}：${element.desc}`)
-            .join('　')
-        ),
-        el(
-          'div',
-          { class: 'origin-head' },
-          el('b', {}, bg?.name || '散修'),
-          el('span', { class: 'tag mini' }, `初始声望 ${bg?.reputation ?? 0}`)
-        ),
-        el('p', { class: 'origin-desc' }, bg?.desc || '来历不明，独行于仙途。')
-      )
-    )
-  );
-
-  const skills = (player.skills || []).map((name) => {
-    const def = getSkillDef(state, name);
-    return {
-      name,
-      def,
-      role: skillRole(def),
-      effect: effectForSkill(state, name),
-      isAI: Boolean(state.customSkills?.[name])
-    };
-  });
-  const arts = skills.filter((item) => item.role === 'art');
-  const actives = skills.filter((item) => item.role === 'attack' || item.role === 'support');
-  const passives = skills.filter((item) => item.role === 'passive');
-  const attackCount = actives.filter((item) => item.role === 'attack').length;
-  const supportCount = actives.length - attackCount;
-  const aiCount = skills.filter((item) => item.isAI).length;
-
-  const passiveText = (def) => {
-    const labels = { spirit: '灵力', agi: '身法', atk: '攻击', hp: '气血', def: '防御' };
-    return Object.entries(def?.passive || {})
-      .map(([key, value]) => `${labels[key] || key} +${value}`)
-      .join('，');
-  };
-
-  const skillTag = (item, glyph) => {
-    const tip = [
-      SKILL_ROLE_LABELS[item.role] || '未明',
-      `${ELEMENT_LABELS[item.effect.element] || '光'}属性`,
-      item.def?.active ? `耗灵 ${item.def.active.cost}，威力 ${item.def.active.power}` : '',
-      item.def?.passive ? passiveText(item.def) : '',
-      item.def?.desc || ''
-    ]
-      .filter(Boolean)
-      .join('\n');
-    const filter =
-      item.role === 'art' ? 'art' : item.role === 'passive' ? 'passive' : 'active';
-    return el(
-      'span',
-      {
-        class: `tag skill-tag ${item.def?.active ? 'active' : 'passive'} ${
-          item.role === 'support' ? 'support' : ''
-        } ${item.def?.active && item.def?.passive ? 'both' : ''} ${item.isAI ? 'ai' : ''}`,
-        title: tip,
-        onclick: () => handlers.onSkills?.(filter)
-      },
-      el('span', { class: 'skill-tag-kind' }, glyph),
-      item.name
-    );
-  };
-
-  const artsWrap = el('div', { class: 'tag-list' });
-  if (!arts.length) artsWrap.append(el('span', { class: 'muted' }, '尚无功法'));
-  for (const item of arts) artsWrap.append(skillTag(item, '法'));
-
-  container.append(
-    el(
-      'div',
-      { class: 'panel-section' },
-      el(
-        'div',
-        { class: 'panel-section-head' },
-        el('h4', {}, `功法 ${arts.length}`),
-        el('button', { class: 'text-btn', onclick: () => handlers.onSkills?.('art') }, '管理')
-      ),
-      el('div', { class: 'skill-counts' }, el('span', {}, '修行心法')),
-      artsWrap
-    )
-  );
-
-  const activeWrap = el('div', { class: 'tag-list' });
-  if (!actives.length) activeWrap.append(el('span', { class: 'muted' }, '尚无主动技能'));
-  for (const item of actives) {
-    activeWrap.append(skillTag(item, item.role === 'support' ? '辅' : '攻'));
-  }
-
-  container.append(
-    el(
-      'div',
-      { class: 'panel-section' },
-      el(
-        'div',
-        { class: 'panel-section-head' },
-        el('h4', {}, `主动技能 ${actives.length}`),
-        el('button', { class: 'text-btn', onclick: () => handlers.onSkills?.('active') }, '管理')
-      ),
-      el(
-        'div',
-        { class: 'skill-counts' },
-        el('span', {}, `攻击 ${attackCount}`),
-        el('span', {}, `辅助 ${supportCount}`),
-        aiCount ? el('span', { class: 'ai' }, `AI ${aiCount}`) : null
-      ),
-      activeWrap
-    )
-  );
-
-  const passiveWrap = el('div', { class: 'tag-list' });
-  if (!passives.length) passiveWrap.append(el('span', { class: 'muted' }, '尚无被动技能'));
-  for (const item of passives) passiveWrap.append(skillTag(item, '被'));
-
-  container.append(
-    el(
-      'div',
-      { class: 'panel-section' },
-      el(
-        'div',
-        { class: 'panel-section-head' },
-        el('h4', {}, `被动技能 ${passives.length}`),
-        el('button', { class: 'text-btn', onclick: () => handlers.onSkills?.('passive') }, '管理')
-      ),
-      el('div', { class: 'skill-counts' }, el('span', {}, '常驻被动加成')),
-      passiveWrap
-    )
-  );
-
-  container.append(
-    el(
-      'div',
-      { class: 'panel-section panel-actions' },
-      el(
-        'button',
-        {
-          class: 'primary',
-          disabled: !ready || dead || ascended,
-          onclick: () => handlers.onBreakthrough?.()
-        },
-        ready ? '冲击瓶颈' : '修为未满'
-      ),
-      el(
-        'div',
-        { class: 'action-row' },
-        el('button', { class: 'ghost', onclick: () => handlers.onBag?.() }, '储物袋'),
-        el('button', { class: 'ghost', onclick: () => handlers.onMeditate?.(), disabled: dead || ascended }, '打坐修炼')
-      )
-    )
-  );
-}
-
-function bar(label, value, max, kind) {
-  const safeMax = Math.max(1, Math.round(max));
-  const percent = Math.max(0, Math.min(100, Math.round((value / safeMax) * 100)));
-  return el(
-    'div',
-    { class: 'bar-block' },
-    el(
-      'div',
-      { class: 'bar-head' },
-      el('span', {}, label),
-      el('span', {}, `${Math.round(value)} / ${safeMax}`)
-    ),
-    el('div', { class: 'bar-track' }, el('div', { class: `bar-fill ${kind}`, style: `width:${percent}%` }))
-  );
+  renderCharPanel(container, state, handlers);
 }
 
 function meta(label, value) {
   return el('div', { class: 'meta-item' }, el('span', {}, label), el('b', {}, value));
-}
-
-function combatItem(label, value) {
-  return el('div', { class: 'combat-item' }, el('span', {}, label), el('b', {}, value));
 }
 
 export function renderRightPanel(container, state, tab, handlers = {}) {
@@ -953,6 +551,7 @@ function renderNpcs(container, state, handlers = {}) {
     const kind = npcRelationKind(relation);
     const affinity = npcAffinity(npc);
     const meta = [npc.realm, npc.identity].filter(Boolean).join(' · ') || '来历不明';
+    const traits = npcTraitNames(npc);
     list.append(
       el(
         'button',
@@ -976,7 +575,11 @@ function renderNpcs(container, state, handlers = {}) {
               el('div', { class: 'npc-name' }, npc.name),
               npc.companion ? el('span', { class: 'npc-companion' }, '同行') : null
             ),
-            el('div', { class: 'npc-sub' }, `${meta} · 好感 ${affinity}`)
+            el(
+              'div',
+              { class: 'npc-sub' },
+              `${meta} · 好感 ${affinity}${traits.length ? ` · ${traits[0]}` : ''}`
+            )
           ),
           el('span', { class: `tag mini rel-${kind}` }, relation)
         ),

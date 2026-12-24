@@ -1,4 +1,19 @@
 /**
+ * 批量复制世界书条目到另一个方案：生成新的 id 与 bookId，其余字段原样保留。
+ */
+export function buildLoreCopies(entries, targetBookId, stamp = Date.now().toString(36)) {
+  const target = String(targetBookId || '').trim();
+  if (!target) return [];
+  return (Array.isArray(entries) ? entries : [])
+    .filter((entry) => entry && entry.id)
+    .map((entry, index) => ({
+      ...entry,
+      id: `${target}_copy_${stamp}_${index}`,
+      bookId: target
+    }));
+}
+
+/**
  * 依据关键词匹配世界书条目，并按优先级与字数预算裁剪。
  */
 export function matchLore(entries, text, { budget = 1500 } = {}) {

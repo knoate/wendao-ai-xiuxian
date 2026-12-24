@@ -6,8 +6,11 @@ import {
   NPC_SKILL_TYPE_LABELS,
   affinityLabel,
   npcAffinity,
-  npcRelationKind
+  npcCombat,
+  npcRelationKind,
+  npcTraitNames
 } from '../game/npcs.js';
+import { findTrait, traitSummary, traitTierOf } from '../game/stats.js';
 import {
   canInteract,
   companionCount,
@@ -326,6 +329,24 @@ function renderNpcProfile(container, state, npc, ctx) {
     );
   }
 
+  const combat = npcCombat(npc);
+  const life = npc.life || {};
+  const traitDetails = Array.isArray(npc.traits)
+    ? npc.traits
+        .map((id) => findTrait(id))
+        .filter(Boolean)
+        .map((trait) => {
+          const tier = traitTierOf(trait);
+          const effect = traitSummary(trait);
+          return `${trait.name}（${tier.name}）${effect ? `：${effect}` : ''}`;
+        })
+    : [];
+  const traitText = traitDetails.length
+    ? traitDetails.join('；')
+    : npcTraitNames(npc).length
+      ? npcTraitNames(npc).join('、')
+      : '与常人无异，并无特殊命格。';
+
   container.append(
     interact,
     el(
@@ -338,6 +359,16 @@ function renderNpcProfile(container, state, npc, ctx) {
       meta('初识', Number.isFinite(npc.firstMetTurn) ? `第 ${npc.firstMetTurn + 1} 回合` : '不详'),
       meta('近况', Number.isFinite(npc.updatedTurn) ? `第 ${npc.updatedTurn + 1} 回合` : '不详')
     ),
+    section(
+      '战力',
+      combat.hp > 0
+        ? `气血 ${combat.hp} · 物攻 ${combat.atk} · 物防 ${combat.def} · 脚力 ${combat.spd} · 法攻 ${combat.mAtk} · 法防 ${combat.mDef}`
+        : '尚未显露修为。'
+    ),
+    section('命格', traitText),
+    section('出身来历', life.origin || '尚无记载。'),
+    section('过往经历', life.past || '尚无记载。'),
+    section('所求所图', life.goal || '尚不详。'),
     section('外貌', npc.appearance || '尚无记载。'),
     section('性格', npc.personality || '尚不熟悉。'),
     section(

@@ -174,6 +174,39 @@ npm run dist
 
 ---
 
+## Android 手机版
+
+同一套渲染层代码通过 Capacitor 打包成 Android 应用，玩法、存档结构与桌面版一致。
+
+### 构建
+
+```bash
+export JAVA_HOME=<JDK 17+>
+export ANDROID_HOME=<Android SDK 路径>
+npm run android:release
+```
+
+产物：`release/wendao-ai-xiuxian-<version>-android.apk`（Android 8.0 / minSdk 26 及以上）。
+
+首次构建会自动生成固定发布签名 `signing/wendao-release.jks` 与 `android/keystore.properties`。
+**这两个文件必须一起备份**：后续版本只有用同一签名，才能直接覆盖安装而不丢存档。
+
+### 版本与升级
+
+- 版本号唯一来源是 `package.json` 的 `version`：`versionName` 取该值，`versionCode` 按 `主*10000 + 次*100 + 修订` 计算（`1.0.0 → 10000`）
+- 发新版时改 `version` 后重新执行 `npm run android:release`，用新 APK 覆盖安装即可，存档保留
+- 签名丢失后只能卸载重装（会清空应用私有目录中的存档），因此请务必备份签名文件
+
+### 与桌面版的差异
+
+- 文件读写走 Capacitor Filesystem（应用私有目录 `wendao-data/`），密钥由 Android Keystore 加密
+- 网络请求由原生插件转发，不受 WebView 跨域限制；OpenAI 兼容接口与 ComfyUI 的用法与桌面版相同
+- 布局改为单列三页（正文 / 角色 / 世界）+ 底部导航，弹窗为全屏；返回键优先关闭弹窗或回到正文
+- 数据目录固定在应用私有目录，暂不支持自定义；导出存档通过系统分享保存
+- 「设置 → 软件更新」可填写 JSON 更新源，下载 `.apk` 后调用系统安装器覆盖升级
+
+---
+
 ## 说明与免责
 
 - 本项目的世界观与内置世界书参考《凡人修仙传》，仅用于个人学习与娱乐，不作任何商业用途

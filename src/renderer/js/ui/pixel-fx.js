@@ -264,6 +264,9 @@ function mirrorAnchor(anchor) {
   return anchor;
 }
 
+// 每个战场复用同一组画布与贴图缓冲
+const layerCache = new WeakMap();
+
 function stopPixelFx(arena) {
   const cancel = arena?.__pixelFxCancel;
   if (typeof cancel === 'function') {
@@ -347,6 +350,8 @@ export function applyFrameTraits(data, options = {}) {
 export function playSkillPixelFx(arena, options = {}) {
   if (!arena || typeof document === 'undefined') return false;
   if (document.body?.classList?.contains('reduce-motion')) return false;
+  // 流畅优先模式下关闭像素光效层，术法演出本身不受影响
+  if (document.body?.classList?.contains('fx-lite')) return false;
 
   const mapping = pickPixelFx(options);
   const player = arena.querySelector('.combatant.player');
@@ -362,6 +367,8 @@ export function playSkillPixelFx(arena, options = {}) {
   const width = Math.max(1, Math.round(arenaRect.width / scale));
   const height = Math.max(1, Math.round(arenaRect.height / scale));
   // pixelfx 模块自带 back/front 两层：地面光晕在后，飞行物与斩击在前
+  const cached = layerCache.get(arena);
+  const reuse = cached && cached.width === width && cached.height === height && cached.back.canvas.isConnected && cached.front.canvas.isConnected;
   const makeLayer = (side) => {
     const canvas = document.createElement('canvas');
     canvas.className = `pixel-fx-layer ${side}`;
@@ -380,13 +387,15 @@ export function playSkillPixelFx(arena, options = {}) {
       image: layerCtx.createImageData(width, height)
     };
   };
-  const back = makeLayer('back');
-  const front = makeLayer('front');
+  // 复用上一次的画布与贴图缓冲，避免每次施法都重建对象触发 GC
+  const back = reuse ? cached.back : makeLayer('back');
+  const front = reuse ? cached.front : makeLayer('front');
   if (!back || !front) {
     back?.canvas.remove();
     front?.canvas.remove();
     return false;
   }
+  layerCache.set(arena, { back, front, width, height });
 
   const playerAvatar = avatarOf(player).getBoundingClientRect();
   const enemyAvatar = avatarOf(enemy).getBoundingClientRect();
@@ -455,14 +464,23 @@ export function playSkillPixelFx(arena, options = {}) {
   let raf = 0;
   let elapsed = 0;
   let last = performance.now();
+  let lastPaint = 0;
   let stopped = false;
+  // 手机端按实测绘制耗时自适应帧率，画面表现不变，只在吃紧时降帧
+  const isMobile = document.documentElement.classList.contains('native-app');
+  let frameBudget = 0;
+  let paintCost = 0;
+  let paintFrames = 0;
 
   const cleanup = () => {
     if (stopped) return;
     stopped = true;
     cancelAnimationFrame(raf);
-    back.canvas.remove();
-    front.canvas.remove();
+    // 保留画布以便下次施法复用，只清空画面
+    back.ctx.clearRect(0, 0, width, height);
+    front.ctx.clearRect(0, 0, width, height);
+    back.canvas.style.opacity = '0';
+    front.canvas.style.opacity = '0';
     if (arena.__pixelFxCancel === cleanup) delete arena.__pixelFxCancel;
   };
   arena.__pixelFxCancel = cleanup;
@@ -473,6 +491,11 @@ export function playSkillPixelFx(arena, options = {}) {
       cleanup();
       return;
     }
+    if (frameBudget && now - lastPaint < frameBudget) {
+      raf = requestAnimationFrame(tick);
+      return;
+    }
+    lastPaint = now;
     const dt = Math.min(0.05, Math.max(0, (now - last) / 1000));
     last = now;
     elapsed += dt;
@@ -483,12 +506,22 @@ export function playSkillPixelFx(arena, options = {}) {
     }
     if (elapsed > duration - 0.35) fx.stop();
 
+    const paintStart = performance.now();
     fx.update(dt);
     paintLayer(back, 'back');
     paintLayer(front, 'front');
     const opacity = String(Math.min(alpha, Math.max(0, ((duration - elapsed) / 0.3) * alpha)));
     back.canvas.style.opacity = opacity;
     front.canvas.style.opacity = opacity;
+    const cost = performance.now() - paintStart;
+    paintCost = paintCost ? paintCost * 0.75 + cost * 0.25 : cost;
+    paintFrames += 1;
+    if (isMobile && paintFrames % 10 === 0) {
+      // 单帧绘制超预算说明主线程吃紧，降帧换取稳定，画面内容不变
+      if (paintCost > 14) frameBudget = 1000 / 24;
+      else if (paintCost > 7) frameBudget = 1000 / 30;
+      else frameBudget = 0;
+    }
 
     if (elapsed >= duration) {
       cleanup();

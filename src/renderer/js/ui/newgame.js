@@ -2,36 +2,35 @@ import { el, clear } from '../util/dom.js';
 import {
   ROOTS,
   ROOT_ELEMENTS,
+  ROOT_ELEMENT_KEYS,
+  COMBAT_LABELS,
+  startCombatBand,
+  rollStartCombat,
   BACKGROUNDS,
   TRAITS,
-  FORTUNES,
+  TRAIT_TIERS,
+  traitTierOf,
+  traitSummary,
   ITEMS,
-  RARITY_LABELS,
-  normalizeRootElements
+  normalizeRootElements,
+  startRealmOptions,
+  startRealmById,
+  REALMS
 } from '../game/stats.js';
 import { LEGACY_BOONS } from '../game/achievements.js';
 import { START_SCENES, startSceneIdsFor } from '../game/map.js';
 import { openWorldMap } from './worldmap.js';
 import { openLifePathDialog } from './life-path.js';
 import { openModal, forceClose, toast } from './modal.js';
-
-const BG_ATTR_LABELS = {
-  str: '根骨',
-  agi: '身法',
-  con: '体魄',
-  spr: '神识',
-  wit: '悟性',
-  luck: '气运'
-};
+import { createTraitEditor } from './trait-editor.js';
+import {
+  loadCustomTraits,
+  upsertCustomTrait,
+  deleteCustomTrait
+} from './custom-traits.js';
 
 function backgroundRewards(background) {
   const parts = [];
-  if (background.attrs) {
-    const attrs = Object.entries(background.attrs)
-      .map(([key, value]) => `${BG_ATTR_LABELS[key] || key}+${value}`)
-      .join(' ');
-    if (attrs) parts.push(attrs);
-  }
   if (background.skills?.length) parts.push(`功法 ${background.skills.join('、')}`);
   if (background.items?.length) {
     parts.push(
@@ -186,20 +185,6 @@ function randomName(gender = '男') {
   return pick([...pool, ...NAMES_NEUTRAL]);
 }
 
-function sampleFortunes(count = 3) {
-  const pool = [...FORTUNES];
-  for (let i = pool.length - 1; i > 0; i -= 1) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [pool[i], pool[j]] = [pool[j], pool[i]];
-  }
-  const picked = pool.slice(0, count);
-  if (picked.length && !picked.some((fortune) => fortune.rarity !== 'common')) {
-    const rare = pick(FORTUNES.filter((fortune) => fortune.rarity !== 'common'));
-    if (rare && !picked.includes(rare)) picked[0] = rare;
-  }
-  return picked;
-}
-
 export function openNewGame({
   legacy = null,
   initial = null,
@@ -219,6 +204,8 @@ export function openNewGame({
       ? preset.rootElements
       : ['wood', 'fire']
   );
+  // 灵根分「随机」与「自选」两种：随机直接掷出，自选才展开品阶与属性名册
+  let rootMode = preset?.rootMode === 'random' ? 'random' : 'manual';
   let backgroundId = BACKGROUNDS.some((bg) => bg.id === preset?.backgroundId)
     ? preset.backgroundId
     : 'rogue';
@@ -230,18 +217,111 @@ export function openNewGame({
       ? `world_${worldStart.index}`
       : preset?.startSceneId || startSceneIdsFor(backgroundId)[0] || START_SCENES[0].id;
   let startSceneCustomName = worldStart?.name || preset?.startSceneCustomName || '';
-  let traitId = TRAITS.some((trait) => trait.id === preset?.traitId) ? preset.traitId : 'keen';
-  let fortuneChoices = sampleFortunes();
-  const initialFortune = FORTUNES.find((fortune) => fortune.id === preset?.fortuneId) || null;
-  if (initialFortune && !fortuneChoices.some((fortune) => fortune.id === initialFortune.id)) {
-    fortuneChoices = [initialFortune, ...fortuneChoices.slice(0, 2)];
-  }
-  let fortuneId = initialFortune?.id || fortuneChoices[0]?.id || '';
+  let traitIds = Array.isArray(preset?.traitIds)
+    ? preset.traitIds.filter((id) => typeof id === 'string')
+    : preset?.traitId
+      ? [preset.traitId]
+      : ['keen'];
+  let customTraits = loadCustomTraits();
   let lifePath = preset?.lifePath || null;
   let lifeStrategy = preset?.lifeStrategy || 'fill';
+  let startRealmId = startRealmById(preset?.startRealmId)?.id || 'r0-0';
+  const startRealmSelect = el('select', { class: 'input', id: 'newgame-start-realm' });
+  {
+    const options = startRealmOptions();
+    const mortal = options.find((option) => option.mortal);
+    if (mortal) startRealmSelect.append(el('option', { value: mortal.id }, mortal.label));
+    REALMS.forEach((realm, realmIndex) => {
+      const group = el('optgroup', { label: realm.name });
+      options
+        .filter((option) => !option.mortal && option.realm === realmIndex)
+        .forEach((option) => group.append(el('option', { value: option.id }, option.label)));
+      startRealmSelect.append(group);
+    });
+    startRealmSelect.value = startRealmId;
+  }
+  const startRealmHint = el('span', { class: 'field-hint' }, '');
+  const renderStartRealmHint = () => {
+    const option = startRealmById(startRealmSelect.value) || startRealmById('r0-0');
+    startRealmHint.textContent = option.mortal
+      ? '凡人开局：无修为、无额外属性，寿元 80 年，需要在剧情中寻到修行法门。'
+      : `以${option.label.split(' · ')[0]}开局，属性按逐层修行补齐，修为从该层 0 起步。`;
+  };
+  startRealmSelect.addEventListener('change', () => {
+    startRealmId = startRealmSelect.value;
+    renderStartRealmHint();
+  });
+  renderStartRealmHint();
+
+  // ---- 开局属性随机 + 加点 ----
+  const START_POINTS = 10;
+  let allocSeed = (preset?.allocSeed || Date.now()) >>> 0;
+  let startPoints = Number.isFinite(preset?.startPoints)
+    ? Math.max(0, Math.min(START_POINTS, Math.round(preset.startPoints)))
+    : START_POINTS;
+  let startCombat = preset?.startCombat ? { ...preset.startCombat } : null;
+
+  const allocRealm = () => startRealmById(startRealmSelect.value) || startRealmById('r0-0');
+  const allocBand = () => startCombatBand(allocRealm().realm, allocRealm().stage);
+
+  const rerollAllocation = () => {
+    allocSeed = (allocSeed + 1) >>> 0;
+    startCombat = rollStartCombat(allocRealm().realm, allocRealm().stage, allocSeed);
+    startPoints = START_POINTS;
+  };
+  if (!startCombat) rerollAllocation();
+
+  const allocHint = el('span', { class: 'field-hint' }, '');
+  const allocRows = el('div', { class: 'alloc-grid' });
+  const renderAllocation = () => {
+    const realm = allocRealm();
+    const band = allocBand();
+    const low = startRealmById(`r${realm.realm}-${Math.max(0, realm.stage - 1)}`);
+    const high = startRealmById(`r${realm.realm}-${realm.stage + 1}`);
+    allocHint.textContent = realm.mortal
+      ? '凡人开局属性固定，无点数可分配。'
+      : `随机区间：${low?.label.split(' · ')[0] || '当前层'}～${high?.label.split(' · ')[0] || '下一层'}，剩余点数 ${startPoints}，加点不能超过区间上限。`;
+    allocRows.replaceChildren();
+    for (const key of Object.keys(COMBAT_LABELS)) {
+      const value = Math.round(Number(startCombat[key]) || 0);
+      const max = band[key]?.max ?? value;
+      const plus = el(
+        'button',
+        {
+          type: 'button',
+          class: 'alloc-plus',
+          disabled: realm.mortal || startPoints <= 0 || value >= max,
+          title: `上限 ${max}`,
+          onclick: () => {
+            if (startPoints <= 0) return;
+            if ((startCombat[key] || 0) >= max) return;
+            startCombat[key] = Math.min(max, (startCombat[key] || 0) + 1);
+            startPoints -= 1;
+            renderAllocation();
+          }
+        },
+        '+'
+      );
+      allocRows.append(
+        el(
+          'div',
+          { class: 'alloc-row' },
+          el('span', { class: 'alloc-label' }, COMBAT_LABELS[key]),
+          el('span', { class: 'alloc-value' }, String(value)),
+          plus
+        )
+      );
+    }
+  };
+  startRealmSelect.addEventListener('change', () => {
+    rerollAllocation();
+    renderAllocation();
+  });
+  renderAllocation();
+
   let touched = preset?.lifeTouched
     ? { ...preset.lifeTouched }
-    : { name: Boolean(preset), gender: Boolean(preset), root: Boolean(preset), background: Boolean(preset), trait: Boolean(preset), fortune: Boolean(preset), start: Boolean(preset) };
+    : { name: Boolean(preset), gender: Boolean(preset), root: Boolean(preset), background: Boolean(preset), trait: Boolean(preset), start: Boolean(preset) };
 
   const nameInput = el('input', { class: 'input', type: 'text', value: name, maxlength: '12' });
   nameInput.addEventListener('input', () => {
@@ -364,6 +444,85 @@ export function openNewGame({
   };
   renderElements();
 
+  /** 随机灵根：品阶与属性一起掷出，掷完仍可切到自选细调。 */
+  const rootRandomText = el('div', { class: 'root-random-text' });
+  const rootRandomBox = el(
+    'div',
+    { class: 'root-random-box' },
+    rootRandomText,
+    el(
+      'div',
+      { class: 'root-random-actions' },
+      el('button', { type: 'button', class: 'primary small', onclick: () => rollRoot() }, '掷一次灵根'),
+      el('button', { type: 'button', class: 'ghost small', onclick: () => setRootMode('manual') }, '改为自选')
+    )
+  );
+
+  const renderRootRandom = () => {
+    const root = currentRoot();
+    const picked = rootElements.map((key) => `${ROOT_ELEMENTS[key]?.name || key}灵根`).join('、');
+    rootRandomText.textContent = `你测出的是「${root.name}」：${picked || '暂未显化属性'}。${root.desc}`;
+  };
+
+  const rollRoot = () => {
+    const root = pick(ROOTS);
+    const pool = [...(root.allowedElements || ROOT_ELEMENT_KEYS)];
+    const slots = Math.max(1, Math.min(pool.length, root.elementSlots || 1));
+    const drawn = [];
+    while (drawn.length < slots && pool.length) {
+      drawn.push(pool.splice(Math.floor(Math.random() * pool.length), 1)[0]);
+    }
+    rootId = root.id;
+    rootElements = normalizeRootElements(root, drawn);
+    touched.root = true;
+    clearLifePath();
+    for (const node of rootWrap.children) {
+      node.classList.toggle('selected', node.dataset.id === rootId);
+    }
+    renderElements();
+    renderRootRandom();
+  };
+
+  const manualRootPanel = el(
+    'div',
+    { class: 'root-manual-panel' },
+    el('h4', { class: 'form-title' }, '灵根品阶'),
+    rootWrap,
+    el('div', { class: 'form-title-row' }, el('h4', { class: 'form-title' }, '灵根属性'), elementHint),
+    elementWrap,
+    elementSummary
+  );
+
+  const rootModeRow = el('div', { class: 'root-mode-row' });
+  const modeButton = (mode, label, hint) =>
+    el(
+      'button',
+      {
+        type: 'button',
+        class: 'root-mode-btn',
+        dataset: { mode },
+        onclick: () => setRootMode(mode)
+      },
+      el('span', { class: 'root-mode-label' }, label),
+      el('span', { class: 'root-mode-hint' }, hint)
+    );
+  rootModeRow.append(
+    modeButton('random', '随机灵根', '听天由命，一次掷定品阶与属性'),
+    modeButton('manual', '自选灵根', '在名册里挑选品阶与灵根属性')
+  );
+
+  function setRootMode(mode) {
+    rootMode = mode === 'random' ? 'random' : 'manual';
+    for (const node of rootModeRow.children) {
+      node.classList.toggle('active', node.dataset.mode === rootMode);
+    }
+    manualRootPanel.classList.toggle('hidden', rootMode !== 'manual');
+    rootRandomBox.classList.toggle('hidden', rootMode !== 'random');
+    renderRootRandom();
+    touched.root = true;
+  }
+  setRootMode(rootMode);
+
   const sceneDisplayName = (id) => {
     const scene = START_SCENES.find((item) => item.id === id);
     if (scene) return scene.name;
@@ -426,70 +585,249 @@ export function openNewGame({
     );
   }
 
-  const traitWrap = el('div', { class: 'option-grid' });
-  for (const trait of TRAITS) {
-    traitWrap.append(
-      el(
-        'button',
-        {
-          type: 'button',
-          class: `option-card ${trait.id === traitId ? 'selected' : ''}`,
-          onclick: () => {
-            traitId = trait.id;
-            touched.trait = true;
-            clearLifePath();
-            for (const node of traitWrap.children) {
-              node.classList.toggle('selected', node.dataset.id === traitId);
-            }
-          },
-          dataset: { id: trait.id }
-        },
-        el('div', { class: 'option-title' }, trait.name),
-        el('div', { class: 'option-desc' }, trait.desc),
-        el('div', { class: 'option-meta' }, trait.summary || '')
-      )
-    );
-  }
+  let traitMode = 'random';
+  let lastDrawn = null;
+  const openTiers = new Set();
+  const traitWrap = el('div', { class: 'trait-selected' });
+  const traitModeBox = el('div', { class: 'trait-mode-box' });
+  const traitEditorBox = el('div', { class: 'trait-editor-slot' });
+  const traitHint = el(
+    'span',
+    { class: 'field-hint' },
+    '随机抽中后点「加入命格」即可拥有；自选按品阶展开。命格只带属性与道具，不带灵石。'
+  );
 
-  const fortuneWrap = el('div', { class: 'option-grid fortune-grid' });
-  const renderFortunes = () => {
-    clear(fortuneWrap);
-    for (const fortune of fortuneChoices) {
-      fortuneWrap.append(
+  const traitPool = () => [...TRAITS, ...customTraits];
+
+  const traitCard = (trait, actionLabel, onAction) => {
+    const tier = traitTierOf(trait);
+    return el(
+      'div',
+      { class: `option-card trait-card ${traitIds.includes(trait.id) ? 'selected' : ''}` },
+      el(
+        'div',
+        { class: 'option-title trait-title' },
+        el('span', { class: 'trait-name' }, trait.name),
         el(
-          'button',
-          {
-            type: 'button',
-            class: `option-card ${fortune.id === fortuneId ? 'selected' : ''}`,
-            onclick: () => {
-              fortuneId = fortune.id;
-              touched.fortune = true;
-              clearLifePath();
-              for (const node of fortuneWrap.children) {
-                node.classList.toggle('selected', node.dataset.id === fortuneId);
+          'span',
+          { class: 'trait-tier', style: `color:${tier.color};border-color:${tier.color}` },
+          `${tier.name} ${tier.points}点`
+        )
+      ),
+      el('div', { class: 'option-desc' }, trait.desc || ''),
+      el('div', { class: 'option-meta' }, traitSummary(trait)),
+      actionLabel
+        ? el(
+            'button',
+            { type: 'button', class: 'ghost small trait-card-action', onclick: onAction },
+            actionLabel
+          )
+        : null
+    );
+  };
+
+  const renderSelected = () => {
+    clear(traitWrap);
+    if (!traitIds.length) {
+      traitWrap.append(el('span', { class: 'field-hint' }, '尚未选择命格，可随机抽取或按品阶自选。'));
+      return;
+    }
+    for (const id of traitIds) {
+      const trait = traitPool().find((item) => item.id === id);
+      if (!trait) continue;
+      const tier = traitTierOf(trait);
+      traitWrap.append(
+        el(
+          'span',
+          { class: 'trait-chip', style: `border-color:${tier.color}` },
+          el('span', { class: 'trait-chip-name' }, trait.name),
+          el('span', { class: 'trait-chip-tier', style: `color:${tier.color}` }, tier.name),
+          el(
+            'button',
+            {
+              type: 'button',
+              class: 'trait-chip-remove',
+              title: '移除这个命格',
+              onclick: () => {
+                traitIds = traitIds.filter((item) => item !== id);
+                touched.trait = true;
+                renderTraits();
               }
             },
-            dataset: { id: fortune.id }
-          },
-          el('div', { class: 'option-title' }, fortune.name),
-          el(
-            'span',
-            { class: `tag mini rarity-${fortune.rarity || 'common'}` },
-            RARITY_LABELS[fortune.rarity] || RARITY_LABELS.common
-          ),
-          el('div', { class: 'option-desc' }, fortune.desc),
-          el('div', { class: 'option-meta' }, fortune.summary || '')
+            '×'
+          )
         )
       );
     }
   };
-  renderFortunes();
 
-  const rerollFortunes = () => {
-    fortuneChoices = sampleFortunes();
-    fortuneId = fortuneChoices[0]?.id || '';
-    renderFortunes();
+  const drawOne = () => {
+    const pool = traitPool();
+    const available = pool.filter((trait) => !traitIds.includes(trait.id));
+    const source = available.length ? available : pool;
+    lastDrawn = source[Math.floor(Math.random() * source.length)];
+    renderTraits();
   };
+
+  const addTrait = (id) => {
+    if (!traitIds.includes(id)) traitIds = [...traitIds, id];
+    touched.trait = true;
+    clearLifePath();
+    renderTraits();
+  };
+
+  const renderRandomPanel = () => {
+    const box = el('div', { class: 'trait-random-panel' });
+    box.append(
+      el(
+        'button',
+        { type: 'button', class: 'primary trait-draw-btn', onclick: drawOne },
+        '随机抽取'
+      )
+    );
+    if (lastDrawn) {
+      const added = traitIds.includes(lastDrawn.id);
+      box.append(
+        el(
+          'div',
+          { class: 'trait-drawn' },
+          el('div', { class: 'field-hint' }, added ? '最近抽中 · 已加入' : '最近抽中'),
+          traitCard(lastDrawn, added ? '再抽一张' : '加入命格', () => {
+            if (added) drawOne();
+            else addTrait(lastDrawn.id);
+          })
+        )
+      );
+    } else {
+      box.append(el('div', { class: 'field-hint' }, '点上方按钮抽一张命格，满意就加入，不满意继续抽。'));
+    }
+    return box;
+  };
+
+  const renderManualPanel = () => {
+    const box = el('div', { class: 'trait-manual-panel' });
+    for (const tier of TRAIT_TIERS) {
+      const list = traitPool().filter((trait) => traitTierOf(trait).id === tier.id);
+      if (!list.length) continue;
+      const open = openTiers.has(tier.id);
+      const body = el('div', { class: 'option-grid trait-tier-grid' });
+      if (open) {
+        for (const trait of list) {
+          const selected = traitIds.includes(trait.id);
+          const card = traitCard(trait, selected ? '移除' : '加入命格', () => {
+            traitIds = selected ? traitIds.filter((id) => id !== trait.id) : [...traitIds, trait.id];
+            touched.trait = true;
+            clearLifePath();
+            renderTraits();
+          });
+          if (trait.custom) {
+            card.append(
+              el(
+                'button',
+                {
+                  type: 'button',
+                  class: 'ghost small trait-card-action',
+                  onclick: () => {
+                    deleteCustomTrait(trait.id);
+                    customTraits = loadCustomTraits();
+                    traitIds = traitIds.filter((id) => id !== trait.id);
+                    renderTraits();
+                  }
+                },
+                '删除此命格'
+              )
+            );
+          }
+          body.append(card);
+        }
+      }
+      box.append(
+        el(
+          'div',
+          { class: `trait-tier-group ${open ? 'open' : ''}` },
+          el(
+            'button',
+            {
+              type: 'button',
+              class: 'trait-tier-head',
+              onclick: () => {
+                if (openTiers.has(tier.id)) openTiers.delete(tier.id);
+                else openTiers.add(tier.id);
+                renderTraits();
+              }
+            },
+            el('span', { class: 'trait-tier-head-name', style: `color:${tier.color}` }, `${tier.name}（${tier.points}点）`),
+            el('span', { class: 'field-hint' }, `${list.length} 条 ${open ? '▲ 收起' : '▼ 展开'}`)
+          ),
+          open ? body : null
+        )
+      );
+    }
+    return box;
+  };
+
+  const traitModeButtons = el('div', { class: 'trait-toolbar' });
+  const renderTraits = () => {
+    renderSelected();
+    clear(traitModeButtons);
+    for (const [mode, label] of [
+      ['random', '随机抽取'],
+      ['manual', '按品阶自选']
+    ]) {
+      traitModeButtons.append(
+        el(
+          'button',
+          {
+            type: 'button',
+            class: `ghost small ${traitMode === mode ? 'selected' : ''}`,
+            onclick: () => {
+              traitMode = mode;
+              renderTraits();
+            }
+          },
+          label
+        )
+      );
+    }
+    traitModeButtons.append(
+      el('button', { type: 'button', class: 'ghost small', onclick: () => openTraitEditor() }, '自定义命格')
+    );
+    clear(traitModeBox);
+    traitModeBox.append(traitMode === 'random' ? renderRandomPanel() : renderManualPanel());
+  };
+
+  const drawRandomTraits = (count = 3) => {
+    const pool = traitPool();
+    const picked = new Set();
+    const target = Math.min(count, pool.length);
+    while (picked.size < target) {
+      picked.add(pool[Math.floor(Math.random() * pool.length)].id);
+    }
+    traitIds = [...picked];
+    touched.trait = true;
+    renderTraits();
+  };
+
+  const openTraitEditor = (trait = null) => {
+    clear(traitEditorBox);
+    traitEditorBox.append(
+      createTraitEditor({
+        trait,
+        onSave: (saved) => {
+          upsertCustomTrait(saved);
+          customTraits = loadCustomTraits();
+          if (!traitIds.includes(saved.id)) traitIds = [...traitIds, saved.id];
+          clear(traitEditorBox);
+          renderTraits();
+          toast(`命格「${saved.name}」已保存，之后的新人生也能用。`, 'good');
+        },
+        onCancel: () => clear(traitEditorBox)
+      })
+    );
+    traitEditorBox.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
+  };
+
+  renderTraits();
 
   const sceneWrap = el('div', { class: 'option-grid' });
   const renderSceneOptions = () => {
@@ -644,6 +982,7 @@ export function openNewGame({
         node.classList.toggle('selected', node.dataset.id === rootId);
       }
       renderElements();
+      renderRootRandom();
     }
     if (fields.backgroundId) {
       backgroundId = fields.backgroundId;
@@ -652,18 +991,8 @@ export function openNewGame({
       }
     }
     if (fields.traitId) {
-      traitId = fields.traitId;
-      for (const node of traitWrap.children) {
-        node.classList.toggle('selected', node.dataset.id === traitId);
-      }
-    }
-    if (fields.fortuneId) {
-      fortuneId = fields.fortuneId;
-      const fortune = FORTUNES.find((item) => item.id === fortuneId);
-      if (fortune && !fortuneChoices.some((item) => item.id === fortune.id)) {
-        fortuneChoices = [fortune, ...fortuneChoices.slice(0, 2)];
-      }
-      renderFortunes();
+      traitIds = [fields.traitId];
+      renderTraits();
     }
     if (!touched.start && result.startSceneId) {
       startSceneId = result.startSceneId;
@@ -683,8 +1012,7 @@ export function openNewGame({
         rootId,
         rootElements: [...rootElements],
         backgroundId,
-        traitId,
-        fortuneId
+        traitId: traitIds[0] || ''
       },
       strategy: lifeStrategy,
       locked: touched,
@@ -701,7 +1029,7 @@ export function openNewGame({
   renderLifeSummary();
 
   const randomAll = () => {
-    touched = { name: true, gender: true, root: true, background: true, trait: true, fortune: true, start: true };
+    touched = { name: true, gender: true, root: true, background: true, trait: true, start: true };
     clearLifePath();
     const gender = Math.random() < 0.5 ? '男' : '女';
     genderSelect.value = gender;
@@ -714,6 +1042,7 @@ export function openNewGame({
       node.classList.toggle('selected', node.dataset.id === rootId);
     }
     renderElements();
+    setRootMode('random');
     backgroundId = pick(BACKGROUNDS).id;
     for (const node of bgWrap.children) {
       node.classList.toggle('selected', node.dataset.id === backgroundId);
@@ -723,11 +1052,7 @@ export function openNewGame({
     worldStart = null;
     renderSceneOptions();
     renderStartHint();
-    traitId = pick(TRAITS).id;
-    for (const node of traitWrap.children) {
-      node.classList.toggle('selected', node.dataset.id === traitId);
-    }
-    rerollFortunes();
+    drawRandomTraits(2);
   };
 
   const snapshot = () => ({
@@ -735,13 +1060,18 @@ export function openNewGame({
     gender: genderSelect.value,
     rootId,
     rootElements: [...rootElements],
+    rootMode,
+    startCombat: { ...startCombat },
+    startPoints,
+    allocSeed,
     backgroundId,
     startSceneId,
     startSceneCustomName,
     worldStart: worldStart ? { ...worldStart } : null,
-    traitId,
-    fortuneId,
+    traitIds: [...traitIds],
+    customTraits,
     legacyBoonId,
+    startRealmId,
     lifePath,
     lifeStrategy,
     lifeTouched: { ...touched }
@@ -798,18 +1128,42 @@ export function openNewGame({
       )
     ),
     lifeSummaryBox,
-    el('h4', { class: 'form-title' }, '灵根品阶'),
-    rootWrap,
+    el('h4', { class: 'form-title' }, '灵根'),
+    rootModeRow,
+    rootRandomBox,
+    manualRootPanel,
+    el('h4', { class: 'form-title' }, '出身'),
+    bgWrap,
     el(
       'div',
       { class: 'form-title-row' },
-      el('h4', { class: 'form-title' }, '灵根属性'),
-      elementHint
+      el('h4', { class: 'form-title' }, '初始境界'),
+      startRealmHint
     ),
-    elementWrap,
-    elementSummary,
-    el('h4', { class: 'form-title' }, '出身'),
-    bgWrap,
+    startRealmSelect,
+    el(
+      'div',
+      { class: 'form-title-row' },
+      el('h4', { class: 'form-title' }, '属性加点'),
+      allocHint
+    ),
+    allocRows,
+    el(
+      'div',
+      { class: 'alloc-actions' },
+      el(
+        'button',
+        {
+          type: 'button',
+          class: 'ghost small',
+          onclick: () => {
+            rerollAllocation();
+            renderAllocation();
+          }
+        },
+        '重掷属性'
+      )
+    ),
     el(
       'div',
       { class: 'form-title-row' },
@@ -831,17 +1185,12 @@ export function openNewGame({
       'div',
       { class: 'form-title-row' },
       el('h4', { class: 'form-title' }, '命格'),
-      el('span', { class: 'field-hint' }, '命格塑造天赋与开局资源。')
+      traitHint
     ),
+    traitModeButtons,
     traitWrap,
-    el(
-      'div',
-      { class: 'form-title-row' },
-      el('h4', { class: 'form-title' }, '开局机缘'),
-      el('button', { class: 'ghost small', onclick: rerollFortunes }, '换一批机缘')
-    ),
-    el('p', { class: 'field-hint' }, '从三份机缘中择一，决定你踏上仙途时的第一份底气。'),
-    fortuneWrap,
+    traitModeBox,
+    traitEditorBox,
     el(
       'div',
       { class: 'form-title-row' },
@@ -876,9 +1225,13 @@ export function openNewGame({
             backgroundId,
             startSceneId,
             worldStart,
-            traitId,
-            fortuneId,
+            traitIds: [...traitIds],
+            customTraits,
             legacyBoonId,
+            startRealmId,
+            startCombat: { ...startCombat },
+            startPoints,
+            allocSeed,
             lifePath,
             lifeStrategy,
             lifeTouched: { ...touched }

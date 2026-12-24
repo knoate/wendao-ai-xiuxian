@@ -4,8 +4,7 @@ import {
   BACKGROUNDS,
   ROOTS,
   ROOT_ELEMENTS,
-  TRAITS,
-  FORTUNES
+  TRAITS
 } from '../game/stats.js';
 import {
   LIFE_AGES,
@@ -18,7 +17,7 @@ import {
 const STRATEGIES = [
   { id: 'manual', name: '手动沿用', hint: '完全保留当前捏人结果，只推演人生事件。' },
   { id: 'fill', name: '仅补空', hint: '保留你亲手改过的字段，其余交给推演补全。' },
-  { id: 'auto', name: '全自动', hint: '性别、灵根、出身、命格与机缘全部随机，直接开盲盒。' }
+  { id: 'auto', name: '全自动', hint: '性别、灵根、出身与命格全部随机，直接开盲盒。' }
 ];
 
 function fieldsHint(fields) {

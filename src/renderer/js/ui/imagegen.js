@@ -14,6 +14,12 @@ export function openImageGen({ state, settings, onNeedSettings } = {}) {
     onNeedSettings?.();
     return;
   }
+  if (provider === 'novelai' && !image.hasKey) {
+    toast('请先在设置中填写 NovelAI API Key', 'warn', 3600);
+    forceClose();
+    onNeedSettings?.();
+    return;
+  }
 
   const lastNarrative =
     [...(state?.history || [])].reverse().find((message) => message.role === 'assistant')?.content ||
@@ -94,7 +100,12 @@ export function openImageGen({ state, settings, onNeedSettings } = {}) {
     jobId = uid('img');
     setBusy(true);
     status.className = 'field-hint';
-    status.textContent = provider === 'comfyui' ? '正在提交 ComfyUI 工作流……' : '正在请求生图接口……';
+    status.textContent =
+      provider === 'comfyui'
+        ? '正在提交 ComfyUI 工作流……'
+        : provider === 'novelai'
+          ? '正在请求 NovelAI 生图……'
+          : '正在请求生图接口……';
 
     const off = api.images.onProgress((payload) => {
       if (payload?.jobId === jobId && payload.text) {
@@ -134,11 +145,17 @@ export function openImageGen({ state, settings, onNeedSettings } = {}) {
     const generated = Array.isArray(result.images) && result.images.length ? result.images : [result];
     status.className = 'field-hint ok';
     status.textContent = `已绘成 ${generated.length} 张${
-      result.provider === 'comfyui' && result.seed !== undefined ? `（首张 seed ${result.seed}）` : ''
+      result.seed !== undefined ? `（首张 seed ${result.seed}）` : ''
     }。`;
 
     const results = el('div', { class: 'image-results' });
     generated.forEach((item, index) => {
+      const used = item?.prompt || result.prompt || text;
+      const promptBox = el(
+        'div',
+        { class: 'field-hint image-used-prompt hidden' },
+        `实际提交：${used}`
+      );
       results.append(
         el(
           'div',
@@ -155,6 +172,14 @@ export function openImageGen({ state, settings, onNeedSettings } = {}) {
               'button',
               {
                 class: 'ghost small',
+                onclick: () => promptBox.classList.toggle('hidden')
+              },
+              '提示词'
+            ),
+            el(
+              'button',
+              {
+                class: 'ghost small',
                 onclick: async () => {
                   const saved = await api.images.save({
                     dataUrl: item.dataUrl,
@@ -166,7 +191,8 @@ export function openImageGen({ state, settings, onNeedSettings } = {}) {
               },
               generated.length > 1 ? `保存第 ${index + 1} 张` : '保存画卷'
             )
-          )
+          ),
+          promptBox
         )
       );
     });
@@ -177,7 +203,13 @@ export function openImageGen({ state, settings, onNeedSettings } = {}) {
         { class: 'image-actions' },
         el('button', { class: 'ghost small', onclick: () => generate() }, '重新生成')
       ),
-      el('div', { class: 'field-hint' }, `提示词：${text.slice(0, 160)}${text.length > 160 ? '…' : ''}`)
+      el(
+        'div',
+        { class: 'field-hint' },
+        `实际提交的提示词：${String(result.prompt || text).slice(0, 160)}${
+          String(result.prompt || text).length > 160 ? '…' : ''
+        }`
+      )
     );
   };
 

@@ -14,6 +14,7 @@ function narrativeNames() {
   try {
     const state = getState();
     return [
+      state?.name,
       ...(state?.npcs || []).map((npc) => npc?.name),
       ...(state?.beasts || []).map((beast) => beast?.name)
     ].filter(Boolean);
@@ -146,9 +147,11 @@ export function appendBubble(role, text) {
 }
 
 export function appendSystem(text, kind = 'info') {
-  if (!container) return;
-  container.append(el('div', { class: `system-line ${kind}` }, text));
+  if (!container) return null;
+  const node = el('div', { class: `system-line ${kind}` }, text);
+  container.append(node);
   scrollToBottom();
+  return node;
 }
 
 /**
@@ -439,7 +442,7 @@ export function endStreamWithError(message) {
     streamEl = null;
   }
   streamBuffer = '';
-  appendSystem(message, 'error');
+  return appendSystem(message, 'error');
 }
 
 export function createIllustration({

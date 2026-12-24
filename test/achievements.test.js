@@ -94,7 +94,8 @@ test('传承点按境界与成就累计，结局统计包含关键数据', () =>
 test('传承遗泽会在新游戏开局生效', () => {
   const plain = makeState();
   const body = makeState({ legacyBoonId: 'body' });
-  assert.equal(body.player.attrs.str, plain.player.attrs.str + 1);
+  assert.equal(body.player.combat.hp, plain.player.combat.hp + 30);
+  assert.equal(body.player.luck, plain.player.luck + 1);
   assert.ok(body.flags.legacyBoon === 'body');
 
   const stonesBoon = makeState({ legacyBoonId: 'stones' });
@@ -102,7 +103,6 @@ test('传承遗泽会在新游戏开局生效', () => {
 
   const art = makeState({ legacyBoonId: 'art' });
   assert.ok(art.player.skills.includes('青木剑诀'));
-  assert.equal(art.player.attrs.wit, plain.player.attrs.wit + 1);
   assert.ok(LEGACY_BOONS.every((boon) => boon.cost > 0));
 });
 

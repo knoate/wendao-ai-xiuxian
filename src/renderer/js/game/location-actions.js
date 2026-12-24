@@ -27,7 +27,6 @@ export function locationActions(state) {
   const node = currentMapNode(state?.map);
   if (!node) return [];
   const actions = [];
-  actions.push({ id: 'meditate', label: '打坐调息', kind: 'rest' });
   if (node.type === 'market') {
     actions.push({ id: 'market', label: '坊市交易', kind: 'market' });
   }

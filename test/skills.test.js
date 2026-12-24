@@ -8,6 +8,8 @@ import {
   sandboxPassiveEntries,
   sandboxSkillEntries,
   skillCooldown,
+  skillGrowthMultiplier,
+  skillGrowthText,
   skillRole,
   skillTarget,
   skillSignature,
@@ -401,4 +403,83 @@ test('调整已有技能的演出会记录 visual 变更', () => {
   assert.equal(effectForSkill(state, '雷泽引').visual, 'meteor');
   const change = state.skillHistory.at(-1).changes.find((item) => item.field === 'visual');
   assert.deepEqual(change, { field: 'visual', from: 'fireball', to: 'meteor' });
+});
+
+test('高威力术法的灵力消耗会被抬到下限', () => {
+  const def = createSkillDef({ name: '焚天诀', element: 'fire', cost: 5, power: 40 });
+  assert.ok(def, '应生成有效技能');
+  assert.equal(def.active.power, 40);
+  assert.ok(def.active.cost >= 14, `消耗应随威力抬高，实际 ${def.active.cost}`);
+});
+
+test('被动加成受预算与项数限制', () => {
+  const passive = createSkillDef({
+    kind: 'passive',
+    name: '五绝功',
+    element: 'earth',
+    passive: { atk: 10, def: 10, hp: 80, spirit: 60, agi: 5 }
+  });
+  assert.ok(passive);
+  assert.ok(Object.keys(passive.passive).length <= 2, '被动最多两项');
+  assert.equal(passive.passive.atk, 10);
+  const art = createSkillDef({
+    kind: 'art',
+    name: '太一功',
+    element: 'light',
+    passive: { atk: 10, def: 10, hp: 80, spirit: 60, agi: 5 }
+  });
+  assert.ok(art);
+  assert.ok(Object.keys(art.passive).length <= 3, '功法最多三项');
+});
+
+test('技能属性与名称不一致时按名称纠正', () => {
+  const fire = createSkillDef({ name: '烈焰掌', element: 'light', cost: 10, power: 12 });
+  assert.equal(fire.element, 'fire');
+  const ice = createSkillDef({ name: '玄冰指', cost: 8, power: 10 });
+  assert.equal(ice.element, 'ice');
+  const vague = createSkillDef({ name: '归元术', element: 'light', cost: 8, power: 10 });
+  assert.equal(vague.element, 'light');
+});
+
+test('名称带标点或过短会拒绝生成', () => {
+  assert.equal(createSkillDef({ name: '「焚天」火球', element: 'fire' }), null);
+  assert.equal(createSkillDef({ name: '火', element: 'fire' }), null);
+});
+
+test('技能威力随大境界精进，最高四成', () => {
+  assert.equal(skillGrowthMultiplier(0), 1);
+  assert.equal(skillGrowthMultiplier(1), 1.06);
+  assert.equal(skillGrowthMultiplier(3), 1.18);
+  assert.equal(skillGrowthMultiplier(9), 1.4);
+  assert.equal(skillGrowthText(0), '');
+  assert.equal(skillGrowthText(3), '境界 +18%');
+});
+
+test('境界提升会放大主动术法的实际伤害', () => {
+  const state = makeState();
+  state.customSkills['雷泽引'] = createSkillDef(rawDef);
+  state.player.skills.push('雷泽引');
+  state.player.spirit = 999;
+  const enemy = {
+    name: '木桩',
+    realm: 0,
+    stage: 0,
+    hp: 99999,
+    maxHp: 99999,
+    atk: 0,
+    def: 1,
+    agi: 1,
+    exp: 0,
+    stones: 0,
+    tier: 0,
+    skills: []
+  };
+  const battle = createBattle(state, enemy);
+  battle.playerRealm = 3;
+  battle.playerSpirit = 999;
+  battle.dice = { pool: Array(80).fill(20), index: 0, seed: 1, faces: 20, draws: 0 };
+  const result = battleAction(state, battle, 'skill', '雷泽引');
+  const hit = result.events.find((event) => event.skill === '雷泽引' && event.damage);
+  assert.ok(hit, '术法应命中');
+  assert.equal(hit.growth, 1.18);
 });

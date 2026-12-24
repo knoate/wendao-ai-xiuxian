@@ -8,6 +8,9 @@ import {
   getItemDef,
   maxHp,
   maxSpirit,
+  combatOf,
+  COMBAT_KEYS,
+  COMBAT_LABELS,
   stageNeed,
   realmTitle,
   rootTitle,
@@ -21,7 +24,7 @@ import { matchLore, loreText } from './lorebook.js';
 import { buildRecentHistory } from './history.js';
 import { currentMapNode, mapSnapshot } from './map.js';
 import { memoryText } from './memory.js';
-import { npcAffinity } from './npcs.js';
+import { npcAffinity, npcTraitNames } from './npcs.js';
 import { BEAST_KINDS, beastStatusLabel } from './beasts.js';
 import { getSkillDef, skillCooldown, skillRole } from './skills.js';
 import { FALLBACK_PRESET, presetEntries } from './presets.js';
@@ -40,7 +43,9 @@ const EXTRA_RULES = [
   '【数值同步】正文写到获得或失去灵石、丹药、材料、装备、功法时，必须在 <state> 中同步 stones / addItems / removeItems / skills 字段。只写剧情不写状态，界面不会变化。',
   '【叙事规则】',
   '- 默认以第二人称描写，单次回复 300～600 字；当前预设若指定了人称或篇幅，以预设为准，但本回合必须完整收束。',
-  '- 角色开口时另起一行，写作「角色名（神态）：「台词」」：角色名与冒号必须保留，神态用两字词（平静、冷笑、紧张等）放在括号内，没有合适神态可省略括号；台词用中文引号「」包裹，不要用英文双引号。',
+  '- 角色开口时另起一行，严格写作「【角色名（神态）】「台词」」：方括号内只放名字，神态用两字词（平静、冷笑、紧张等）放在名字后的括号里，没有合适神态就写成「【角色名】」，后面可省略冒号；台词统一用「」包裹，不要用英文双引号。主角本人开口同样要写自己的名字，例如「【萧听澜】「我明白了。」」。',
+  '- 【旁白与对话分离】旁白里不得用引号代写他人台词；每一句台词前面都必须有【角色名】标注，且标记与台词之间不要插入动作描写。前端只按【角色名】渲染对话气泡，没有标记的引号会被当成旁白。',
+  '- 【对话写法对照】正确：\n【赵师叔（淡淡）】「金线蕨，赤须根。」\n赵师叔把两株草并排搁在石板上。\n【萧听澜】「这两样混了，一炉药就废。」\n错误：赵师叔说：「金线蕨，赤须根。」（把说话人写在旁白里）；「金线蕨，赤须根。」（没有【角色名】）。\n每次输出前逐句自检：只要正文里出现「」，它的正前方必须有【角色名】，否则把那句改成不带引号的旁白。',
   '- 不替玩家做关键决定；预设若允许适度扩写玩家的动作与对白，可照办，但不得代替玩家选择。',
   '- 行动检定由系统自动完成：正文不要自行掷骰、不要虚构检定数值，也不要要求玩家去点检定；若本轮收到【行动检定】，必须严格按其成败叙事。',
   '- 每回合结尾尽量用「【抉择】1. … 2. … 3. …」给出二至三个具体行动选项，推动剧情继续；确实无可行选项或预设另有要求时可省略。',
@@ -70,7 +75,10 @@ const PLAYER_STATE_RULES = [
   '主角已经学会的功法、技能、百艺、身份与洞府，不得写成不会或没有；未学会的内容也不得凭空写出。',
   '主角的门派身份只以「当前状态」的「门派」一栏为准：显示「无门无派」时，主角没有加入任何宗门，任何人不得称主角为某门派弟子、传人、长老，也不得因衣着、所在地或世界书资料默认其门派；若剧情需要他人误认，须写成猜测、试探或客套称呼，并允许主角否认。',
   '主角加入、退出或改换门派，必须由剧情明确发生，并在 <state> 的 sect 中同步；不得只在正文里口头归属某一门派。',
-  '正文中发生灵石、物品、修为、境界变化时，必须在 <state> 同步对应字段。'
+  '正文中发生灵石、物品、修为、境界变化时，必须在 <state> 同步对应字段。',
+  '若正文写出了晋层或晋境结果（如“炼气三层”），必须在同一回合的 <state> 中给出足以晋层的 exp，否则不得在正文写出晋层；境界文字与数值必须一致。',
+  '同一物品反复出现时必须沿用「当前状态」中已有的物品 id 与名称，不得为同一物改名或另造新 id，避免重复堆叠。',
+  '主角的十一项基础属性（物攻、物防、脚力、法攻、法防、法力、神识、物理穿透、法术穿透、气运、魅力）由境界决定：只有晋层或突破时才会变化。正文与 <state> 都不得自行加减这些基础数值，也不得因奇遇、丹药、功法、装备而改写；装备与功法的加成由系统按点数另算。伤势、疲惫造成的是「当前剩余」属性的临时降低，正文可写其变弱，却不得写成永久提升或永久下降。'
 ].join('\n');
 
 const LIFE_PATH_RULES = [
@@ -96,11 +104,14 @@ const TIME_RULES = [
 ].join('\n');
 
 const NPC_RULES = [
-  '【人物协议】剧情出现新的有名有姓的人物，或重要人物的身份、境界、势力、关系、近况变化时，在 <state> 中加入（无变化则省略）：',
-  '"npcs":[{"name":"姓名","gender":"男|女","age":20,"realm":"炼气三层","identity":"身份","faction":"门派或势力","location":"所在地","personality":"性格","appearance":"外貌","relationship":"陌生|友善|亲近|敬重|爱慕|敌视|仇敌|畏惧","affinity":0,"note":"近况与对玩家的态度","skills":[{"name":"术法名","type":"attack|poison|stun|heal","power":30,"value":8,"turns":3,"chance":30,"desc":"一句描述","element":"metal|fire|water|wood|thunder|ice|wind|earth|dark|light","effect":{"preset":"burst|slash|bloom|beam|storm|shield","projectile":"orb|blade|bolt|none","color":"#aabbcc"}}]}]',
+  '【人物协议】这个世界不为玩家一人而转动：有名有姓的人物和主角一样，有自己的境界、命格、本领与人生，不会因为与主角为敌就变弱，也不会因为亲近主角就凭空变强。剧情出现新的有名有姓的人物，或重要人物的身份、境界、势力、关系、近况变化时，在 <state> 中加入（无变化则省略）：',
+  '"npcs":[{"name":"姓名","gender":"男|女","age":20,"realm":"炼气三层","identity":"身份","faction":"门派或势力","location":"所在地","personality":"性格","appearance":"外貌","traits":["命格id"],"life":{"origin":"出身来历","past":"过往经历","goal":"自己的所求所图"},"relationship":"陌生|友善|亲近|敬重|爱慕|敌视|仇敌|畏惧","affinity":0,"note":"近况与对玩家的态度","skills":[{"name":"术法名","type":"attack|poison|stun|heal","power":30,"value":8,"turns":3,"chance":30,"desc":"一句描述","element":"metal|fire|water|wood|thunder|ice|wind|earth|dark|light","effect":{"preset":"burst|slash|bloom|beam|storm|shield","projectile":"orb|blade|bolt|none","color":"#aabbcc"}}]}]',
+  '人物的战力由境界与命格决定，与主角同一套规则，不需要另写属性；境界写清楚，战力便自动落在对应区间。',
+  'traits 为该人物自己的命格，填命格 id，最多三个；凡人可以没有。命格属于人物本身，不会因主角需要而增减。',
+  'life 写这个人物自己的人生：origin 出身来历，past 过往经历（可以是与主角无关的旧事），goal 他自己的所求所图，不要写成只围绕主角转的附庸。已有人物这些字段未变化时省略。',
   'affinity 为 -100 到 100 的好感度，随剧情互动变化，只在变化时输出。',
   '已收录的人物再次登场时，必须延续前文的关系、称呼、语气与已知信息，不得表现得像初次见面；若人物故意装作不识，须在旁白中写明其用意。',
-  '有战斗手段的人物请给出 1-3 个技能：attack 用 power 表示威力，poison/heal 用 value 表示每回合毒伤或治疗量，stun 用 turns 表示定身回合；element 与 effect 可选，用于战斗特效；凡人不填。',
+  '有战斗手段的人物请给出 1-3 个技能：attack 用 power 表示威力，poison/heal 用 value 表示每回合毒伤或治疗量，stun 用 turns 表示定身回合；element 与 effect 可选，用于战斗特效；凡人不填。人物在剧情里习得新本领时追加到 skills，旧本领保留。',
   '只记录有名有姓、会再次出现的人物；每回合最多两人，不要重复输出已有同名人物，更新时只填变化的字段。'
 ].join('\n');
 
@@ -132,10 +143,14 @@ const SKILL_RULES = [
   '"skillDefs":[{"kind":"active|passive|art","name":"不超过16字","element":"metal|fire|water|wood|thunder|ice|wind|earth|dark|light","desc":"一句描述"}]',
   `主动技能可另加 "visual":"特效id" 指定专属像素演出（可选）：${skillVisualHint()}。未指定时按属性与名称自动匹配。`,
   '主动技能（kind=active）另加："cost":5-30,"power":8-40,"effect":{"preset":"burst|slash|bloom|beam|storm|shield","projectile":"orb|blade|bolt|none","color":"#RRGGBB"}；护体、增益类辅助技能 preset 用 shield。',
+  '威力与消耗要匹配：cost 至少约为 power 的四成（如 power 20 至少 cost 8，power 35 至少 cost 14）；不要写低耗高威的术法，系统会把消耗抬到下限。',
+  'element 必须与名称、描述一致：含火/焰/焚写 fire，冰/霜写 ice，雷/电写 thunder，剑/木/藤写 wood，水/潮写 water，土/岩写 earth，金/锋写 metal，风/羽写 wind，魔/血/幽写 dark；名称指向明确时系统按名称纠正。',
   '主动技能可另加 "cooldown":0-3：小术法 0，中等术法 1，高威力、群攻与护体术法 2，极少数大招 3；未填由系统按威力与用途自动推导。',
   '主动技能可另加 "target":"single|all"：群攻、横扫、范围术法写 all，power 取单体威力的六至七成；普通术法可省略或写 single。',
   '被动技能（kind=passive）与功法（kind=art）另加："passive":{"atk":1-10,"def":1-10,"hp":10-80,"spirit":5-60,"agi":1-5}，至少一项，不要填 cost/power/effect。',
+  '被动加成要克制：单门被动最多两项、功法最多三项，不要五维全加；系统会按预算压缩超出部分，写得多反而每项都被削。',
   '功法与被动来自传承、闭关、顿悟、历练、体悟、血脉觉醒；有名字的攻击或辅助术法来自玉简、秘籍、师授、反复练习成功。',
+  '不要用改一个字的方式重复授予已有功法（如已有「流云剑诀」就不再给「流云剑法」）；同类术法请写清新意与差异。',
   '若正文已经明确写出术法名称并成功施展，不要只写旁白而漏掉 skillDefs；新授予会自动加入 skills，不要重复输出同名。'
 ].join('\n');
 
@@ -160,6 +175,7 @@ const BATTLE_RULES = [
   '[[交手]] 之后的战斗过程、胜负、死伤、掉落全部由斗法系统结算；玩家直接要求「开战」「动手」「进入战斗」时同样只写到交手在即并输出 encounter，不得预先叙写任何交手过程。',
   '成群妖兽围杀时，可在 encounter 中另加 "enemies":[{"name":"同伙姓名","tier":0-3}]，含主敌在内最多 3 个，名字互不相同；单打独斗省略该字段。',
   'tier 表示高出玩家的大境界数，必须严格对应：0 同境、1 高一境、2 高两境、3 高三境；小境界差不要改变 tier，用 name 与 desc 说明。筑基后期对炼气期玩家应写 tier 1，结丹写 2，元婴写 3。',
+  '交手对象若是「人物」里已收录的具名人物，encounter.name 必须与他完全同名（不要加称号、不要改名），系统会直接按他自己的境界、命格与技能结算，tier 只作参考。',
   '越阶战斗必须体现境界压制：低境界者不能轻易斩杀高境界者。除非有阵法、法宝、偷袭、多人围攻等明确优势，否则跨一个大境界应以险胜、重伤、撤退或败北收场；不得在旁白中直接写死强敌，必须交给 encounter 结算。',
   '不要在同一回合写出战斗胜负、敌人死亡或战利品，也不要结算战斗造成的气血、修为、灵石变化；这些由斗法系统在战后结算并写回剧情。',
   '口角、威慑、点到即止的切磋不要触发 encounter；玩家主动选择历练寻敌时也不要输出 encounter。'
@@ -241,11 +257,14 @@ function compactNpcs(state) {
   const lines = ranked.map(({ npc }) => {
     const known = [npc.realm, npc.identity, npc.relationship].filter(Boolean).join('·');
     const affinity = `好感${npcAffinity(npc)}`;
+    const traits = npcTraitNames(npc);
+    const traitText = traits.length ? `·命:${traits.slice(0, 2).join('/')}` : '';
     const skillText = npc.skills?.length
       ? `·技:${npc.skills.slice(0, 2).map((skill) => skill.name).join('/')}`
       : '';
+    const goal = npc.life?.goal ? `·求:${String(npc.life.goal).slice(0, 20)}` : '';
     const note = npc.note ? `·${String(npc.note).slice(0, 24)}` : '';
-    return `${npc.name}（${known ? `${known}·` : ''}${affinity}${skillText}${note}${
+    return `${npc.name}（${known ? `${known}·` : ''}${affinity}${traitText}${skillText}${goal}${note}${
       npc.companion ? '，同行' : ''
     }）`;
   });
@@ -349,7 +368,7 @@ export function buildSnapshot(state) {
     .join('　') || '无';
   const npcs = compactNpcs(state);
   const beasts = compactBeasts(state);
-  const attrs = player.attrs || {};
+  const combat = combatOf(player, state);
   const skills = player.skills || [];
   const roleOf = (name) => skillRole(getSkillDef(state, name));
   const arts = skills.filter((name) => roleOf(name) === 'art');
@@ -397,7 +416,9 @@ export function buildSnapshot(state) {
       staminaOf(player) < 30 ? '（疲惫）' : ''
     }`,
     `寿元：${player.age}/${player.lifespan}　心魔：${player.heartDemon || 0}`,
-    `属性：根骨 ${attrs.str}　身法 ${attrs.agi}　体魄 ${attrs.con}　神识 ${attrs.spr}　悟性 ${attrs.wit}　气运 ${attrs.luck}`,
+    `属性：${COMBAT_KEYS.map((key) => `${COMBAT_LABELS[key]} ${combat[key]}`).join('　')}　气运 ${
+      player.luck ?? 5
+    }　魅力 ${player.charm ?? 5}`,
     `灵石：${player.stones}　声望：${player.reputation}`,
     `功法：${arts.join('、') || '无'}`,
     `百艺：${proficiencySnapshot(state)}`,
@@ -463,7 +484,8 @@ export function buildMessages({
   userInput,
   historyLimit = 10,
   choicePrompt = '',
-  check = null
+  check = null,
+  narrativeOnly = false
 }) {
   const activePreset = preset || FALLBACK_PRESET;
   const recentText = state.history.slice(-4).map((message) => message.content).join('\n');
@@ -613,7 +635,36 @@ export function buildMessages({
     });
   }
 
-  return { messages, loreMatches };
+  return { messages: narrativeOnly ? toNarrativeOnlyMessages(messages) : messages, loreMatches };
+}
+
+const NARRATIVE_ONLY_RULE =
+  '【本回合只写正文】不要输出 <state>、JSON、状态栏或任何数值结算；角色演化、地图更新与物品变化由系统在正文之后分别调用模型结算。' +
+  '正文仍须严格遵循「当前状态」中的境界、修为、气血、灵石、物品与身份，不得写出与之冲突的内容；结尾可给【抉择】。';
+
+/** 分阶段模式下，把提示词里所有要求输出状态块的内容剥掉，只保留叙事约束。 */
+export function toNarrativeOnlyMessages(messages) {
+  const next = [];
+  for (const message of messages || []) {
+    if (message.role !== 'system') {
+      next.push(message);
+      continue;
+    }
+    const content = String(message.content || '');
+    if (!content.includes('<state>') && !content.includes('状态块')) {
+      next.push(message);
+      continue;
+    }
+    if (/【(舆图协议|物品同步提醒|格式提醒)】/.test(content)) continue;
+    const stripped = content
+      .split('\n')
+      .filter((line) => !line.includes('<state>') && !line.includes('状态块'))
+      .join('\n')
+      .trim();
+    if (stripped) next.push({ ...message, content: stripped });
+  }
+  next.push({ role: 'system', content: NARRATIVE_ONLY_RULE });
+  return next;
 }
 
 export function renderPromptPreview(messages) {

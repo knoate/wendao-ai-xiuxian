@@ -2,6 +2,7 @@ import { SKILLS, realmTitle, rootOf } from '../game/stats.js';
 import {
   effectForSkill,
   getSkillDef,
+  skillGrowthText,
   skillRole,
   skillTarget,
   skillSignature,
@@ -82,7 +83,8 @@ function skillList(state) {
         learned: (state.player.skills || []).includes(name),
         source: SKILLS[name] ? '内置' : custom ? 'AI' : '未知',
         active: Boolean(def?.active),
-        role: skillRole(def)
+        role: skillRole(def),
+        growthText: skillGrowthText(state.player?.realm)
       };
     })
     .sort((a, b) => Number(b.learned) - Number(a.learned) || a.name.localeCompare(b.name));
@@ -109,7 +111,13 @@ function skillCard(skill, onTrial, onEditVisual = null) {
         )
       : null,
     skill.active ? el('span', { class: 'tag mini' }, `耗灵 ${skill.def.active.cost}`) : null,
-    skill.active ? el('span', { class: 'tag mini' }, `威力 ${skill.def.active.power}`) : null,
+    skill.active
+      ? el(
+          'span',
+          { class: 'tag mini' },
+          `威力 ${skill.def.active.power}${skill.growthText ? ` · ${skill.growthText}` : ''}`
+        )
+      : null,
     el(
       'span',
       { class: `tag mini ${skill.source === 'AI' ? 'ai' : ''}` },
@@ -507,7 +515,9 @@ export function openSkillBook({ state, onChanged, initialFilter = 'all' } = {}) 
 
       status.textContent = `已生成「${def.name}」：${ELEMENT_LABELS[def.element] || '光'}属性 · ${
         SKILL_TARGET_LABELS[skillTarget(def)] || '单体'
-      } · 耗灵 ${def.active.cost} · 威力 ${def.active.power}`;
+      } · 耗灵 ${def.active.cost} · 威力 ${def.active.power}${
+        skillGrowthText(state.player?.realm) ? ` · ${skillGrowthText(state.player?.realm)}` : ''
+      }`;
       const saveBtn = el('button', { class: 'primary small' }, '保存到技能库');
       saveBtn.addEventListener('click', () => {
         if (!saveGenerated(def)) return;

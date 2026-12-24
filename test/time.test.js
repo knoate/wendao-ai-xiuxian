@@ -4,6 +4,8 @@ import {
   addDays,
   addHours,
   formatTime,
+  hourOfPeriodIndex,
+  normalizeTime,
   periodOf,
   seasonOf,
   travelDays
@@ -75,4 +77,30 @@ test('赶路耗时按距离与危险度计算', () => {
   assert.ok(far >= 3);
   const dangerous = travelDays({ x: 50, y: 50 }, { x: 55, y: 55, danger: 3 });
   assert.equal(dangerous, 2);
+});
+
+test('时辰序号可反推出落在该时辰内的整点', () => {
+  for (let index = 0; index < 12; index += 1) {
+    const hour = hourOfPeriodIndex(index);
+    assert.ok(hour >= 0 && hour <= 23, `hour ${hour} 越界`);
+    assert.equal(periodOf(hour).index, index);
+  }
+  assert.equal(hourOfPeriodIndex(12), hourOfPeriodIndex(0));
+  assert.equal(hourOfPeriodIndex(-1), hourOfPeriodIndex(11));
+});
+
+test('手动校时会把越界输入夹回合法范围', () => {
+  const fixed = normalizeTime({ year: 3, month: 7, day: 15, hour: 12 });
+  assert.deepEqual(fixed, { year: 3, month: 7, day: 15, hour: 12 });
+
+  const clamped = normalizeTime({ year: 0, month: 13, day: 31, hour: 26 });
+  assert.deepEqual(clamped, { year: 1, month: 12, day: 30, hour: 23 });
+
+  const fallback = normalizeTime({ year: 'x', month: null, day: undefined, hour: 6 }, {
+    year: 5,
+    month: 2,
+    day: 9,
+    hour: 8
+  });
+  assert.deepEqual(fallback, { year: 5, month: 2, day: 9, hour: 6 });
 });

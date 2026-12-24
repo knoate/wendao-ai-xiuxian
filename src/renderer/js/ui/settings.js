@@ -9,6 +9,7 @@ import {
 import { openModal, toast, forceClose, confirmDialog } from './modal.js';
 import { openWorkflowEditor } from './workflow-viz.js';
 import { openLlmLog } from './llm-log.js';
+import { setFpsMeterEnabled } from './fps-meter.js';
 
 const SAMPLE_COMFY_WORKFLOW = {
   3: {
@@ -37,6 +38,7 @@ const SAMPLE_COMFY_WORKFLOW = {
 export async function openSettings({ onSaved } = {}) {
   const api = getApi();
   const [info, settings] = await Promise.all([api.appInfo(), api.settings.get()]);
+  const isAndroid = info.platform === 'android';
   let dataInfo = null;
   try {
     dataInfo = await api.data.info();
@@ -58,6 +60,38 @@ export async function openSettings({ onSaved } = {}) {
     list: 'model-options'
   });
   const modelOptions = el('datalist', { id: 'model-options' });
+  // Android WebView 不支持 datalist 下拉，改用可点击列表
+  const modelMenu = el('div', { class: 'model-menu hidden', id: 'settings-model-menu' });
+  let fetchedModels = [];
+  const renderModelMenu = (models) => {
+    fetchedModels = Array.isArray(models) ? models : [];
+    clear(modelMenu);
+    if (!isAndroid || !fetchedModels.length) {
+      modelMenu.classList.add('hidden');
+      return;
+    }
+    for (const id of fetchedModels) {
+      modelMenu.append(
+        el(
+          'button',
+          {
+            type: 'button',
+            class: 'model-menu-item',
+            onclick: () => {
+              model.value = id;
+              modelMenu.classList.add('hidden');
+            }
+          },
+          id
+        )
+      );
+    }
+    modelMenu.classList.remove('hidden');
+  };
+  model.addEventListener('click', () => {
+    if (!isAndroid || !fetchedModels.length) return;
+    modelMenu.classList.toggle('hidden');
+  });
   const fetchModelsBtn = el(
     'button',
     { class: 'ghost', id: 'settings-fetch-models' },
@@ -183,6 +217,31 @@ export async function openSettings({ onSaved } = {}) {
   readingBackground.value = readingCfg.background || 'ink';
   const readingMotion = el('input', { type: 'checkbox', id: 'settings-reading-motion' });
   readingMotion.checked = Boolean(readingCfg.reduceMotion);
+  const fxLite = el('input', { type: 'checkbox', id: 'settings-fx-lite' });
+  fxLite.checked = localStorage.getItem('wendao:fx-lite') === '1';
+  fxLite.addEventListener('change', () => {
+    localStorage.setItem('wendao:fx-lite', fxLite.checked ? '1' : '0');
+    document.body.classList.toggle('fx-lite', fxLite.checked);
+    status.textContent = fxLite.checked
+      ? '已切换为流畅特效：术法演出保留，仅关闭像素光效层。'
+      : '已切回完整特效。';
+  });
+  const fpsMeter = el('input', { type: 'checkbox', id: 'settings-fps-meter' });
+  fpsMeter.checked = localStorage.getItem('wendao:fps-meter') === '1';
+  fpsMeter.addEventListener('change', () => {
+    setFpsMeterEnabled(fpsMeter.checked);
+    status.textContent = fpsMeter.checked
+      ? '已开启帧率显示：左下角会实时显示帧率、最差帧耗时与卡顿次数。'
+      : '已关闭帧率显示。';
+  });
+  const stagedEvolution = el('input', { type: 'checkbox', id: 'settings-staged-evolution' });
+  stagedEvolution.checked = localStorage.getItem('wendao:staged-evolution') !== '0';
+  stagedEvolution.addEventListener('change', () => {
+    localStorage.setItem('wendao:staged-evolution', stagedEvolution.checked ? '1' : '0');
+    status.textContent = stagedEvolution.checked
+      ? '已开启分阶段演化：正文只写故事，随后并行结算角色、地图与物品。'
+      : '已关闭分阶段演化：回到正文与状态块同一次请求的旧模式。';
+  });
   const updateStatus = el(
     'div',
     { class: 'field-hint', id: 'settings-update-status' },
@@ -306,14 +365,16 @@ export async function openSettings({ onSaved } = {}) {
     });
     if (restart) await api.data.restart();
   };
-  dataActions.append(
-    el(
-      'button',
-      { class: 'ghost', id: 'settings-data-choose', onclick: chooseDataDir },
-      '更改数据目录'
-    )
-  );
-  if (dataInfo?.custom) {
+  if (!isAndroid) {
+    dataActions.append(
+      el(
+        'button',
+        { class: 'ghost', id: 'settings-data-choose', onclick: chooseDataDir },
+        '更改数据目录'
+      )
+    );
+  }
+  if (!isAndroid && dataInfo?.custom) {
     dataActions.append(
       el(
         'button',
@@ -363,7 +424,8 @@ export async function openSettings({ onSaved } = {}) {
     'select',
     { class: 'input', id: 'settings-image-provider' },
     el('option', { value: 'openai' }, 'OpenAI 兼容（/images/generations）'),
-    el('option', { value: 'comfyui' }, 'ComfyUI（本地 /prompt）')
+    el('option', { value: 'comfyui' }, 'ComfyUI（本地 /prompt）'),
+    el('option', { value: 'novelai' }, 'NovelAI（/ai/generate-image）')
   );
   imageProvider.value = imageCfg.provider || 'openai';
   const imageBase = el('input', {
@@ -549,14 +611,181 @@ export async function openSettings({ onSaved } = {}) {
       imageWorkflowFile.value = '';
     }
   });
+  const NAI_MODELS = [
+    ['nai-diffusion-4-5-full', 'NAI Diffusion V4.5 Full'],
+    ['nai-diffusion-4-5-curated', 'NAI Diffusion V4.5 Curated'],
+    ['nai-diffusion-4-full', 'NAI Diffusion V4 Full'],
+    ['nai-diffusion-4-curated', 'NAI Diffusion V4 Curated'],
+    ['nai-diffusion-3', 'NAI Diffusion V3'],
+    ['nai-diffusion-3-furry', 'NAI Diffusion V3 Furry'],
+    ['custom', '自定义模型…']
+  ];
+  const NAI_SAMPLERS = [
+    'k_euler_ancestral',
+    'k_euler',
+    'k_dpmpp_2m',
+    'k_dpmpp_2m_sde',
+    'k_dpmpp_sde',
+    'k_dpmpp_2s_ancestral',
+    'ddim'
+  ];
+  const naiModelValue = imageCfg.naiModel || 'nai-diffusion-4-5-full';
+  const naiModelIsKnown = NAI_MODELS.some(([value]) => value === naiModelValue);
+  const naiSite = el(
+    'select',
+    { class: 'input', id: 'settings-image-nai-site' },
+    el('option', { value: 'official' }, '官网（api.novelai.net）'),
+    el('option', { value: 'custom' }, '其他站点（第三方 / 镜像）')
+  );
+  naiSite.value =
+    !imageCfg.baseURL || /novelai\.net/i.test(imageCfg.baseURL) ? 'official' : 'custom';
+  const naiBase = el('input', {
+    class: 'input',
+    id: 'settings-image-nai-base',
+    type: 'url',
+    placeholder: 'https://dangao.iisbo.com',
+    value: naiSite.value === 'custom' ? imageCfg.baseURL || '' : ''
+  });
+  const naiModel = el(
+    'select',
+    { class: 'input', id: 'settings-image-nai-model' },
+    ...NAI_MODELS.map(([value, label]) => el('option', { value }, label))
+  );
+  naiModel.value = naiModelIsKnown ? naiModelValue : 'custom';
+  const naiModelCustom = el('input', {
+    class: 'input',
+    id: 'settings-image-nai-model-custom',
+    type: 'text',
+    placeholder: '例如 nai-diffusion-4-5-full',
+    value: naiModelIsKnown ? '' : naiModelValue
+  });
+  const naiSampler = el(
+    'select',
+    { class: 'input', id: 'settings-image-nai-sampler' },
+    ...NAI_SAMPLERS.map((value) => el('option', { value }, value))
+  );
+  naiSampler.value = NAI_SAMPLERS.includes(imageCfg.naiSampler)
+    ? imageCfg.naiSampler
+    : 'k_euler_ancestral';
+  const NAI_NOISE = ['karras', 'native', 'exponential', 'polyexponential'];
+  const naiNoise = el(
+    'select',
+    { class: 'input', id: 'settings-image-nai-noise' },
+    ...NAI_NOISE.map((value) => el('option', { value }, value))
+  );
+  naiNoise.value = NAI_NOISE.includes(imageCfg.naiNoise) ? imageCfg.naiNoise : 'karras';
+  const naiUcPreset = el(
+    'select',
+    { class: 'input', id: 'settings-image-nai-uc' },
+    el('option', { value: '0' }, '0 · Heavy'),
+    el('option', { value: '1' }, '1 · Light'),
+    el('option', { value: '2' }, '2 · Human Focus'),
+    el('option', { value: '3' }, '3 · None')
+  );
+  naiUcPreset.value = String(Math.min(3, Math.max(0, Math.round(Number(imageCfg.naiUcPreset ?? 3)))));
+  const naiCfgRescale = el('input', {
+    class: 'input',
+    id: 'settings-image-nai-cfg-rescale',
+    type: 'number',
+    min: '0',
+    max: '1',
+    step: '0.02',
+    value: imageCfg.naiCfgRescale ?? 0
+  });
+  const naiQuality = el('input', { type: 'checkbox', id: 'settings-image-nai-quality' });
+  naiQuality.checked = Boolean(imageCfg.naiQuality);
+  const naiVariety = el('input', { type: 'checkbox', id: 'settings-image-nai-variety' });
+  naiVariety.checked = Boolean(imageCfg.naiVariety);
+  const naiUseCoords = el('input', { type: 'checkbox', id: 'settings-image-nai-coords' });
+  naiUseCoords.checked = Boolean(imageCfg.naiUseCoords);
+  const naiPrefix = el('textarea', {
+    class: 'input',
+    id: 'settings-image-nai-prefix',
+    rows: '2',
+    placeholder: '例如 1.2::artist:xxx::, cinematic lighting'
+  });
+  naiPrefix.value = imageCfg.naiPrefix || '';
+  const naiSuffix = el('textarea', {
+    class: 'input',
+    id: 'settings-image-nai-suffix',
+    rows: '2',
+    placeholder: '例如 best quality, very aesthetic, absurdres'
+  });
+  naiSuffix.value = imageCfg.naiSuffix || '';
+  const naiTranslate = el('input', {
+    type: 'checkbox',
+    id: 'settings-image-nai-translate'
+  });
+  naiTranslate.checked = imageCfg.naiTranslate !== false;
+
   const imageStatus = el(
     'div',
     { class: 'field-hint', id: 'settings-image-status' },
-    '可选功能。OpenAI 未填生图密钥时会复用文本模型密钥；ComfyUI 通常无需密钥。'
+    '可选功能。OpenAI 未填生图密钥时会复用文本模型密钥；ComfyUI 通常无需密钥；NovelAI 需填 Persistent Token。'
   );
 
   const IMAGE_TEST_PROMPT =
     '仙侠插画，白衣修士立于云海飞舟船头，衣袂翻飞，灵光成罩，晨曦映照云海，画面细节丰富';
+  let savedTestPrompt = '';
+  try {
+    savedTestPrompt = localStorage.getItem('wendao:image-test-prompt') || '';
+  } catch {
+    savedTestPrompt = '';
+  }
+  const imageTestPrompt = el('textarea', {
+    class: 'input',
+    id: 'settings-image-test-prompt',
+    rows: '2',
+    placeholder: '可自己写测试提示词，留空则用默认示例'
+  });
+  imageTestPrompt.value = savedTestPrompt || IMAGE_TEST_PROMPT;
+  imageTestPrompt.addEventListener('change', () => {
+    try {
+      localStorage.setItem('wendao:image-test-prompt', imageTestPrompt.value.trim());
+    } catch {
+      /* 忽略本地存储失败 */
+    }
+  });
+  const imageTestHint = el(
+    'small',
+    { class: 'field-hint' },
+    `当前测试提示词：${imageTestPrompt.value.trim() || IMAGE_TEST_PROMPT}`
+  );
+  const imageTestUsedPrompt = el('textarea', {
+    class: 'input',
+    id: 'settings-image-test-used-prompt',
+    rows: '3',
+    readonly: 'readonly'
+  });
+  const imageTestUsedMeta = el('small', { class: 'field-hint' });
+  const imageTestUsed = el(
+    'div',
+    { class: 'field hidden', id: 'settings-image-test-used' },
+    el('span', {}, '实际提交给生图接口的提示词'),
+    imageTestUsedPrompt,
+    imageTestUsedMeta
+  );
+  const resetImageTestUsed = () => {
+    imageTestUsed.classList.add('hidden');
+    imageTestUsedPrompt.value = '';
+    imageTestUsedMeta.textContent = '';
+  };
+  const showImageTestUsed = (result) => {
+    const params = result?.params && typeof result.params === 'object' ? result.params : {};
+    const paramsText = Object.entries(params)
+      .filter(([, value]) => value !== '' && value !== undefined && value !== null)
+      .map(([key, value]) => `${key} ${value}`)
+      .join(' · ');
+    imageTestUsedPrompt.value = String(result?.prompt || '');
+    imageTestUsedMeta.textContent = [
+      `负面提示词：${result?.negative || '（无）'}`,
+      paramsText,
+      result?.seed !== undefined ? `seed ${result.seed}` : ''
+    ]
+      .filter(Boolean)
+      .join(' ｜ ');
+    imageTestUsed.classList.remove('hidden');
+  };
   let imageTestJobId = null;
   const imageTestImage = el('img', { class: 'image-test-image', alt: '生图测试预览' });
   const imageTestPreview = el('div', { class: 'image-test-preview hidden' }, imageTestImage);
@@ -596,21 +825,36 @@ export async function openSettings({ onSaved } = {}) {
           toast('请先填写 Checkpoint 文件名', 'warn');
           return;
         }
+        if (config.provider === 'novelai' && !config.naiModel) {
+          toast('请先填写 NovelAI 模型 id', 'warn');
+          return;
+        }
+        if (config.provider === 'novelai' && !imageKey.value.trim() && !imageCfg.hasKey) {
+          toast('请先填写 NovelAI API Key', 'warn');
+          return;
+        }
         const jobId = `test-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+        const testPrompt = imageTestPrompt.value.trim() || IMAGE_TEST_PROMPT;
+        imageTestHint.textContent = `当前测试提示词：${testPrompt}`;
         imageTestJobId = jobId;
         imageTestBtn.disabled = true;
         imageTestBtn.textContent = '生成中…';
         imageTestAbortBtn.classList.remove('hidden');
         imageTestPreview.classList.add('hidden');
+        resetImageTestUsed();
         imageTestStatus.className = 'field-hint';
         imageTestStatus.textContent = `正在用 ${
-          config.provider === 'comfyui' ? 'ComfyUI' : config.model
+          config.provider === 'comfyui'
+            ? 'ComfyUI'
+            : config.provider === 'novelai'
+              ? `NovelAI（${config.naiModel}）`
+              : config.model
         } 生成测试图，请稍候……`;
         try {
           const result = await api.images.test(jobId, {
             config,
             apiKey: imageKey.value.trim(),
-            prompt: IMAGE_TEST_PROMPT
+            prompt: imageTestPrompt.value.trim() || IMAGE_TEST_PROMPT
           });
           if (!result?.ok) {
             if (result?.aborted) {
@@ -625,12 +869,15 @@ export async function openSettings({ onSaved } = {}) {
           }
           imageTestImage.src = result.dataUrl;
           imageTestPreview.classList.remove('hidden');
+          showImageTestUsed(result);
           imageTestStatus.className = 'field-hint ok';
           const seconds = ((Number(result.elapsedMs) || 0) / 1000).toFixed(1);
           imageTestStatus.textContent = `测试成功 · ${seconds} 秒 · ${
             config.provider === 'comfyui'
               ? `${config.checkpoint} · ${config.width}×${config.height}`
-              : `${config.model} · ${config.size}`
+              : config.provider === 'novelai'
+                ? `${config.naiModel} · ${config.width}×${config.height}`
+                : `${config.model} · ${config.size}`
           }`;
           toast('生图测试成功', 'success', 4200);
         } catch (error) {
@@ -658,8 +905,10 @@ export async function openSettings({ onSaved } = {}) {
       imageTestAbortBtn
     ),
     imageTestStatus,
-    el('small', { class: 'field-hint' }, `测试提示词：${IMAGE_TEST_PROMPT}`),
-    imageTestPreview
+    el('label', { class: 'field' }, el('span', {}, '测试提示词（可自定义）'), imageTestPrompt),
+    imageTestHint,
+    imageTestPreview,
+    imageTestUsed
   );
 
   let lastComfyOptions = null;
@@ -751,26 +1000,6 @@ export async function openSettings({ onSaved } = {}) {
     ),
     el(
       'div',
-      { class: 'form-grid three' },
-      el('label', { class: 'field' }, el('span', {}, '步数'), imageSteps),
-      el('label', { class: 'field' }, el('span', {}, 'CFG'), imageCfgValue),
-      el('div', { class: 'field align-end' })
-    ),
-    el(
-      'div',
-      { class: 'form-grid' },
-      el('label', { class: 'field' }, el('span', {}, '宽度'), imageWidth),
-      el('label', { class: 'field' }, el('span', {}, '高度'), imageHeight)
-    ),
-    el(
-      'div',
-      { class: 'form-grid' },
-      el('label', { class: 'field' }, el('span', {}, '种子（-1 随机）'), imageSeed),
-      el('label', { class: 'field' }, el('span', {}, '超时（秒）'), imageTimeout)
-    ),
-    el('label', { class: 'field' }, el('span', {}, '负面提示词'), imageNegative),
-    el(
-      'div',
       { class: 'field' },
       el(
         'div',
@@ -849,18 +1078,162 @@ export async function openSettings({ onSaved } = {}) {
     imageWorkflowFile
   );
 
+  const naiModelCustomField = el(
+    'label',
+    { class: 'field hidden' },
+    el('span', {}, '自定义模型 id'),
+    naiModelCustom
+  );
+  const naiBaseField = el(
+    'label',
+    { class: 'field hidden' },
+    el('span', {}, '其他 NovelAI 站点地址'),
+    naiBase,
+    el('small', { class: 'field-hint' }, '填写到域名或 / 结尾即可，程序会自动拼接 /ai/generate-image。')
+  );
+  const imageNovelaiGroup = el(
+    'div',
+    { class: 'form hidden' },
+    el('label', { class: 'field' }, el('span', {}, '站点'), naiSite),
+    naiBaseField,
+    el('label', { class: 'field' }, el('span', {}, '模型'), naiModel),
+    naiModelCustomField,
+    el('label', { class: 'field' }, el('span', {}, '采样器'), naiSampler),
+    el(
+      'div',
+      { class: 'form-grid' },
+      el('label', { class: 'field' }, el('span', {}, '噪点表（noise_schedule）'), naiNoise),
+      el('label', { class: 'field' }, el('span', {}, '负面预设（ucPreset）'), naiUcPreset)
+    ),
+    el(
+      'label',
+      { class: 'field' },
+      el('span', {}, 'Prompt Guidance Rescale（cfg_rescale）'),
+      naiCfgRescale,
+      el('small', { class: 'field-hint' }, '0 表示不启用；画面过曝或色彩过锐时试 0.02–0.08。')
+    ),
+    el(
+      'label',
+      { class: 'checkbox-field' },
+      naiQuality,
+      '质量词（qualityToggle，自动追加 best quality 等质量提示）'
+    ),
+    el(
+      'label',
+      { class: 'checkbox-field' },
+      naiVariety,
+      '多样性（Variety，同一提示词差异更大；若接口报错请关闭）'
+    ),
+    el(
+      'label',
+      { class: 'checkbox-field' },
+      naiUseCoords,
+      'AI 默认角色位置（use_coords，多人同框时按坐标排布）'
+    ),
+    el(
+      'label',
+      { class: 'field' },
+      el('span', {}, '固定前置提示词（可选）'),
+      naiPrefix,
+      el('small', { class: 'field-hint' }, '拼在提示词最前面，例如画师风格 1.2::artist:xxx::。')
+    ),
+    el(
+      'label',
+      { class: 'field' },
+      el('span', {}, '固定后置提示词'),
+      naiSuffix,
+      el(
+        'small',
+        { class: 'field-hint' },
+        '拼在提示词最后，例如 best quality, very aesthetic, absurdres。'
+      )
+    ),
+    el(
+      'small',
+      { class: 'field-hint' },
+      'NovelAI 需要填写 API Key（Persistent Token）；负面提示词建议用英文。尺寸、步数、CFG 与种子在下方统一设置，V4 模型会自动附带 v4_prompt 结构。'
+    ),
+    el(
+      'small',
+      { class: 'field-hint' },
+      '「风格提示词」建议只写 2-3 个英文短语（如 chinese ink wash painting, xianxia）。正文配图在 NovelAI 模式下由分镜模型直接输出英文 tag，这里填英文会拼在 tag 最前面；中文风格词在 NovelAI 下会被忽略。'
+    ),
+    el(
+      'label',
+      { class: 'checkbox-field' },
+      naiTranslate,
+      '手动生图时自动把中文提示词转成英文 tag（正文配图已直接输出英文，无需依赖此开关）'
+    )
+  );
+
+  const imageTuneGroup = el(
+    'div',
+    { class: 'form hidden' },
+    el(
+      'div',
+      { class: 'form-grid three' },
+      el('label', { class: 'field' }, el('span', {}, '步数'), imageSteps),
+      el('label', { class: 'field' }, el('span', {}, 'CFG / Scale'), imageCfgValue),
+      el('div', { class: 'field align-end' })
+    ),
+    el(
+      'div',
+      { class: 'form-grid' },
+      el('label', { class: 'field' }, el('span', {}, '宽度'), imageWidth),
+      el('label', { class: 'field' }, el('span', {}, '高度'), imageHeight)
+    ),
+    el(
+      'div',
+      { class: 'form-grid' },
+      el('label', { class: 'field' }, el('span', {}, '种子（-1 随机）'), imageSeed),
+      el('label', { class: 'field' }, el('span', {}, '超时（秒）'), imageTimeout)
+    ),
+    el('label', { class: 'field' }, el('span', {}, '负面提示词'), imageNegative)
+  );
+
+  const imageBaseField = el(
+    'label',
+    { class: 'field' },
+    el('span', {}, '生图 Base URL'),
+    imageBase,
+    el(
+      'small',
+      { class: 'field-hint' },
+      'OpenAI 兼容填写到 /v1；ComfyUI 填写本机地址，如 http://127.0.0.1:8188；NovelAI 请用上方「站点」选择官网或其他站点。'
+    )
+  );
+
   const toggleImageProvider = () => {
     const provider = imageProvider.value;
     imageOpenaiGroup.classList.toggle('hidden', provider !== 'openai');
     imageComfyGroup.classList.toggle('hidden', provider !== 'comfyui');
-    imageBase.placeholder = provider === 'comfyui' ? 'http://127.0.0.1:8188' : 'https://api.openai.com/v1';
+    imageNovelaiGroup.classList.toggle('hidden', provider !== 'novelai');
+    imageTuneGroup.classList.toggle('hidden', provider === 'openai');
+    imageBaseField.classList.toggle('hidden', provider === 'novelai');
+    naiBaseField.classList.toggle('hidden', naiSite.value !== 'custom');
+    naiModelCustomField.classList.toggle('hidden', naiModel.value !== 'custom');
+    imageBase.placeholder =
+      provider === 'novelai'
+        ? 'https://api.novelai.net'
+        : provider === 'comfyui'
+          ? 'http://127.0.0.1:8188'
+          : 'https://api.openai.com/v1';
   };
+  naiSite.addEventListener('change', toggleImageProvider);
+  naiModel.addEventListener('change', toggleImageProvider);
   imageProvider.addEventListener('change', () => {
     const provider = imageProvider.value;
-    if (provider === 'comfyui' && /openai\.com/.test(imageBase.value)) {
+    if (provider === 'comfyui' && /openai\.com|novelai\.net/.test(imageBase.value)) {
       imageBase.value = 'http://127.0.0.1:8188';
-    } else if (provider === 'openai' && /8188/.test(imageBase.value)) {
+    } else if (provider === 'openai' && /8188|novelai\.net/.test(imageBase.value)) {
       imageBase.value = 'https://api.openai.com/v1';
+    }
+    // NovelAI 常用竖构图，仍停留在通用默认尺寸时顺手给一组合适的值
+    if (provider === 'novelai' && imageWidth.value === '768' && imageHeight.value === '512') {
+      imageWidth.value = 832;
+      imageHeight.value = 1216;
+      if (imageSteps.value === '20') imageSteps.value = 28;
+      if (imageCfgValue.value === '7') imageCfgValue.value = 5;
     }
     toggleImageProvider();
   });
@@ -895,11 +1268,25 @@ export async function openSettings({ onSaved } = {}) {
 
   const collectImage = () => {
     const seed = Number(imageSeed.value);
+    const provider = imageProvider.value;
+    const naiBaseURL =
+      naiSite.value === 'custom' ? naiBase.value.trim() : 'https://api.novelai.net';
     return {
-      provider: imageProvider.value,
-      baseURL: imageBase.value.trim(),
+      provider,
+      baseURL: provider === 'novelai' ? naiBaseURL : imageBase.value.trim(),
       model: imageModel.value.trim(),
       size: imageSize.value,
+      naiModel: naiModel.value === 'custom' ? naiModelCustom.value.trim() : naiModel.value,
+      naiSampler: naiSampler.value,
+      naiNoise: naiNoise.value,
+      naiCfgRescale: Number(naiCfgRescale.value) || 0,
+      naiUcPreset: Math.round(Number(naiUcPreset.value) || 0),
+      naiQuality: naiQuality.checked,
+      naiVariety: naiVariety.checked,
+      naiUseCoords: naiUseCoords.checked,
+      naiPrefix: naiPrefix.value.trim(),
+      naiSuffix: naiSuffix.value.trim(),
+      naiTranslate: naiTranslate.checked,
       style: imageStyle.value.trim(),
       negative: imageNegative.value.trim(),
       autoScene: imageAutoScene.checked,
@@ -942,7 +1329,8 @@ export async function openSettings({ onSaved } = {}) {
   const applyImageForm = (image) => {
     if (!image) return;
     imageProvider.value = image.provider || 'openai';
-    imageBase.value = image.baseURL || '';
+    imageBase.value =
+      imageProvider.value === 'novelai' ? 'https://api.openai.com/v1' : image.baseURL || '';
     imageModel.value = image.model || 'gpt-image-1';
     imageSize.value = imageSizes.includes(image.size) ? image.size : '1024x1024';
     imageStyle.value = image.style || '';
@@ -962,6 +1350,27 @@ export async function openSettings({ onSaved } = {}) {
     imageWidth.value = image.width ?? 768;
     imageHeight.value = image.height ?? 512;
     imageWorkflow.value = image.workflow || '';
+    const naiValue = image.naiModel || 'nai-diffusion-4-5-full';
+    const naiKnown = NAI_MODELS.some(([value]) => value === naiValue);
+    naiModel.value = naiKnown ? naiValue : 'custom';
+    naiModelCustom.value = naiKnown ? '' : naiValue;
+    naiSampler.value = NAI_SAMPLERS.includes(image.naiSampler)
+      ? image.naiSampler
+      : 'k_euler_ancestral';
+    naiNoise.value = NAI_NOISE.includes(image.naiNoise) ? image.naiNoise : 'karras';
+    naiUcPreset.value = String(
+      Math.min(3, Math.max(0, Math.round(Number(image.naiUcPreset ?? 3))))
+    );
+    naiCfgRescale.value = image.naiCfgRescale ?? 0;
+    naiQuality.checked = Boolean(image.naiQuality);
+    naiVariety.checked = Boolean(image.naiVariety);
+    naiUseCoords.checked = Boolean(image.naiUseCoords);
+    naiPrefix.value = image.naiPrefix || '';
+    naiSuffix.value = image.naiSuffix || '';
+    naiTranslate.checked = image.naiTranslate !== false;
+    const officialBase = !image.baseURL || /novelai\.net/i.test(image.baseURL);
+    naiSite.value = officialBase ? 'official' : 'custom';
+    naiBase.value = officialBase ? '' : image.baseURL || '';
     setImageKeyPlaceholder({ image });
     toggleImageProvider();
   };
@@ -1107,8 +1516,11 @@ export async function openSettings({ onSaved } = {}) {
       }
       clear(modelOptions);
       for (const id of result.models) modelOptions.append(el('option', { value: id }));
+      renderModelMenu(result.models);
       modelStatus.className = 'field-hint ok';
-      modelStatus.textContent = `已拉取 ${result.models.length} 个模型，点击「模型名」输入框即可选择。`;
+      modelStatus.textContent = isAndroid
+        ? `已拉取 ${result.models.length} 个模型，点击下方列表选择。`
+        : `已拉取 ${result.models.length} 个模型，点击「模型名」输入框即可选择。`;
     } catch (error) {
       modelStatus.className = 'field-hint error';
       modelStatus.textContent = `拉取失败：${error.message}`;
@@ -1191,6 +1603,7 @@ export async function openSettings({ onSaved } = {}) {
       { class: 'field' },
       el('span', {}, '模型名'),
       el('div', { class: 'inline-row' }, model, fetchModelsBtn),
+      modelMenu,
       modelStatus
     ),
     el(
@@ -1244,6 +1657,34 @@ export async function openSettings({ onSaved } = {}) {
       { class: 'checkbox-field' },
       readingMotion,
       '减少界面动画'
+    ),
+    el(
+      'label',
+      { class: 'checkbox-field' },
+      fxLite,
+      '斗法流畅优先'
+    ),
+    el(
+      'label',
+      { class: 'checkbox-field' },
+      fpsMeter,
+      '显示帧率（性能监测）'
+    ),
+    el(
+      'label',
+      { class: 'checkbox-field' },
+      stagedEvolution,
+      '分阶段演化（正文后分别结算角色、地图、物品）'
+    ),
+    el(
+      'p',
+      { class: 'field-hint' },
+      '开启后每回合共 4 次模型调用：正文 1 次，成功后角色演化、地图更新、物品演化并行各 1 次；正文失败不会触发演化，演化失败可在右下角「运行详情」里单独重试。关闭则回到正文末尾携带状态块的单请求模式。'
+    ),
+    el(
+      'p',
+      { class: 'field-hint' },
+      '术法与画面演出保留，仅关闭叠在战场上的像素光效层；切换后立即生效，适合特效播放时掉帧的设备。开启帧率后，左下角会显示当前帧率、单帧最差耗时、卡顿次数与长任务数，方便反馈卡顿情况。'
     ),
     el('h4', { class: 'form-title' }, '摘要模型（可选）'),
     el(
@@ -1337,25 +1778,21 @@ export async function openSettings({ onSaved } = {}) {
     ),
     el('h4', { class: 'form-title' }, '生图接口（可选）'),
     el('label', { class: 'field' }, el('span', {}, '生图服务'), imageProvider),
-    el(
-      'label',
-      { class: 'field' },
-      el('span', {}, '生图 Base URL'),
-      imageBase,
-      el(
-        'small',
-        { class: 'field-hint' },
-        'OpenAI 兼容填写到 /v1；ComfyUI 填写本机地址，如 http://127.0.0.1:8188'
-      )
-    ),
+    imageBaseField,
     imageOpenaiGroup,
     imageComfyGroup,
+    imageNovelaiGroup,
+    imageTuneGroup,
     el(
       'label',
       { class: 'field' },
       el('span', {}, '生图 API Key'),
       imageKey,
-      el('small', { class: 'field-hint' }, 'OpenAI 未填写时自动复用文本模型密钥；ComfyUI 仅在反向代理鉴权时需要。')
+      el(
+        'small',
+        { class: 'field-hint' },
+        'OpenAI 未填写时自动复用文本模型密钥；NovelAI 需填 Persistent Token；ComfyUI 仅在反向代理鉴权时需要。'
+      )
     ),
     el(
       'label',
@@ -1413,15 +1850,21 @@ export async function openSettings({ onSaved } = {}) {
     dataDirLabel,
     dataActions,
     dataStatus,
-    el(
-      'small',
-      { class: 'field-hint' },
-      '切换目录后需重启应用；若新目录尚无存档，会自动复制当前数据。'
-    ),
+    isAndroid
+      ? el(
+          'small',
+          { class: 'field-hint' },
+          '手机端数据保存在应用私有目录，卸载应用时会被清除；重要存档请用「存档 → 导出」备份。'
+        )
+      : el(
+          'small',
+          { class: 'field-hint' },
+          '切换目录后需重启应用；若新目录尚无存档，会自动复制当前数据。'
+        ),
     el(
       'div',
       { class: 'info-block' },
-      el('div', {}, `版本 ${info.version} · Electron ${info.electron}`),
+      el('div', {}, `版本 ${info.version} · ${isAndroid ? 'Android' : `Electron ${info.electron}`}`),
       el('div', {}, `数据目录：${info.dataPath}`),
       el('div', {}, `密钥加密：${info.encryption ? '系统安全存储' : '本地文件（系统不支持安全存储）'}`)
     ),

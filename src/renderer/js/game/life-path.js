@@ -1,6 +1,6 @@
 import {
   BACKGROUNDS,
-  FORTUNES,
+  COMBAT_LABELS,
   ITEMS,
   ROOTS,
   ROOT_ELEMENTS,
@@ -22,15 +22,6 @@ const TALENT_RARITY_LABELS = {
   common: '凡品',
   fine: '精良',
   superior: '上品'
-};
-
-const ATTR_NAMES = {
-  str: '根骨',
-  agi: '身法',
-  con: '体魄',
-  spr: '神识',
-  wit: '悟性',
-  luck: '气运'
 };
 
 const BONDS = {
@@ -153,56 +144,56 @@ const TALENTS = {
   scholar: {
     name: '过目成诵',
     desc: '幼时抄书听讲，见过的经文一遍便能记住。',
-    attrs: { wit: 2, spr: 1 }
+    combat: { mDef: 4, mp: 18, sense: 1 }
   },
   wild: {
     name: '山林直觉',
     desc: '在山野里跑大的孩子，对危险与兽径有近乎本能的嗅觉。',
-    attrs: { agi: 2, con: 1 }
+    combat: { hp: 6, def: 2, spd: 6 }
   },
   market: {
     name: '玲珑心窍',
     desc: '在摊贩与账房之间长大，最懂察言观色与讨价还价。',
-    attrs: { luck: 2, wit: 1 }
+    combat: { mDef: 2, mp: 6 }, luck: 2
   },
   sect: {
     name: '道心早定',
     desc: '很早就见过真正的修行者，道心比同龄人更稳。',
-    attrs: { spr: 2, wit: 1 }
+    combat: { mDef: 2, mp: 18, sense: 2 }
   },
   herb: {
     name: '百草亲和',
     desc: '闻过太多药香，辨草识毒几乎成了本能。',
-    attrs: { con: 2, spr: 1 }
+    combat: { hp: 12, def: 4, mp: 6, sense: 1 }
   },
   clan: {
     name: '世家底蕴',
     desc: '家族留下的旧书与灵石，让你比旁人多几分底气。',
-    attrs: { luck: 1, wit: 1 },
+    combat: { mDef: 2, mp: 6 }, luck: 1,
     stones: 60
   },
   kind: {
     name: '赤子之心',
     desc: '你救过的人记得你，这份善缘会在意想不到处回报。',
-    attrs: { luck: 2 },
+    luck: 2,
     reputation: 8
   },
   demon: {
     name: '煞气入骨',
     desc: '旧年的血影没有散去，你的出手比常人更狠，也更容易招来心魔。',
-    attrs: { str: 2, spr: 1 },
+    combat: { atk: 6, mp: 6, sense: 1 },
     heartDemon: 6
   },
   ruthless: {
     name: '杀伐果断',
     desc: '你很小就明白，退让换不来活路。',
-    attrs: { str: 2, agi: 1 },
+    combat: { atk: 6, spd: 3 },
     reputation: -6
   },
   steadfast: {
     name: '凡骨坚韧',
     desc: '没有惊人的天赋，只有一次次咬牙撑下来的筋骨。',
-    attrs: { con: 2 }
+    combat: { hp: 12, def: 4 }
   }
 };
 
@@ -218,7 +209,7 @@ const STAGES = [
         desc: '你被寄养在药庐，替老药翁晒药、碾药。药香熏了整整一年。',
         tags: ['herb', 'kind'],
         backgrounds: ['herbalist', 'mortal'],
-        effects: { attrs: { con: 1, spr: 1 }, bond: 'oldHerbalist', location: 'shenshou_valley' }
+        effects: { combat: { hp: 6, def: 2, mp: 6, sense: 1 }, bond: 'oldHerbalist', location: 'shenshou_valley' }
       },
       {
         id: 'lost-trail',
@@ -226,7 +217,7 @@ const STAGES = [
         desc: '你追一只野兔跑进山里，天黑后才循着溪声摸回家。',
         tags: ['wild'],
         backgrounds: ['hunter', 'mortal'],
-        effects: { attrs: { agi: 1, wit: 1 }, location: 'caixia_wilds' }
+        effects: { combat: { spd: 3, mDef: 2, mp: 6 }, location: 'caixia_wilds' }
       },
       {
         id: 'school-window',
@@ -234,7 +225,7 @@ const STAGES = [
         desc: '你趴在私塾窗外听周夫子讲书，被赶了三次也没走。',
         tags: ['scholar'],
         backgrounds: ['mortal', 'merchant', 'clan'],
-        effects: { attrs: { wit: 2 }, bond: 'teacher' }
+        effects: { combat: { mDef: 4, mp: 12 }, bond: 'teacher' }
       },
       {
         id: 'market-errand',
@@ -242,7 +233,7 @@ const STAGES = [
         desc: '你替钱掌柜跑腿，第一次学会看秤、辨成色、藏住脸上的心思。',
         tags: ['market'],
         backgrounds: ['merchant', 'rogue'],
-        effects: { attrs: { luck: 1 }, stones: 15, bond: 'marketBoss', location: 'qingniu_market' }
+        effects: { luck: 1, stones: 15, bond: 'marketBoss', location: 'qingniu_market' }
       },
       {
         id: 'cold-house',
@@ -250,7 +241,7 @@ const STAGES = [
         desc: '家里揭不开锅，你学会了把半碗粥分成两顿吃。',
         tags: ['steadfast'],
         backgrounds: ['mortal'],
-        effects: { attrs: { con: 1, wit: 1 } }
+        effects: { combat: { hp: 6, def: 2, mDef: 2, mp: 6 } }
       },
       {
         id: 'clan-archive',
@@ -258,14 +249,14 @@ const STAGES = [
         desc: '你在祠堂翻到一页被虫蛀过的族谱，上面有一个被划掉的名字。',
         tags: ['clan'],
         backgrounds: ['clan'],
-        effects: { attrs: { spr: 1 }, stones: 20, bond: 'clanElder' }
+        effects: { combat: { mp: 6, sense: 1 }, stones: 20, bond: 'clanElder' }
       },
       {
         id: 'temple-rain',
         title: '荒庙避雨',
         desc: '你在一座荒庙里躲雨，捡到一枚温热的旧铜钱。',
         tags: ['lucky'],
-        effects: { attrs: { luck: 2 } }
+        effects: { luck: 2 }
       },
       {
         id: 'demon-dream',
@@ -273,7 +264,7 @@ const STAGES = [
         desc: '每逢雷雨，你都会梦见一片血色的雾和一双没有眼白的眼睛。',
         tags: ['demon'],
         backgrounds: ['outcast'],
-        effects: { attrs: { spr: 1 }, heartDemon: 3 }
+        effects: { combat: { mp: 6, sense: 1 }, heartDemon: 3 }
       }
     ]
   },
@@ -288,7 +279,7 @@ const STAGES = [
         desc: '赵猎户带你进了青牛山，你第一次看见妖兽留下的爪印。',
         tags: ['wild'],
         backgrounds: ['hunter', 'mortal'],
-        effects: { attrs: { agi: 2 }, bond: 'hunter', location: 'caixia_wilds' }
+        effects: { combat: { spd: 6 }, bond: 'hunter', location: 'caixia_wilds' }
       },
       {
         id: 'herb-poison',
@@ -296,7 +287,7 @@ const STAGES = [
         desc: '你把一株断肠草当成柴胡，老药翁一巴掌打掉了你手里的药。',
         tags: ['herb'],
         backgrounds: ['herbalist', 'mortal'],
-        effects: { attrs: { wit: 1, con: 1 }, bond: 'oldHerbalist' }
+        effects: { combat: { hp: 6, def: 2, mDef: 2, mp: 6 }, bond: 'oldHerbalist' }
       },
       {
         id: 'market-apprentice',
@@ -304,7 +295,7 @@ const STAGES = [
         desc: '你在灵材铺里站了半年柜台，见过修士为一株草争得面红耳赤。',
         tags: ['market'],
         backgrounds: ['merchant', 'rogue'],
-        effects: { attrs: { luck: 1 }, stones: 30, bond: 'marketBoss', location: 'qingniu_market' }
+        effects: { luck: 1, stones: 30, bond: 'marketBoss', location: 'qingniu_market' }
       },
       {
         id: 'copy-scripture',
@@ -312,7 +303,7 @@ const STAGES = [
         desc: '你替周夫子抄经，抄到手指发肿，也把那些字记进了心里。',
         tags: ['scholar'],
         backgrounds: ['mortal', 'clan'],
-        effects: { attrs: { wit: 2 }, bond: 'teacher' }
+        effects: { combat: { mDef: 4, mp: 12 }, bond: 'teacher' }
       },
       {
         id: 'clan-trial',
@@ -320,28 +311,28 @@ const STAGES = [
         desc: '族中让孩子在祠堂前扎马步，你撑到了最后一个。',
         tags: ['clan', 'steadfast'],
         backgrounds: ['clan'],
-        effects: { attrs: { str: 1, con: 1 }, bond: 'clanElder' }
+        effects: { combat: { hp: 6, atk: 3, def: 2 }, bond: 'clanElder' }
       },
       {
         id: 'protect-beggar',
         title: '街头护弱',
         desc: '你替一个被抢了馍的小乞儿出头，挨了两拳，也多了个记你好的朋友。',
         tags: ['kind'],
-        effects: { attrs: { str: 1 }, bond: 'beggar', location: 'qingniu_town' }
+        effects: { combat: { atk: 3 }, bond: 'beggar', location: 'qingniu_town' }
       },
       {
         id: 'secret-breath',
         title: '偷学吐纳',
         desc: '你躲在柴房后，照着路过修士的样子吸气、吐气，竟真的觉得胸口发热。',
         tags: ['sect', 'lucky'],
-        effects: { attrs: { spr: 2 } }
+        effects: { combat: { mp: 12, sense: 2 } }
       },
       {
         id: 'blood-witness',
         title: '目睹血案',
         desc: '你看见两个修士在巷子里斗法，其中一人被一剑钉在墙上。',
         tags: ['ruthless', 'demon'],
-        effects: { attrs: { agi: 1 }, heartDemon: 4 }
+        effects: { combat: { spd: 3 }, heartDemon: 4 }
       }
     ]
   },
@@ -356,21 +347,21 @@ const STAGES = [
         desc: '你被七玄门收作记名弟子，第一次拿到属于自己的吐纳口诀。',
         tags: ['sect'],
         backgrounds: ['sect'],
-        effects: { attrs: { spr: 2 }, bond: 'sectSenior', location: 'qixuanmen_gate' }
+        effects: { combat: { mp: 12, sense: 2 }, bond: 'sectSenior', location: 'qixuanmen_gate' }
       },
       {
         id: 'root-awaken',
         title: '灵根初显',
         desc: '一次高烧之后，你能看见自己指尖逸出的淡淡灵光。',
         tags: ['root'],
-        effects: { attrs: { spr: 1, wit: 1 }, rootElement: 'wood' }
+        effects: { combat: { mDef: 2, mp: 12, sense: 1 }, rootElement: 'wood' }
       },
       {
         id: 'beast-encounter',
         title: '山中遇妖',
         desc: '你在雾林里撞见一头受伤的妖狼，它没有扑上来，只是盯着你看了很久。',
         tags: ['wild'],
-        effects: { attrs: { str: 1, agi: 1 }, location: 'caixia_wilds' }
+        effects: { combat: { atk: 3, spd: 3 }, location: 'caixia_wilds' }
       },
       {
         id: 'dan-room',
@@ -378,7 +369,7 @@ const STAGES = [
         desc: '你在丹房替人扇火，记住了每一味药材下锅的顺序。',
         tags: ['herb'],
         backgrounds: ['herbalist'],
-        effects: { attrs: { con: 1 }, items: [{ id: 'spirit_herb', qty: 2 }], location: 'shenshou_valley' }
+        effects: { combat: { hp: 6, def: 2 }, items: [{ id: 'spirit_herb', qty: 2 }], location: 'shenshou_valley' }
       },
       {
         id: 'caravan',
@@ -386,14 +377,14 @@ const STAGES = [
         desc: '你跟着商队走了一趟镜州城，第一次见到真正的坊市与拍卖会。',
         tags: ['market'],
         backgrounds: ['merchant'],
-        effects: { attrs: { luck: 1 }, stones: 50, bond: 'marketBoss', location: 'jingzhou_city' }
+        effects: { luck: 1, stones: 50, bond: 'marketBoss', location: 'jingzhou_city' }
       },
       {
         id: 'cold-study',
         title: '寒窗苦读',
         desc: '你借来一本残破的《引气诀》，在油灯下抄了整整三个月。',
         tags: ['scholar'],
-        effects: { attrs: { wit: 2 }, skills: ['引气诀'] }
+        effects: { combat: { mDef: 4, mp: 12 }, skills: ['引气诀'] }
       },
       {
         id: 'bullied',
@@ -401,14 +392,14 @@ const STAGES = [
         desc: '高年级弟子抢走了你的灵石，你没有告状，只是在夜里把牙咬得更紧。',
         tags: ['ruthless'],
         backgrounds: ['sect'],
-        effects: { attrs: { str: 2 }, reputation: -3 }
+        effects: { combat: { atk: 6 }, reputation: -3 }
       },
       {
         id: 'fox-save',
         title: '救下灵狐',
         desc: '你从猎户的套索里放走一只白狐，它临走前回头看了你一眼。',
         tags: ['lucky', 'kind'],
-        effects: { attrs: { luck: 2 }, bond: 'fox' }
+        effects: { luck: 2, bond: 'fox' }
       }
     ]
   },
@@ -423,7 +414,7 @@ const STAGES = [
         desc: '你在外门小比里撑过了三场，名字第一次被记在榜上。',
         tags: ['sect'],
         backgrounds: ['sect'],
-        effects: { attrs: { spr: 1, agi: 1 }, stones: 40, reputation: 10, bond: 'sectSenior' }
+        effects: { combat: { spd: 3, mp: 6, sense: 1 }, stones: 40, reputation: 10, bond: 'sectSenior' }
       },
       {
         id: 'secret-herb',
@@ -431,7 +422,7 @@ const STAGES = [
         desc: '你跟着采药队进了一处废谷，带回了三株品相极好的灵草。',
         tags: ['herb'],
         backgrounds: ['herbalist'],
-        effects: { attrs: { con: 1 }, items: [{ id: 'spirit_herb', qty: 3 }], location: 'shenshou_valley' }
+        effects: { combat: { hp: 6, def: 2 }, items: [{ id: 'spirit_herb', qty: 3 }], location: 'shenshou_valley' }
       },
       {
         id: 'stone-gamble',
@@ -439,21 +430,21 @@ const STAGES = [
         desc: '你用攒了半年的灵石赌了一块原石，切开时里面竟真有一缕灵光。',
         tags: ['market', 'lucky'],
         backgrounds: ['merchant'],
-        effects: { attrs: { luck: 2 }, stones: 80, location: 'qingniu_market' }
+        effects: { luck: 2, stones: 80, location: 'qingniu_market' }
       },
       {
         id: 'beast-raid',
         title: '妖兽袭村',
         desc: '一头妖兽冲进青牛镇，你护着几个孩子躲进祠堂，直到天亮。',
         tags: ['kind'],
-        effects: { attrs: { str: 2 }, reputation: 10, bond: 'villager', location: 'qingniu_town' }
+        effects: { combat: { atk: 6 }, reputation: 10, bond: 'villager', location: 'qingniu_town' }
       },
       {
         id: 'skill-fragment',
         title: '功法残篇',
         desc: '你在旧书摊上翻到半卷火系术法残篇，边缘还留着前人的批注。',
         tags: ['scholar', 'sect'],
-        effects: { attrs: { wit: 1 }, skills: ['火球术'] }
+        effects: { combat: { mDef: 2, mp: 6 }, skills: ['火球术'] }
       },
       {
         id: 'demon-hunt',
@@ -461,14 +452,14 @@ const STAGES = [
         desc: '一个满身血气的魔修在巷口拦住了你，你靠着对地形的熟悉才逃出生天。',
         tags: ['demon', 'wild'],
         backgrounds: ['outcast'],
-        effects: { attrs: { agi: 2 }, heartDemon: 5 }
+        effects: { combat: { spd: 6 }, heartDemon: 5 }
       },
       {
         id: 'wanderer-meet',
         title: '结识游侠',
         desc: '你在酒肆里和一个游方剑客比了一场，输得很难看，却被他请了一顿酒。',
         tags: ['wild'],
-        effects: { attrs: { agi: 1 }, bond: 'wanderer', location: 'qingniu_town' }
+        effects: { combat: { spd: 3 }, bond: 'wanderer', location: 'qingniu_town' }
       },
       {
         id: 'clan-marriage',
@@ -476,7 +467,7 @@ const STAGES = [
         desc: '族中长辈提起一门亲事，你第一次意识到自己也是家族棋盘上的一枚子。',
         tags: ['clan'],
         backgrounds: ['clan'],
-        effects: { attrs: { luck: 1 }, stones: 100, reputation: 8, bond: 'clanElder' }
+        effects: { luck: 1, stones: 100, reputation: 8, bond: 'clanElder' }
       }
     ]
   },
@@ -491,7 +482,7 @@ const STAGES = [
         desc: '你背着药篓站在七玄门山门前，晨钟惊起满山寒鸦。',
         tags: ['sect'],
         backgrounds: ['sect', 'mortal'],
-        effects: { attrs: { spr: 1 }, bond: 'sectSenior', location: 'qixuanmen_gate' }
+        effects: { combat: { mp: 6, sense: 1 }, bond: 'sectSenior', location: 'qixuanmen_gate' }
       },
       {
         id: 'qingniu-inn',
@@ -499,7 +490,7 @@ const STAGES = [
         desc: '暮色压在青瓦屋檐上，你揣着几块灵石在客栈与药铺之间停下脚步。',
         tags: ['market'],
         backgrounds: ['rogue', 'mortal', 'merchant'],
-        effects: { attrs: { luck: 1 }, stones: 20, location: 'qingniu_town' }
+        effects: { luck: 1, stones: 20, location: 'qingniu_town' }
       },
       {
         id: 'market-lights',
@@ -507,7 +498,7 @@ const STAGES = [
         desc: '坊市沿河铺开，灵草与符箓在暮色里泛着微光，你第一次觉得自己离修行很近。',
         tags: ['market'],
         backgrounds: ['merchant', 'rogue'],
-        effects: { attrs: { luck: 1 }, stones: 30, bond: 'marketBoss', location: 'qingniu_market' }
+        effects: { luck: 1, stones: 30, bond: 'marketBoss', location: 'qingniu_market' }
       },
       {
         id: 'valley-dew',
@@ -515,7 +506,7 @@ const STAGES = [
         desc: '神手谷的药香浓得化不开，你决定在这里先落下脚。',
         tags: ['herb'],
         backgrounds: ['herbalist'],
-        effects: { attrs: { con: 1 }, bond: 'oldHerbalist', location: 'shenshou_valley' }
+        effects: { combat: { hp: 6, def: 2 }, bond: 'oldHerbalist', location: 'shenshou_valley' }
       },
       {
         id: 'mist-trail',
@@ -523,7 +514,7 @@ const STAGES = [
         desc: '古木遮天，兽径上的爪印还带着湿意，你握紧了腰间的柴刀。',
         tags: ['wild'],
         backgrounds: ['hunter'],
-        effects: { attrs: { agi: 1 }, location: 'caixia_wilds' }
+        effects: { combat: { spd: 3 }, location: 'caixia_wilds' }
       },
       {
         id: 'red-hut',
@@ -531,21 +522,21 @@ const STAGES = [
         desc: '落霞谷的赤雾漫过废弃猎棚，火堆旁有一道比常人大了一圈的脚印。',
         tags: ['demon', 'wild'],
         backgrounds: ['outcast'],
-        effects: { attrs: { spr: 1 }, heartDemon: 3, location: 'sunset_valley' }
+        effects: { combat: { mp: 6, sense: 1 }, heartDemon: 3, location: 'sunset_valley' }
       },
       {
         id: 'old-letter',
         title: '旧友来信',
         desc: '一封没有署名的信送到你手里，上面只写着四个字：小心身后。',
         tags: ['kind', 'lucky'],
-        effects: { attrs: { luck: 1 }, reputation: 5, bond: 'wanderer' }
+        effects: { luck: 1, reputation: 5, bond: 'wanderer' }
       },
       {
         id: 'road-far',
         title: '江湖路远',
         desc: '你没有想好要去哪里，只知道再留在原地，永远也等不到答案。',
         tags: ['lucky'],
-        effects: { attrs: { luck: 1 }, location: 'qingniu_town' }
+        effects: { luck: 1, location: 'qingniu_town' }
       }
     ]
   }
@@ -575,8 +566,7 @@ export function resolveLifeFields(base = {}, strategy = 'manual', locked = {}, s
     rootId: base.rootId,
     rootElements: Array.isArray(base.rootElements) ? [...base.rootElements] : [],
     backgroundId: base.backgroundId,
-    traitId: base.traitId,
-    fortuneId: base.fortuneId
+    traitId: base.traitId
   };
 
   if (!fields.name || !fieldLocked(locked, 'name', strategy)) {
@@ -600,9 +590,6 @@ export function resolveLifeFields(base = {}, strategy = 'manual', locked = {}, s
   }
   if (!fieldLocked(locked, 'trait', strategy)) {
     fields.traitId = TRAITS[rng.int(0, TRAITS.length - 1)].id;
-  }
-  if (!fieldLocked(locked, 'fortune', strategy)) {
-    fields.fortuneId = FORTUNES[rng.int(0, FORTUNES.length - 1)]?.id || fields.fortuneId;
   }
   return fields;
 }
@@ -644,9 +631,10 @@ export function buildLifeStage(index, { fields, priorTags = [], seed = 1, salt =
 export function lifeOptionSummary(event) {
   const effects = event?.effects || {};
   const parts = [];
-  for (const [key, value] of Object.entries(effects.attrs || {})) {
-    parts.push(`${ATTR_NAMES[key] || key}+${clampAttr(value)}`);
+  for (const [key, value] of Object.entries(effects.combat || {})) {
+    parts.push(`${COMBAT_LABELS[key] || key}+${clampAttr(value)}`);
   }
+  if (effects.luck) parts.push(`气运+${clampAttr(effects.luck)}`);
   if (effects.stones) parts.push(`灵石+${Math.round(effects.stones)}`);
   if (effects.items?.length) {
     parts.push(
@@ -681,7 +669,8 @@ function talentFor(choices) {
     key: dominant,
     name: talent.name,
     desc: talent.desc,
-    attrs: { ...(talent.attrs || {}) },
+    combat: { ...(talent.combat || {}) },
+    luck: Number(talent.luck) || 0,
     stones: talent.stones || 0,
     reputation: talent.reputation || 0,
     heartDemon: talent.heartDemon || 0,
@@ -693,12 +682,13 @@ function talentFor(choices) {
 /** 汇总五次选择，生成可直接写入存档的前半生数据。 */
 export function completeLifePath(fields, choices, { strategy = 'manual' } = {}) {
   const picked = (choices || []).filter(Boolean).slice(0, LIFE_AGES.length);
-  const attrs = {};
+  const combat = {};
   const items = [];
   const skills = [];
   const flags = {};
   const tags = [];
   const bonds = new Map();
+  let luck = 0;
   let stones = 0;
   let reputation = 0;
   let heartDemon = 0;
@@ -707,9 +697,10 @@ export function completeLifePath(fields, choices, { strategy = 'manual' } = {}) 
 
   for (const choice of picked) {
     const effects = choice.effects || {};
-    for (const [key, value] of Object.entries(effects.attrs || {})) {
-      attrs[key] = (attrs[key] || 0) + clampAttr(value);
+    for (const [key, value] of Object.entries(effects.combat || {})) {
+      combat[key] = (combat[key] || 0) + clampAttr(value);
     }
+    luck += clampAttr(effects.luck);
     stones += Math.round(Number(effects.stones) || 0);
     reputation += Math.round(Number(effects.reputation) || 0);
     heartDemon += Math.round(Number(effects.heartDemon) || 0);
@@ -734,6 +725,10 @@ export function completeLifePath(fields, choices, { strategy = 'manual' } = {}) 
   }
 
   const talent = talentFor(picked);
+  for (const [key, value] of Object.entries(talent.combat || {})) {
+    combat[key] = (combat[key] || 0) + clampAttr(value);
+  }
+  luck += clampAttr(talent.luck);
   stones += talent.stones || 0;
   reputation += talent.reputation || 0;
   heartDemon += talent.heartDemon || 0;
@@ -760,7 +755,8 @@ export function completeLifePath(fields, choices, { strategy = 'manual' } = {}) 
       tags: [...(choice.tags || [])],
       effects: choice.effects || {}
     })),
-    attrs,
+    combat,
+    luck,
     stones,
     items,
     skills,

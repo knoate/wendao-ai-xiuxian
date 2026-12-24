@@ -32,6 +32,28 @@ export function deriveTags(text) {
   return (tags.length ? tags : ['写意', '空灵']).slice(0, 4).join('、');
 }
 
+/** 是否已经是可直接喂给 NovelAI 的英文 tag 串。 */
+export function isEnglishPrompt(text) {
+  const value = String(text || '').trim();
+  if (!value || /[\u4e00-\u9fff]/.test(value)) return false;
+  return value.split(',').filter((tag) => tag.trim()).length >= 4;
+}
+
+/** 清洗模型给出的英文 tag：去掉代码块、中文、标点与换行。 */
+export function sanitizeEnglishPrompt(raw) {
+  return String(raw || '')
+    .replace(/```[\s\S]*?```/g, ' ')
+    .replace(/<state>[\s\S]*$/i, ' ')
+    .replace(/^\s*(english|tags?|prompt)\s*[:：]\s*/i, '')
+    .replace(/[“”"'`]/g, '')
+    .replace(/[\r\n]+/g, ', ')
+    .replace(/[。；;！？、]/g, ', ')
+    .replace(/\s*,\s*/g, ', ')
+    .replace(/\s+/g, ' ')
+    .replace(/^[,\s]+|[,\s]+$/g, '')
+    .slice(0, 900);
+}
+
 export function deriveTitle(text) {
   const clean = String(text || '')
     .replace(/[“”"'「」『』]/g, '')
@@ -145,10 +167,12 @@ export function parseIllustrationReply(reply, narrative, limit = 4) {
     if (paragraphIndex >= 0) used.add(paragraphIndex);
     const rawTitle = String(scene.title || '').trim();
     const rawTags = String(scene.tags || '').trim();
+    const englishPrompt = sanitizeEnglishPrompt(scene.prompt);
     plans.push({
       description,
       title: (rawTitle || deriveTitle(description)).slice(0, 12),
       tags: rawTags || deriveTags(description),
+      prompt: isEnglishPrompt(englishPrompt) ? englishPrompt : '',
       paragraphIndex: Math.max(0, paragraphIndex),
       anchorText
     });

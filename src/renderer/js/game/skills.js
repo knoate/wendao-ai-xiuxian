@@ -37,6 +37,23 @@ export function skillCooldown(def) {
   return 0;
 }
 
+/** 技能随境界精进：每提升一个大境界威力 +6%，最高 +40%。 */
+export const SKILL_GROWTH_PER_REALM = 0.06;
+export const SKILL_GROWTH_CAP = 0.4;
+
+export function skillGrowthMultiplier(realm) {
+  const steps = Math.max(0, Math.min(9, Math.round(Number(realm) || 0)));
+  const bonus = Math.min(SKILL_GROWTH_CAP, steps * SKILL_GROWTH_PER_REALM);
+  return Math.round((1 + bonus) * 1000) / 1000;
+}
+
+/** 供界面展示的成长文案，如「境界 +12%」；没有加成时返回空串。 */
+export function skillGrowthText(realm) {
+  const bonus = skillGrowthMultiplier(realm) - 1;
+  if (bonus <= 0) return '';
+  return `境界 +${Math.round(bonus * 100)}%`;
+}
+
 /** 演武场示例群攻术，仅在沙盒中出现，不进入存档。 */
 export const SANDBOX_GROUP_SKILL = {
   name: '燎原火',
@@ -90,37 +107,72 @@ export const ELEMENT_DEFAULT_PROJECTILE = {
 export const SKILL_NAME_LIMIT = 16;
 export const PASSIVE_KEYS = ['atk', 'def', 'hp', 'spirit', 'agi'];
 export const PASSIVE_LIMITS = { atk: 10, def: 10, hp: 80, spirit: 60, agi: 5 };
+/** 被动点数的等价权重：攻防与身法更贵，气血灵力便宜。 */
+const PASSIVE_WEIGHTS = { atk: 8, def: 8, hp: 1, spirit: 1, agi: 16 };
+/** 单门被动/功法的总预算，避免 AI 把五维全部拉满。 */
+const PASSIVE_BUDGET = { passive: 90, art: 140 };
+const PASSIVE_MAX_KEYS = { passive: 2, art: 3 };
 
-function sanitizePassive(raw) {
+/** 技能名里不应出现的标点、空白与阿拉伯数字，通常是 AI 输出的残渣。 */
+const SKILL_NAME_JUNK = /[<>{}[\]()（）「」『』"'“”‘’、，。；：！？\s0-9]/;
+
+function sanitizePassive(raw, kind = 'passive') {
   if (!raw || typeof raw !== 'object') return null;
+  const budget = PASSIVE_BUDGET[kind] ?? PASSIVE_BUDGET.passive;
+  const maxKeys = PASSIVE_MAX_KEYS[kind] ?? PASSIVE_MAX_KEYS.passive;
   const passive = {};
+  let remaining = budget;
+  let used = 0;
   for (const key of PASSIVE_KEYS) {
-    const value = Number(raw[key]);
-    if (!Number.isFinite(value) || value <= 0) continue;
-    passive[key] = Math.min(PASSIVE_LIMITS[key], Math.max(1, Math.round(value)));
+    if (used >= maxKeys) break;
+    const rawValue = Number(raw[key]);
+    if (!Number.isFinite(rawValue) || rawValue <= 0) continue;
+    const weight = PASSIVE_WEIGHTS[key] || 1;
+    const affordable = Math.floor(remaining / weight);
+    if (affordable < 1) continue;
+    const value = Math.min(
+      PASSIVE_LIMITS[key],
+      Math.max(1, Math.round(rawValue)),
+      affordable
+    );
+    passive[key] = value;
+    remaining -= value * weight;
+    used += 1;
   }
   return Object.keys(passive).length ? passive : null;
 }
 
+/** 名称能推断出的属性；推断不出返回 null，而不是默认圣光。 */
+export function inferElementOrNull(name) {
+  const text = String(name || '');
+  if (/金|锋|锐|铁|钢/.test(text)) return 'metal';
+  if (/火|焰|焚|炎|赤/.test(text)) return 'fire';
+  if (/冰|霜|寒冰|玄冰/.test(text)) return 'ice';
+  if (/水|寒|潮|霜/.test(text)) return 'water';
+  if (/木|剑|藤|青|叶/.test(text)) return 'wood';
+  if (/雷|电|霆/.test(text)) return 'thunder';
+  if (/风|影|疾|羽/.test(text)) return 'wind';
+  if (/土|山|岩|石/.test(text)) return 'earth';
+  if (/魔|煞|血|冥|阴|幽/.test(text)) return 'dark';
+  return null;
+}
+
 export function inferElement(name) {
-  if (/金|锋|锐|铁|钢/.test(name)) return 'metal';
-  if (/火|焰|焚|炎|赤/.test(name)) return 'fire';
-  if (/冰|霜|寒冰|玄冰/.test(name)) return 'ice';
-  if (/水|寒|潮|霜/.test(name)) return 'water';
-  if (/木|剑|藤|青|叶/.test(name)) return 'wood';
-  if (/雷|电|霆/.test(name)) return 'thunder';
-  if (/风|影|疾|羽/.test(name)) return 'wind';
-  if (/土|山|岩|石/.test(name)) return 'earth';
-  if (/魔|煞|血|冥|阴|幽/.test(name)) return 'dark';
-  return 'light';
+  return inferElementOrNull(name) || 'light';
 }
 export function createSkillDef(raw) {
   if (!raw || typeof raw !== 'object') return null;
   const name = String(raw.name || '').trim().slice(0, SKILL_NAME_LIMIT);
-  if (!name) return null;
+  if (!name || name.length < 2 || SKILL_NAME_JUNK.test(name)) return null;
   if (SKILLS[name]) return null;
 
-  const element = SKILL_ELEMENTS.includes(raw.element) ? raw.element : 'light';
+  const inferred = inferElementOrNull(name);
+  // 属性缺失按名称推断；AI 一律写 light 而名称明显是别的属性时，以名称为准
+  const element = SKILL_ELEMENTS.includes(raw.element)
+    ? raw.element === 'light' && inferred
+      ? inferred
+      : raw.element
+    : inferred || 'light';
   const desc = typeof raw.desc === 'string' ? raw.desc.trim().slice(0, 120) : '';
 
   let kind = raw.kind;
@@ -131,15 +183,20 @@ export function createSkillDef(raw) {
   }
 
   if (kind !== 'active') {
-    const passive = sanitizePassive(raw.passive);
+    const passive = sanitizePassive(raw.passive, kind);
     if (!passive) return null;
     return kind === 'art'
       ? { name, category: 'art', element, desc, passive }
       : { name, element, desc, passive };
   }
 
-  const cost = Math.min(30, Math.max(5, Math.round(Number(raw.cost) || 10)));
+  // 灵力消耗由威力兜底：高威力术法不能靠 AI 写低消耗白嫖
   const power = Math.min(40, Math.max(8, Math.round(Number(raw.power) || 14)));
+  const minCost = Math.min(30, Math.max(5, Math.ceil(power * 0.35)));
+  const cost = Math.max(
+    minCost,
+    Math.min(30, Math.max(5, Math.round(Number(raw.cost) || 10)))
+  );
   const preset = SKILL_PRESETS.includes(raw.effect?.preset)
     ? raw.effect.preset
     : ELEMENT_DEFAULT_PRESET[element];

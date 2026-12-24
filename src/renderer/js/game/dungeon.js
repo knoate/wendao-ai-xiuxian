@@ -169,7 +169,8 @@ export function resolveDungeonNode(state, nodeId) {
           : node.kind === 'elite'
             ? '凶悍妖兽头领'
             : undefined,
-      desc: node.desc
+      desc: node.desc,
+      playerStage: player.stage
     });
     dungeon.pending = node.id;
     addDungeonLog(dungeon, `${node.name}现出身形，你不得不应战。`);
