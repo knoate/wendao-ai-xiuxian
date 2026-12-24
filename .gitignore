@@ -57,6 +57,7 @@ apk/
 
 # 签名与密钥材料，绝不入库
 签名/
+signing/
 *.7z
 *.jks
 *.keystore
