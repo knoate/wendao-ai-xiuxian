@@ -1,3 +1,5 @@
+import { studySummary } from '../game/story-study.js';
+import { practicedSkill, practiceOf, practiceText, inheritSkill, lineageText } from '../game/skill-practice.js';
 import { SKILLS, realmTitle, rootOf } from '../game/stats.js';
 import {
   effectForSkill,
@@ -61,7 +63,7 @@ function skillList(state) {
   ]);
   return [...names]
     .map((name) => {
-      const def = getSkillDef(state, name);
+      const def = practicedSkill(state.player,name,getSkillDef(state, name));
       const effect = effectForSkill(state, name);
       const custom = state.customSkills?.[name];
       return {
@@ -72,13 +74,14 @@ function skillList(state) {
         source: SKILLS[name] ? '内置' : custom ? 'AI' : '未知',
         active: Boolean(def?.active),
         role: skillRole(def),
+        practice: practiceText(state.player, name),
         growthText: skillGrowthText(state.player?.realm)
       };
     })
     .sort((a, b) => Number(b.learned) - Number(a.learned) || a.name.localeCompare(b.name));
 }
 
-function skillCard(skill, onTrial, onEditVisual = null) {
+function skillCard(skill, onTrial, onEditVisual = null, onLearn = null) {
   const PASSIVE_LABELS = { atk: '攻击', def: '防御', hp: '气血', spirit: '灵力', agi: '身法' };
   const signature = SKILL_SIGNATURE_LABELS[skillSignature(skill.name, skill.effect)] || '';
   const passiveSummary = Object.entries(skill.def?.passive || {})
@@ -137,12 +140,14 @@ function skillCard(skill, onTrial, onEditVisual = null) {
       skill.def?.desc || '尚无详细记载，仅留功法之名。'
     ),
     el('div', { class: 'skill-card-meta' }, ...meta),
+    skill.active && skill.learned ? el('div',{class:'skill-card-effect'},skill.practice) : null,
+    skill.def?.lineage ? el('div',{class:'dao-summary'},lineageText(skill.def)) : null,
     skill.def?.mechanic ? el('div', { class: 'skill-card-effect' }, mechanismText(skill.def)) : null,
     skill.active && skill.effect
       ? el(
           'div',
           { class: 'skill-card-effect' },
-          (skill.def.visual ? skillVisualLabel(skill.def.visual) + ' · ' : '') +
+          (skill.effect.visual ? skillVisualLabel(skill.effect.visual) + ' · ' : '') +
           `演出：${PRESET_LABELS[skill.effect.preset] || skill.effect.preset} · ${skill.effect.color}${
             signature ? ` · 意象：${signature}` : ''
           }${passiveSummary ? ` · 附带 ${passiveSummary}` : ''}`
@@ -167,6 +172,9 @@ function skillCard(skill, onTrial, onEditVisual = null) {
         },
         skill.active ? (skill.learned ? '演武试用' : '演武试演') : '被动常驻'
       ),
+      skill.source === 'AI' && skill.active && !skill.learned && onLearn
+        ? el('button', {class:'ghost small', onclick:()=>onLearn(skill.def)}, '习得')
+        : null,
       skill.source === 'AI' && skill.active && onEditVisual
         ? el(
             'button',
@@ -222,9 +230,10 @@ function historyEntry(entry) {
 }
 
 // 悟法阁未保存的草稿：关闭弹窗或切换界面后仍保留，直到保存、习得或手动丢弃
-let wufaDraft = null;
+const daoDrafts = new WeakMap();
 
 export function openSkillBook({ state, onChanged, initialFilter = 'all' } = {}) {
+  let wufaDraft = daoDrafts.get(state) || null;
   let filter = initialFilter || 'all';
 
   const trial = (name) => {
@@ -240,7 +249,7 @@ export function openSkillBook({ state, onChanged, initialFilter = 'all' } = {}) 
   const persistDef = (def) => {
     state.customSkills = state.customSkills || {};
     const isNew = !state.customSkills[def.name];
-    if (isNew && Object.keys(state.customSkills).length >= 20) return null;
+    if (isNew && Object.keys(state.customSkills).length >= 120) return null;
     state.customSkills[def.name] = def;
     return isNew;
   };
@@ -248,7 +257,7 @@ export function openSkillBook({ state, onChanged, initialFilter = 'all' } = {}) 
   const saveGenerated = (def, { silent = false } = {}) => {
     const isNew = persistDef(def);
     if (isNew === null) {
-      if (!silent) toast('技能库已满，最多保存 20 门自定义技能', 'warn');
+      if (!silent) toast('技能库已满，最多保存 120 门自定义技能', 'warn');
       return false;
     }
     if (isNew) {
@@ -258,7 +267,7 @@ export function openSkillBook({ state, onChanged, initialFilter = 'all' } = {}) 
     } else if (!silent) {
       toast(`「${def.name}」已在技能库中`, 'info');
     }
-    wufaDraft = null;
+    wufaDraft = null; daoDrafts.delete(state);
     return true;
   };
 
@@ -278,12 +287,12 @@ export function openSkillBook({ state, onChanged, initialFilter = 'all' } = {}) 
   const learnGenerated = (def) => {
     const isNew = persistDef(def);
     if (isNew === null) {
-      toast('技能库已满，最多保存 20 门自定义技能', 'warn');
+      toast('技能库已满，最多保存 120 门自定义技能', 'warn');
       return;
     }
     addSkill(state, def.name);
     recordSkillHistory(state, 'learn', def.name, def);
-    wufaDraft = null;
+    wufaDraft = null; daoDrafts.delete(state);
     onChanged?.();
     toast(`已习得「${def.name}」`, 'success');
     forceClose();
@@ -321,6 +330,26 @@ export function openSkillBook({ state, onChanged, initialFilter = 'all' } = {}) 
 
   const openGenerator = () => {
     const controls = designControls();
+    const learned = (state.player.skills || []).filter(n => getSkillDef(state,n)?.active);
+    const choice = label => el('select', {class:'input','aria-label':label},
+      el('option',{value:''},label), ...learned.map(name=>el('option',{value:name},name)));
+    const main = choice('选择主法');
+    const other = choice('选择辅法');
+    const memory = el('div',{class:'dao-summary'});
+    const fusion = el('button',{class:'ghost small', onclick:()=>generate('fusion')},'融合推演');
+    const mutate = el('button',{class:'ghost small', onclick:()=>generate('mutate')},'顿悟变异');
+    const explain = () => {
+      const p = practiceOf(state.player,main.value);
+      fusion.disabled = !main.value || !other.value || main.value === other.value;
+      mutate.disabled = !main.value || p.stage < 2;
+      memory.textContent = (main.value ? p.memory || '主法累计修习 6 次可顿悟，当前 ' + p.uses + ' 次。' : '') +
+        '选两门不同的已习主动术法融合，或选已顿悟的主法变异。保留原术，新招附带两回合领域。每次推演调用 AI。';
+    };
+    main.onchange = other.onchange = explain;
+    explain();
+    const inheritance = el('details',{class:'dao-controls dao-inheritance'},
+      el('summary',{},'神通推演 · 融合与顿悟'),
+      el('div',{class:'dao-grid'},main,other,fusion,mutate),memory);
     const idea = el('input', {
       class: 'input',
       type: 'text',
@@ -371,7 +400,7 @@ export function openSkillBook({ state, onChanged, initialFilter = 'all' } = {}) 
           el('button', {
             class: 'ghost small',
             onclick() {
-              wufaDraft = null;
+              wufaDraft = null; daoDrafts.delete(state);
               preview.replaceChildren();
               generateBtn.textContent = '开始生成';
               status.textContent = '已丢弃草稿。';
@@ -386,6 +415,10 @@ export function openSkillBook({ state, onChanged, initialFilter = 'all' } = {}) 
 
     const generate = async (mode = 'new', previous = null) => {
       if (request) return;
+      const parents = mode === 'fusion' ? [main.value, other.value] :
+        mode === 'mutate' ? [main.value] : previous?.lineage?.parents;
+      const origin = parents?.map(name => ({name, def:getSkillDef(state,name),
+        memory:practiceOf(state.player,name).memory}));
       cancelBtn.hidden = false;
       generateBtn.disabled = true;
       preview.inert = true;
@@ -401,6 +434,8 @@ export function openSkillBook({ state, onChanged, initialFilter = 'all' } = {}) 
             `灵根：${rootOf(player).name}`,
             `已习功法与技能：${(player.skills || []).join('、') || '无'}`,
             controls.prompt(),
+            origin ? (parents.length === 2 ? '融合两门术法的意象和机制' : '按真实战斗记忆写出顿悟变异的招式和来历') +
+              '，主法属性不变，另创新名。来源：' + JSON.stringify(origin) : '',
             previous ? '参考术法：' + JSON.stringify(previous) + '。保留' +
               (skillRole(previous) === 'support' ? '自身辅助' : '攻击') + '定位，' +
               (mode === 'look' ? '仅重新设计演出。' : '保留演出，重新设计战斗机制。') : '',
@@ -429,6 +464,7 @@ export function openSkillBook({ state, onChanged, initialFilter = 'all' } = {}) 
           break;
         }
         def = generatedSkill(result.text, state);
+        if (def && parents && mode !== 'look') def = inheritSkill(state,def,parents);
         if (def && previous) {
           def = mode === 'look' ? withAppearance(previous, def) : withAppearance(def, previous);
         }
@@ -443,6 +479,7 @@ export function openSkillBook({ state, onChanged, initialFilter = 'all' } = {}) 
       if (!def) return;
 
       wufaDraft = def;
+      daoDrafts.set(state, def);
       renderPreview(def);
     };
 
@@ -460,7 +497,7 @@ export function openSkillBook({ state, onChanged, initialFilter = 'all' } = {}) 
         el('div', {class:'dao-banner'},
           el('b', {}, '悟'), el('div', {}, el('strong', {}, state.name + ' · ' + realmTitle(state.player)),
             el('div', {}, rootOf(state.player).name + ' · AI 推演主动术法'))),
-        controls.node,
+        inheritance, controls.node,
         el('label', { class: 'field' }, el('span', {}, '悟法意念（可选）'), idea),
         status,
         preview
@@ -478,6 +515,7 @@ export function openSkillBook({ state, onChanged, initialFilter = 'all' } = {}) 
 
   const render = () => {
     const skills = skillList(state);
+    const studies = studySummary(state);
     const isActive = (skill) => skill.role === 'attack' || skill.role === 'support';
     const visible = skills.filter((skill) => {
       if (filter === 'active') return isActive(skill);
@@ -531,17 +569,31 @@ export function openSkillBook({ state, onChanged, initialFilter = 'all' } = {}) 
           el('span', {}, `功法 ${artCount}`),
           el('span', {}, `已习得 ${learnedCount}`)
         ),
+        studies.length ? el('section',{class:'skill-history'},
+          el('div',{class:'skill-history-title'},'参悟中的功法 · '+studies.length),
+          ...studies.map(row=>el('div',{class:'study-row'},
+            el('strong',{},row.name),
+            el('span',{}, row.progress+'%'),
+            el('progress',{value:row.progress,max:100,'aria-label':row.name+'参悟进度'}),
+            el('span',{class:'muted'},(row.parents.length?'源自 '+row.parents.join(' × ')+' · ':'')+
+              (row.block || '在正文中继续研习此法'))))) : null,
         el('div', { class: 'skillbook-filters' }, ...filters),
         el(
           'p',
           { class: 'skillbook-hint' },
-          '功法为修行心法；技能分主动与被动，主动技能又分攻击与辅助。主动技能可进入演武场试用，功法与被动技能只提供常驻属性，未习得者只可在演武中使用主动技能。'
+          '正文练习已习主动术法每回合增加 1 至 2 点熟练度。实战胜利后每门已习主动术法最多累计 5 次修习，6 次顿悟，30 次圆满。演武不计入修习。连续两回合以不同属性术法命中同一目标可触发连携。'
         ),
         visible.length
           ? el(
               'div',
               { class: 'skillbook-grid' },
-              ...visible.map((skill) => skillCard(skill, trial, openVisualEditor))
+              ...visible.map((skill) => skillCard(skill, trial, openVisualEditor, def => {
+                if (addSkill(state,def.name)) {
+                  recordSkillHistory(state,'learn',def.name,def);
+                  onChanged?.();
+                  render();
+                }
+              }))
             )
           : el('p', { class: 'empty-note' }, '没有符合条件的功法或技能。'),
         el(

@@ -1,3 +1,4 @@
+import { pillFactor, takePill } from './story-items.js';
 import { createRng } from '../util/rng.js';
 import { clamp } from '../util/clamp.js';
 import {
@@ -14,7 +15,7 @@ import {
   realmTitle,
   isReadyToBreakthrough
 } from './stats.js';
-import { addLog, countItem, removeItem } from './state.js';
+import { addLog, removeItem } from './state.js';
 import { formationBreakthroughBonus } from './proficiency.js';
 import { caveBreakthroughBonus } from './cave.js';
 
@@ -31,7 +32,13 @@ export function breakthroughInfo(state, { useElixir = false } = {}) {
     0,
     Math.min(3, Math.round(((Number(combatOf(player, state).mp) - mpBase) / mpBase) * 10))
   );
-  const elixir = useElixir ? ITEMS.break_pill.value : 0;
+  const best = (state.inventory || []).filter(i => i.qty > 0).map(({id}) => {
+    const def = state.customItems?.[id];
+    const bonus = id === 'break_pill' ? ITEMS.break_pill.value :
+      Math.round((def?.effect?.breakthrough || 0) * (def?.toxicity ? pillFactor(player) : 1));
+    return {id,bonus,name:def?.name || '破境丹'};
+  }).filter(e => e.bonus > 0).sort((a,b) => b.bonus-a.bonus)[0];
+  const elixir = useElixir ? best?.bonus || 0 : 0;
   const formation = formationBreakthroughBonus(state);
   const cave = caveBreakthroughBonus(state);
   const chance = clamp(
@@ -50,7 +57,7 @@ export function breakthroughInfo(state, { useElixir = false } = {}) {
     elixir,
     formation,
     cave,
-    hasElixir: countItem(state, 'break_pill') > 0,
+    hasElixir: Boolean(best), best,
     ready: isReadyToBreakthrough(player)
   };
 }
@@ -62,10 +69,11 @@ export function attemptBreakthrough(state, { useElixir = false } = {}) {
   }
 
   const info = breakthroughInfo(state, { useElixir });
-  if (useElixir && !removeItem(state, 'break_pill', 1)) {
+  if (useElixir && (!info.best || !removeItem(state, info.best.id, 1))) {
     return { ok: false, message: '身上没有破境丹。' };
   }
 
+  if (useElixir) takePill(player,state.customItems?.[info.best.id]);
   player.rngSeed = ((player.rngSeed || 1) + 1) >>> 0;
   const rng = createRng(player.rngSeed);
   const roll = rng.d100();

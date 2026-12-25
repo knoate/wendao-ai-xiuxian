@@ -1,3 +1,7 @@
+import { STUDY_RULE, studyText } from './story-study.js';
+import { DESIGN_HINT } from './skill-design.js';
+import { ITEM_RULE } from './story-items.js';
+import { MEMORY_RULES, memoryText } from './memory.js';
 import { parseStateDelta } from './protocol.js';
 import { getItemDef, realmTitle, stageNeed, maxHp, maxSpirit } from './stats.js';
 import { npcAffinity, npcTraitNames } from './npcs.js';
@@ -15,11 +19,12 @@ export const EVOLUTION_FIELDS = {
     'exp',
     'hp',
     'spirit',
-    'age',
+    'encounter',
     'reputation',
     'proficiency',
     'skills',
     'skillDefs',
+    'study',
     'karma',
     'npcs',
     'beasts',
@@ -60,6 +65,7 @@ function characterSnapshot(state) {
     `道号${state.name}，${realmTitle(player)}，修为${player.exp}/${stageNeed(player)}`,
     `气血${player.hp}/${maxHp(player, state)}，灵力${player.spirit}/${maxSpirit(player, state)}，精力${player.stamina}`,
     `年龄${player.age}，声望${player.reputation || 0}`,
+    `参悟中：${studyText(state)}`,
     `已会功法：${(player.skills || []).join('、') || '无'}`,
     `门派：${player.sect?.name || '无门无派'}${player.sect?.rank ? `（${player.sect.rank}）` : ''}`,
     `在场与相识人物：${npcs || '无'}`,
@@ -75,12 +81,14 @@ function mapSnapshot(state) {
   return `当前地点：${state.location}\n已知地点：${nodes || '无'}`;
 }
 
-function itemSnapshot(state) {
-  const items = (state.inventory || [])
-    .slice(0, 40)
+function itemSnapshot(state, story) {
+  const priority = entry => story.includes(getItemDef(state, entry.id)?.name || entry.id) ? 1 : 0;
+  const items = [...(state.inventory || [])]
+    .sort((a,b) => priority(b)-priority(a))
+    .slice(0, 80)
     .map((entry) => `${getItemDef(state, entry.id)?.name || entry.id}(id=${entry.id}，${entry.qty}件)`)
     .join('、');
-  return `灵石：${state.player?.stones || 0}\n储物袋：${items || '空'}`;
+  return `境界：${realmTitle(state.player)}，丹毒：${state.player.pillToxicity || 0}，灵石：${state.player?.stones || 0}\n储物袋：${items || '空'}`;
 }
 
 const STAGE_SYSTEM = {
@@ -88,15 +96,17 @@ const STAGE_SYSTEM = {
     '你负责回合结算中的【角色演化】。根据玩家行动与本轮正文，计算主角与相关人物的状态变化。',
     OUTPUT_RULE,
     '可用字段：',
+    MEMORY_RULES,
     '"exp": 修为增量（整数，寻常修炼约为本层需求的 5%-10%，苦修或机缘最多 30%；正文未写修炼则为 0 或省略）',
     '"hp"/"spirit": 气血、灵力变化量（整数，可为负；受伤、施法、恢复都要对应正文）',
-    '"age": 正文明确跨年时 +1',
-    '"skills": ["新学会的功法名"]，"skillDefs": [{"name":"功法名","kind":"art|attack|support|passive","desc":"一句话"}]',
+    '年岁由日历结算，禁止自行增龄',
+    STUDY_RULE, DESIGN_HINT,
+    '只为主角明确学成的技能写 skills 和 skillDefs。旁观、尝试、失败、获得秘籍和他人施法均不算学会。skillDefs 每项给 name、kind(active/passive/art)、desc、element。主动给 power、cost、mechanic(direct/heal/shield/freeze/burn 等)，功法被动给 passive 如 {"spirit":10}。',
     '"npcs": [{"name":"人物名","realm":"炼气三层","traits":["命格id"],"life":{"origin":"出身","past":"过往","goal":"所求"},"relationship":"关系","affinity":好感增减后的数值,"skills":[{"name":"新习得的术法","type":"attack","power":30}],"note":"一句话"}] 新结识、进境、习得新本领或关系明显变化时给出',
     '人物与主角遵循同一套规则：战力由境界与命格决定，只随其自身境界和经历变化，不因是主角的敌人或朋友而虚高或削弱。',
     '"quests": [{"title":"任务名","status":"active|done|failed","desc":"…"}] 任务接取、推进或完成时给出',
     '"sect": {"name":"门派名","rank":"身份","contribution":0} 门派身份变化时给出',
-    '"reputation": 声望增减，"karma": ["因果记录"]，"memoryAdd": ["值得记住的事实"]，"timelineAdd": [{"title":"大事记","text":"…"}] 按需给出',
+    '"reputation": 声望增减，"karma": ["因果记录"]，"timelineAdd": [{"title":"大事记","text":"…"}] 按需给出',
     '"flags": {"dead":true} 仅当正文明确写主角死亡；飞升用 {"ascended":true}',
     '正文未提及的变化不要编造；修为数值必须与正文所写的修炼强度相称。'
   ].join('\n'),
@@ -119,21 +129,29 @@ const STAGE_SYSTEM = {
     '可用字段：',
     '"stones": 灵石增减（整数，可为负；正文未涉及则省略）',
     '"addItems": [{"id":"物品id","qty":1}]，"removeItems": [{"id":"物品id","qty":1}]',
-    '"itemDefs": [{"id":"新物品id","name":"名称","kind":"pill|material|weapon|armor|book|misc","desc":"一句话","rarity":"common|rare|epic|legendary"}] 新物品必须同时给出定义',
+    ITEM_RULE,
     '同一物品必须沿用「储物袋」里已有的 id 与名称，不得改名或另造新 id；正文未写获得或失去任何物品时输出 {}。'
   ].join('\n')
 };
 
 /** 组装某一路演化的 messages。 */
-export function buildEvolutionMessages(kind, { state, input, narrative }) {
+export function buildEvolutionMessages(kind, { state, input, narrative, battlePending, previousBattle }) {
   const snapshot =
-    kind === 'map' ? mapSnapshot(state) : kind === 'items' ? itemSnapshot(state) : characterSnapshot(state);
+    kind === 'map' ? mapSnapshot(state) : kind === 'items' ? itemSnapshot(state,String(input || '') + String(narrative || '')) : characterSnapshot(state);
   const story = String(narrative || '').trim().slice(-3500);
+  const pending = kind === 'character' ? memoryText(state,{
+    input:String(input || '') + story, pendingOnly:true, promises:6, clues:6
+  }) : '';
   return [
-    { role: 'system', content: STAGE_SYSTEM[kind] || STAGE_SYSTEM.character },
+    { role: 'system', content: [
+      STAGE_SYSTEM[kind] || STAGE_SYSTEM.character,
+      battlePending && '仅结算交手前已经发生的事，禁止预扣战斗消耗或发放奖励。',
+      battlePending && kind === 'character' && '必须提取即将交手的主敌 encounter，格式 {"name":"正文原名","tier":0,"desc":"交手缘由"}，tier 为 0 至 3，同伙另列于 encounter.enemies，最多两名同格式对象。',
+      previousBattle && '前战已结算，回顾、清点不得再次增减财物、修为、伤势或关系。前战记录：' + String(previousBattle.facts || '').slice(0,500)
+    ].filter(Boolean).join('\n') },
     {
       role: 'user',
-      content: `【玩家行动】${String(input || '').trim()}\n\n【本轮正文】\n${story}\n\n【当前状态】\n${snapshot}`
+      content: `【玩家行动】${String(input || '').trim()}\n\n【本轮正文】\n${story}\n\n【当前状态】\n${snapshot}${pending ? '\n' + pending : ''}`
     }
   ];
 }
@@ -151,16 +169,17 @@ export function extractJsonText(text) {
 }
 
 /** 解析并过滤某一路的 delta：越权字段丢弃，JSON 无法解析时给出错误。 */
-export function parseEvolutionDelta(kind, text, { customItems } = {}) {
+export function parseEvolutionDelta(kind, text, { customItems, battlePending = false } = {}) {
   const raw = extractJsonText(text);
   if (!raw) return { delta: {}, errors: ['演化接口未返回内容'], raw: '' };
   const parsed = parseStateDelta(raw, { customItems });
   const allowed = new Set(EVOLUTION_FIELDS[kind] || []);
+  if (!battlePending) allowed.delete('encounter');
   const delta = {};
   for (const [key, value] of Object.entries(parsed.delta || {})) {
     if (allowed.has(key)) delta[key] = value;
   }
-  return { delta, errors: parsed.errors || [], raw };
+  return { delta, warnings: parsed.warnings, errors: parsed.errors || [], raw };
 }
 
 /** 该路是否没有任何实际变化，用于界面提示。 */

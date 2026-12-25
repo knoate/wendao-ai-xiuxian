@@ -1,3 +1,4 @@
+import { knownFacts } from '../game/memory.js';
 import { el, clear } from '../util/dom.js';
 import { getApi } from '../core/api.js';
 import { uid } from '../util/id.js';
@@ -331,6 +332,7 @@ function renderNpcProfile(container, state, npc, ctx) {
 
   const combat = npcCombat(npc);
   const life = npc.life || {};
+  const facts = knownFacts(state,npc.name).slice(0,6);
   const traitDetails = Array.isArray(npc.traits)
     ? npc.traits
         .map((id) => findTrait(id))
@@ -371,6 +373,10 @@ function renderNpcProfile(container, state, npc, ctx) {
     section('所求所图', life.goal || '尚不详。'),
     section('外貌', npc.appearance || '尚无记载。'),
     section('性格', npc.personality || '尚不熟悉。'),
+    npc.voice ? section('言谈',npc.voice) : '',
+    npc.habit ? section('习惯',npc.habit) : '',
+    npc.mood ? section('上次情绪',npc.mood) : '',
+    facts.length ? section('知情旧事',facts.map(m=>'第'+m.turn+'回合 · '+m.text).join('；')) : '',
     section(
       '功法 / 技能',
       npc.skills?.length

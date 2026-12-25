@@ -1978,6 +1978,16 @@ select.input {
   gap: 10px;
 }
 
+.study-row { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 6px 12px; padding: 10px 0; }
+.study-row progress, .study-row .muted { grid-column: 1 / -1; width: 100%; }
+.study-row progress { height: 6px; accent-color: #b89251; }
+.study-row .muted { font-size: 12px; overflow-wrap: anywhere; }
+
+.bag-lore { margin-block: 4px; overflow-wrap: anywhere; }
+.bag-lore summary { cursor: pointer; font-size: 12px; padding-block: 6px; }
+.bag-lore details[open] { border-inline-start: 2px solid #b99b604d; padding-inline-start: 8px; }
+.bag-item .item-name { flex-wrap: wrap; }
+
 .bag-item {
   display: flex;
   align-items: center;

@@ -1,3 +1,4 @@
+import { narrationSettings } from './narration-settings.js';
 import { el, clear } from '../util/dom.js';
 import { uid } from '../util/id.js';
 import { getApi } from '../core/api.js';
@@ -131,6 +132,7 @@ export async function openSettings({ onSaved } = {}) {
     max: '8000',
     value: settings.gen.maxTokens ?? 1200
   });
+  const narration = narrationSettings(settings.gen?.narration, maxTokens);
   const choicePrompt = el('textarea', {
     class: 'input',
     id: 'settings-choice-prompt',
@@ -1246,6 +1248,7 @@ export async function openSettings({ onSaved } = {}) {
     topP: Number(topP.value) || 1,
     maxTokens: Math.round(Number(maxTokens.value) || 1200),
     battleStory: battleStory.checked,
+    narration: narration.read(),
     choicePrompt: choicePrompt.value.trim()
   });
 
@@ -1384,6 +1387,7 @@ export async function openSettings({ onSaved } = {}) {
     temperature.value = next.gen?.temperature ?? 0.9;
     topP.value = next.gen?.topP ?? 1;
     maxTokens.value = next.gen?.maxTokens ?? 1200;
+    narration.load(next.gen?.narration);
     choicePrompt.value = next.gen?.choicePrompt || '';
     battleStory.checked = next.gen?.battleStory !== false;
     summaryEnabled.checked = next.summary?.enabled !== false;
@@ -1625,6 +1629,7 @@ export async function openSettings({ onSaved } = {}) {
       el('label', { class: 'field' }, el('span', {}, 'Top P'), topP),
       el('label', { class: 'field' }, el('span', {}, '最大 Tokens'), maxTokens)
     ),
+    narration.node,
     el(
       'label',
       { class: 'field' },

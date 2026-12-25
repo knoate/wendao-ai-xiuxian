@@ -1,3 +1,4 @@
+import { lineageText } from '../game/skill-practice.js';
 import { el } from '../util/dom.js';
 import { effectForSkill, getSkillDef, skillRole, skillTarget } from '../game/skills.js';
 import { mechanismText } from '../game/skill-design.js';
@@ -116,7 +117,7 @@ export function skillStudio(state, original, { rename = false } = {}) {
   const node = el('section', { class:'dao-studio' },
     el('div', { class:'dao-row' }, gradeBadge(original), title,
       el('button', {class:'ghost small', onclick:play}, '重演')),
-    screen, stats,
+    screen, stats, original.lineage ? el('div',{class:'dao-summary'},lineageText(original)) : null,
     choices.length ? field('对照已习术法', picker) : null, compare,
     rename ? field('术法名', name) : null, error, field('招式意境', desc), fields);
   fields.addEventListener('input', () => { changedFx = true; update(); });

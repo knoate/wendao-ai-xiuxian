@@ -1,7 +1,7 @@
 import { createRng } from '../util/rng.js';
 import { uid } from '../util/id.js';
 import { currentMapNode } from './map.js';
-import { seasonOf } from './time.js';
+import { seasonOf, DAYS_PER_MONTH, MONTHS_PER_YEAR } from './time.js';
 import { npcAffinity, npcRelationKind, relationForAffinity } from './npcs.js';
 
 /** 世界动态分类，供界面与提示词共用。 */
@@ -236,7 +236,7 @@ function applyAffinity(state, npcName, delta) {
  * 后台推进一回合的世界动向：远方人物修炼、赶路、接差事，各地也有异象与见闻。
  * 使用回合派生的确定性随机，同一回合重复调用不会重复生成。
  */
-export function advanceWorldPulse(state, { rng = null, force = false } = {}) {
+export function advanceWorldPulse(state, { rng = null, force = false, since, reserved = [] } = {}) {
   if (!state || typeof state !== 'object') return [];
   if (!Array.isArray(state.worldPulse)) state.worldPulse = [];
   if (!force && state.worldPulse.some((entry) => Number(entry?.turn) === Number(state.turn))) {
@@ -246,8 +246,10 @@ export function advanceWorldPulse(state, { rng = null, force = false } = {}) {
   const random = rng || createRng(hashText(`${state.id || state.name || ''}|${state.turn}|pulse`));
   const recentTexts = new Set(state.worldPulse.slice(-8).map((entry) => entry?.text));
   const usedTexts = new Set();
-  const usedNames = new Set();
-  const count = random.next() < 0.32 ? 2 : 1;
+  const usedNames = new Set(reserved);
+  const day = t => (t.year * MONTHS_PER_YEAR + t.month) * DAYS_PER_MONTH + t.day;
+  const elapsed = since && state.time ? day(state.time) - day(since) : 0;
+  const count = (random.next() < 0.32 ? 2 : 1) + [7, 30, 90].filter(days => elapsed >= days).length;
   const events = [];
 
   for (let index = 0; index < count; index += 1) {

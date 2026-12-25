@@ -1,4 +1,5 @@
-import { ITEMS, createItemDef } from './stats.js';
+import { storyItem } from './story-items.js';
+import { ITEMS, createItemDef, equipmentQuality } from './stats.js';
 import {
   sanitizeQuest,
   sanitizeFaction,
@@ -12,9 +13,9 @@ import {
   normalizeNpcTraits
 } from './npcs.js';
 import { BEAST_KINDS, BEAST_STATUS, normalizeBeastAbilities } from './beasts.js';
-import { MEMORY_KINDS } from './memory.js';
+import { MEMORY_KINDS, witnessList } from './memory.js';
 import { MAP_TYPES, MAP_STATUS, PLACE_TYPES } from './map.js';
-import { createSkillDef } from './skills.js';
+import { studySpec, storySkill } from './story-study.js';
 import { ART_IDS } from './proficiency.js';
 import { sanitizeCodexEntry } from './codex.js';
 import { clampInt } from '../util/clamp.js';
@@ -38,6 +39,7 @@ const KNOWN_KEYS = new Set([
   'removeItems',
   'skills',
   'skillDefs',
+  'study',
   'codexAdd',
   'flags',
   'npcs',
@@ -176,7 +178,7 @@ export function mergeStateDelta(target, extra) {
   if (!target || !extra) return target;
   if (!Number.isFinite(target.stones) && Number.isFinite(extra.stones)) target.stones = extra.stones;
   if (!Number.isFinite(target.exp) && Number.isFinite(extra.exp)) target.exp = extra.exp;
-  for (const key of ['addItems', 'removeItems', 'skills', 'itemDefs']) {
+  for (const key of ['addItems', 'removeItems', 'skills', 'itemDefs', 'skillDefs', 'study']) {
     if (!Array.isArray(extra[key]) || !extra[key].length) continue;
     const existing = Array.isArray(target[key]) ? target[key] : [];
     const seen = new Set(
@@ -259,17 +261,24 @@ export function parseStateDelta(raw, options = {}) {
     if (Object.keys(proficiency).length) delta.proficiency = proficiency;
   }
 
+  const conflicts = new Set();
   if (Array.isArray(obj.itemDefs)) {
     const defs = [];
     const seen = new Set();
-    for (const rawDef of obj.itemDefs.slice(0, 3)) {
-      if (defs.length >= 2) break;
-      const def = createItemDef(rawDef);
+    for (const rawDef of obj.itemDefs.slice(0, 24)) {
+      if (defs.length >= 12) break;
+      if (rawDef?.id && ITEMS[rawDef.id] && rawDef.name !== ITEMS[rawDef.id].name) conflicts.add(rawDef.id);
+      const def = storyItem(rawDef, createItemDef, equipmentQuality);
       if (!def) {
         warnings.push('忽略无效或与内置物品同名的物品定义');
         continue;
       }
       if (seen.has(def.id)) continue;
+      if (options.customItems?.[def.id] && options.customItems[def.id].name !== def.name) {
+        conflicts.add(def.id);
+        warnings.push('物品标识冲突，已跳过 ' + def.name);
+        continue;
+      }
       seen.add(def.id);
       defs.push(def);
     }
@@ -281,14 +290,19 @@ export function parseStateDelta(raw, options = {}) {
     ...Object.keys(options.customItems || {}),
     ...(delta.itemDefs || []).map((def) => def.id)
   ]);
-  const addItems = normalizeItems(obj.addItems, warnings, 'addItems', knownItemIds);
+  for (const id of conflicts) knownItemIds.delete(id);
+  const names = new Map();
+  for (const [id, def] of [...Object.entries(ITEMS), ...Object.entries(options.customItems || {}), ...(delta.itemDefs || []).map(d => [d.id,d])]) {
+    if (def?.name && !names.has(def.name)) names.set(def.name,id);
+  }
+  const addItems = normalizeItems(obj.addItems, warnings, 'addItems', knownItemIds, names);
   if (addItems?.length) delta.addItems = addItems;
-  const removeItems = normalizeItems(obj.removeItems, warnings, 'removeItems', knownItemIds);
+  const removeItems = normalizeItems(obj.removeItems, warnings, 'removeItems', knownItemIds, names);
   if (removeItems?.length) delta.removeItems = removeItems;
 
   if (Array.isArray(obj.skills)) {
     const skills = [];
-    for (const value of obj.skills.slice(0, 4)) {
+    for (const value of obj.skills.slice(0, 12)) {
       if (typeof value !== 'string') continue;
       const name = value.trim().slice(0, 20);
       if (name && !skills.includes(name)) skills.push(name);
@@ -299,9 +313,9 @@ export function parseStateDelta(raw, options = {}) {
   if (Array.isArray(obj.skillDefs)) {
     const defs = [];
     const seen = new Set();
-    for (const raw of obj.skillDefs.slice(0, 4)) {
-      if (defs.length >= 2) break;
-      const def = createSkillDef(raw);
+    for (const raw of obj.skillDefs.slice(0, 12)) {
+      if (defs.length >= 12) break;
+      const def = storySkill(raw);
       if (!def) {
         warnings.push('忽略无效或与内置技能同名的技能定义');
         continue;
@@ -312,6 +326,19 @@ export function parseStateDelta(raw, options = {}) {
     }
     if (defs.length) delta.skillDefs = defs;
   }
+
+  const studies = new Map();
+  for (const raw of (Array.isArray(obj.skillDefs) ? obj.skillDefs : []).slice(0,12)) {
+    const spec = studySpec(raw);
+    if (spec && Object.keys(spec).length > 1) studies.set(spec.name,spec);
+  }
+  for (const raw of (Array.isArray(obj.study) ? obj.study : []).slice(0,12)) {
+    const spec = studySpec(raw);
+    if (!spec) continue;
+    const candidate = raw.kind || raw.mechanic || raw.passive ? storySkill(raw) : null;
+    studies.set(spec.name,{...studies.get(spec.name),...spec,...(candidate ? {candidate} : {})});
+  }
+  if (studies.size) delta.study = [...studies.values()];
 
   if (Array.isArray(obj.codexAdd)) {
     const list = [];
@@ -361,6 +388,9 @@ export function parseStateDelta(raw, options = {}) {
         ['faction', 40],
         ['location', 40],
         ['personality', 120],
+        ['voice', 60],
+        ['habit', 60],
+        ['mood', 24],
         ['appearance', 120],
         ['note', 200]
       ]) {
@@ -410,10 +440,12 @@ export function parseStateDelta(raw, options = {}) {
   if (Array.isArray(obj.memoryAdd)) {
     const memoryAdd = [];
     for (const value of obj.memoryAdd.slice(0, 3)) {
-      const kind = typeof value?.kind === 'string' ? value.kind.trim() : '';
-      const text = typeof value?.text === 'string' ? value.text.trim().slice(0, 160) : '';
+      const raw = typeof value === 'string' ? {kind:'event',text:value} : value;
+      const kind = typeof raw?.kind === 'string' ? raw.kind.trim() : '';
+      const text = typeof raw?.text === 'string' ? raw.text.trim().slice(0,160) : '';
       if (!text || !MEMORY_KINDS.includes(kind)) continue;
-      memoryAdd.push({ kind, text });
+      const witnesses = witnessList(raw.witnesses);
+      memoryAdd.push({kind,text,...(witnesses.length ? {witnesses} : {})});
     }
     if (memoryAdd.length) delta.memoryAdd = memoryAdd;
   }
@@ -620,22 +652,27 @@ export function parseStateDelta(raw, options = {}) {
   return { delta, errors, warnings };
 }
 
-function normalizeItems(value, warnings, field, knownItemIds = new Set(Object.keys(ITEMS))) {
+function normalizeItems(value, warnings, field, knownItemIds, names) {
   if (value === undefined) return null;
   if (!Array.isArray(value)) {
     warnings.push(`${field} 必须是数组，已忽略`);
     return null;
   }
   const items = [];
-  for (const raw of value.slice(0, 8)) {
+  for (const raw of value.slice(0, 32)) {
     let id = '';
     let qty = 1;
     if (typeof raw === 'string') {
       id = raw.trim();
     } else if (raw && typeof raw === 'object') {
       id = String(raw.id ?? raw.name ?? '').trim();
-      qty = Math.round(Number(raw.qty ?? raw.count ?? 1) || 1);
+      qty = Math.round(Number(raw.qty ?? raw.count ?? 1));
+      if (!Number.isFinite(qty) || qty <= 0) {
+        warnings.push('忽略数量异常的物品 ' + id);
+        continue;
+      }
     }
+    if (!knownItemIds.has(id)) id = names.get(id) || names.get(raw?.name) || id;
     if (!id || !knownItemIds.has(id)) {
       if (id) warnings.push(`忽略未知物品 ${id}`);
       continue;
@@ -657,7 +694,7 @@ export function extractChoices(narrative) {
   const choices = [];
   for (const line of tail.split(/\n+/)) {
     const parts = line
-      .split(/(?=\s*(?:[1-4][.、:：)）]|[甲乙丙丁][.、:：)）]))/)
+      .split(/(?=\s*(?:[1-5１-５一二三四五甲乙丙丁戊][.、:：)）]))/)
       .map((part) => part.trim())
       .filter(Boolean);
     if (parts.length > 1) {
@@ -674,7 +711,7 @@ export function extractChoices(narrative) {
   if (choices.length === 0) return { body: text.trim(), choices: [] };
   return {
     body: text.slice(0, marker).trim(),
-    choices: choices.slice(0, 4)
+    choices: choices.slice(0, 5)
   };
 }
 
@@ -683,7 +720,7 @@ function parseChoiceLine(line) {
   const bullet = text.match(/^[-*·•]\s*(.+)$/);
   if (bullet) return bullet[1].trim();
   const match = text.match(
-    /^(?:[1-4１-４一二三四甲乙丙丁][.、:：)）]?\s*)(.+)$/
+    /^(?:[1-5１-５一二三四五甲乙丙丁戊][.、:：)）]?\s*)(.+)$/
   );
   return match ? match[1].trim() : '';
 }
@@ -711,7 +748,7 @@ export function parseChoiceList(text) {
           .map((item) => (typeof item === 'string' ? item : item?.text || item?.label || ''))
           .map((item) => String(item).replace(/\s+/g, ' ').trim())
           .filter(Boolean)
-          .slice(0, 4);
+          .slice(0, 5);
         if (items.length) return items;
       }
     } catch {
@@ -726,8 +763,8 @@ export function parseChoiceList(text) {
     .split(/\n+/)
     .map((line) => line.replace(/^[-*·•]\s*/, '').trim())
     .map((line) =>
-      line.replace(/^(?:[1-4１-４一二三四甲乙丙丁][.、:：)）]?\s*)+/, '').trim()
+      line.replace(/^(?:[1-5１-５一二三四五甲乙丙丁戊][.、:：)）]?\s*)+/, '').trim()
     )
     .filter((line) => line && line.length <= 40)
-    .slice(0, 4);
+    .slice(0, 5);
 }

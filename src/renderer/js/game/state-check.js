@@ -112,7 +112,8 @@ export function detectStateIssues(
     if (
       SKILL_LEARN_PATTERN.test(text) &&
       !Array.isArray(delta.skills) &&
-      !Array.isArray(delta.skillDefs)
+      !Array.isArray(delta.skillDefs) &&
+      !delta.studyUpdates?.length && !delta.storyPractice?.length
     ) {
       push('skill', '剧情提到习得或领悟功法，但状态块没有 skills / skillDefs');
     }

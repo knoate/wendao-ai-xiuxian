@@ -1,3 +1,4 @@
+import { addMemory } from './memory.js';
 import { clampInt } from '../util/clamp.js';
 import { getItemDef, stageNeed } from './stats.js';
 import { addLog, gainExp, removeItem } from './state.js';
@@ -27,6 +28,9 @@ export function canInteract(state, npc, action) {
 }
 
 function markInteraction(state, npc, text, action) {
+  if (action === 'gift' || action === 'offend') {
+    addMemory(state,{kind:'event',text,witnesses:[npc.name]});
+  }
   npc.actionTurns = { ...(npc.actionTurns || {}), [action]: state.turn };
   npc.lastInteractTurn = state.turn;
   npc.lastInteraction = text;
@@ -102,6 +106,7 @@ export function learnFromNpc(state, npc, { random = Math.random } = {}) {
     }
   }
 
+  if (learned) addMemory(state,{kind:'event',text:'向'+npc.name+'学会「'+learned+'」',witnesses:[npc.name]});
   markInteraction(state, npc, `向${npc.name}请教`, 'learn');
   addLog(
     state,

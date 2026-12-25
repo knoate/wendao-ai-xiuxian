@@ -1,6 +1,6 @@
 import { designSkill } from './skill-design.js';
 import { SKILLS } from './stats.js';
-import { normalizeSkillVisual } from './skill-visuals.js';
+import { normalizeSkillVisual, SKILL_VISUALS } from './skill-visuals.js';
 
 export const SKILL_ELEMENTS = [
   'metal',
@@ -177,6 +177,12 @@ export function createSkillDef(raw) {
   const desc = typeof raw.desc === 'string' ? raw.desc.trim().slice(0, 120) : '';
 
   let kind = raw.kind;
+  if (kind === 'support' && !raw.mechanic) {
+    raw = {...raw, mechanic:/回春|疗伤|恢复气血|治愈/.test(name+desc) ? 'heal' : 'shield'};
+  }
+  if ((kind === 'art' || kind === 'passive') && !raw.passive) {
+    raw = {...raw,passive:kind === 'art' ? {spirit:10} : {def:1}};
+  }
   if (!['active', 'passive', 'art'].includes(kind)) {
     if (raw.category === 'art') kind = 'art';
     else if (raw.passive && raw.cost === undefined && raw.power === undefined) kind = 'passive';
@@ -281,29 +287,38 @@ function isSpellName(name) {
 }
 
 /** 从剧情中提取“主角已练成”的有名术法，用于 AI 漏写 skillDefs 时补学。 */
-export function extractLearnedSkills(text) {
+export function learnedInStory(text,name,hero='') {
+  if (!name) return false;
+  const story = String(text || '').replace(/“[^”]*”|「[^」]*」道/g,'');
+  const player = hero ? '你|我|主角|' + escapeRegExp(hero) : '你|我|主角';
+  const skill = escapeRegExp(name);
+  const result = new RegExp('^(?:'+player+')?(?:终于|已然|已|成功|当场|也|由此|就此|彻底|初步|总算|意外|竟|又|正式|一举|从此|顺利|真正|如今|完全|便|才|最终|渐渐|随即|这才|在此刻){0,4}(?:学会|习得|掌握|领悟|练成|修成|悟出|学成|自创|创出|悟得|参悟出|领会|解锁)(?:了|出|这门|一门|了这门|新招)?[《「【“]?' + skill);
+  const cast = new RegExp('(?:' + player + ')(?:经过|反复|多次|不断|再三|终于|首次|第一次|成功|练习|尝试|修炼|后|才|、|，){1,10}(?:施展|施放|使出)(?:了|出)?[《「【]?' + skill);
+  const mastery = new RegExp('^(?:'+player+')?(?:已|终于|成功|将|把|的|已将)*[《「【]?' + skill + '[》」】]?(?:已|终于|正式|初步|成功|就此|已然)*(?:入门|练成|修成|大成|小成)');
+  const expanded = story.replace(/([》」】])(?:与|和|、|及|以及)(?=[《「【])/g,'$1、');
+  for (const clause of expanded.split(/[。！？；，,\n]/)) {
+    const line = clause.trim();
+    if (!line.includes(name) || /未能|没能|尚未|不曾|失败|未成|未遂|没学会|若能|才能|并未|还需|无法|不能|是否|未曾|并没|并非/.test(line)) continue;
+    const list = line.replace(/(?:[《「【][^》」】]{2,16}[》」】]、)+/g,'');
+    if (result.test(line) || result.test(list) || mastery.test(line)) return true;
+  }
+  if (SPELL_LEARN_CONTEXT.test(story) && cast.test(story) && !/未能|没能|失败|尚未|无法|旁观|目睹/.test(story)) return true;
+  return story.split(name).length > 2 && SPELL_LEARN_CONTEXT.test(story) &&
+    !/未能|没能|失败|尚未|无法|旁观|目睹/.test(story) &&
+    (/在你掌心成形|你(?:终于|首次|第一次|成功)施展/.test(story) || (story.includes("你将"+name+"玉简") && story.includes(name+"终于成形"))) && SPELL_SUCCESS.test(story);
+}
+
+export function extractLearnedSkills(text,hero='') {
   const source = String(text || '');
-  const counts = new Map();
+  const found = new Set();
   for (const match of source.matchAll(SPELL_NAME_PATTERN)) {
-    const name = cleanSpellName(`${match[1]}${match[2]}`);
-    if (!/(?:术|诀|法|功|剑法|刀法|掌法|身法|步|神通|秘术)$/.test(name)) continue;
-    if (!isSpellName(name)) continue;
-    counts.set(name, (counts.get(name) || 0) + 1);
+    const name = cleanSpellName(match[1]+match[2]);
+    if (isSpellName(name) && learnedInStory(source,name,hero)) found.add(name);
   }
-  if (!counts.size) return [];
-  const success = SPELL_SUCCESS.test(source);
-  const learning = SPELL_LEARN_CONTEXT.test(source);
-  const learned = [];
-  for (const [name, count] of counts) {
-    const escaped = escapeRegExp(name);
-    const nearLearn = new RegExp(
-      `(?:学会|习得|掌握|领悟|参悟|练成|修成|入门|传授|指点|研读|修炼|练习)[^。！？\\n]{0,10}${escaped}|${escaped}[^。！？\\n]{0,10}(?:入门|练成|修成|成功|成了|可用|施展)`
-    ).test(source);
-    if (nearLearn || (count >= 2 && success && learning)) {
-      learned.push(name);
-    }
+  for (const m of source.matchAll(/[《「【]([^《》「」【】\n]{2,16})[》」】]/g)) {
+    if (/(术|诀|法|功|步|神通|经|典|掌|剑|印)$/.test(m[1]) && learnedInStory(source,m[1],hero)) found.add(m[1]);
   }
-  return learned.slice(0, 2);
+  return [...found].slice(0, 6);
 }
 
 /** 给剧情中习得但缺少定义的术法生成一份保守的默认定义。 */
@@ -508,7 +523,12 @@ export function effectForSkill(state, name, defOverride = null) {
   const color = /^#[0-9a-f]{6}$/i.test(def?.effect?.color || '')
     ? def.effect.color
     : ELEMENT_COLORS[element];
-  const visual = normalizeSkillVisual(def?.visual || def?.effect?.visual);
+  let visual = normalizeSkillVisual(def?.visual || def?.effect?.visual);
+  if (!visual && def?.active && def.mechanic) {
+    const area = {fire:'fireRing',ice:'frostNova',thunder:'storm',water:'whirlpool',wood:'rootSnare'};
+    visual = (def.target === 'all' && area[element]) ||
+      Object.keys(SKILL_VISUALS).find(id=>SKILL_VISUALS[id].element === element);
+  }
   return { element, preset, projectile, color, ...(visual ? { visual } : {}) };
 }
 
@@ -562,11 +582,12 @@ export function learnNpcSkill(state, skill, sourceName = '') {
   const def = npcSkillToPlayerDef({ ...skill, name });
   if (!def) return { ok: false, message: `「${name}」无法化为你的功法。` };
   state.customSkills = state.customSkills || {};
-  if (!state.customSkills[name] && Object.keys(state.customSkills).length >= 20) {
-    return { ok: false, message: '技能库已满，最多保存 20 门功法。' };
+  if (!state.customSkills[name] && Object.keys(state.customSkills).length >= 120) {
+    return { ok: false, message: '技能库已满，最多保存 120 门功法。' };
   }
   state.customSkills[name] = def;
   state.player.skills = [...(state.player.skills || []), name];
+  if (state.player.skillStudy) delete state.player.skillStudy[name];
   return {
     ok: true,
     name,

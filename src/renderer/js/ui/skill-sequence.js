@@ -39,7 +39,15 @@ export function playSequence(layer, def, impact, hit) {
     { transform: point(sourceX,sourceY,0,1), opacity: 1, offset: 0.45 },
     { transform: point(sourceX,sourceY,65,1.2), opacity: 0 }
   ], impact + 150);
-  const rank = skillGrade(def)?.rank || 0;
+  const rank = Math.min(6, (skillGrade(def)?.rank || 0) + Math.floor((def.realm || 0) / 2)
+    + Math.floor((def.practiceStage || 0) / 2));
+  if (hit && !lite && (def.lineage || def.practiceStage === 5)) {
+    part(ring + 'width:80%;height:46%;border-style:double;border-width:4px;', [
+      {transform:point(50,70,-4,0.1),opacity:0},
+      {transform:point(50,70,0,1),opacity:0.95,offset:0.42},
+      {transform:point(50,70,4,1.18),opacity:0}
+    ], 850, impact);
+  }
   if (!lite && rank >= 3) {
     part(ring + 'width:106px;height:106px;border-style:double;border-width:3px;', [
       { transform: point(sourceX, sourceY, 0, 0.4), opacity: 0 },

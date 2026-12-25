@@ -1,7 +1,8 @@
+import { TYPES, pillFactor } from '../game/story-items.js';
 import { natalLevel } from '../game/battle-paths.js';
 import { el } from '../util/dom.js';
 import {
-  inventoryList,
+  inventoryList, herbYield, processHerb,
   useItem,
   equipItem,
   unequipItem,
@@ -57,6 +58,22 @@ function qualityTag(def) {
     { class: `tag mini quality-${quality}` },
     EQUIP_QUALITIES[quality]?.name || '凡品'
   );
+}
+
+function itemDetails(def) {
+  const stats = [
+    def.affix && '词条 · ' + def.affix,
+    def.scroll ? (def.scroll.element === 'ice' ? '冰' : '火') + '系威力 ' + def.scroll.power : itemStatText(def),
+    def.toxicity && '丹毒 +' + def.toxicity,
+    def.years && def.years + ' 年药龄',
+    def.skill && '传承 · ' + def.skill.name
+  ].filter(Boolean);
+  const lines = [def.usage && '用途 · ' + def.usage, def.source && '来历 · ' + def.source,
+    def.acquired && '初识 · 第' + def.acquired.turn + '回 ' + (def.acquired.location || '')].filter(Boolean);
+  return el('div',{class:'bag-lore'},
+    stats.length ? el('div',{class:'item-hint'},stats.join(' · ')) : null,
+    lines.length ? el('details',{},el('summary',{},'查看来历与用途'),
+      ...lines.map(line=>el('div',{class:'item-desc'},line))) : null);
 }
 
 export function openBag({ state, onChanged } = {}) {
@@ -359,6 +376,10 @@ export function openBag({ state, onChanged } = {}) {
   const renderItems = () => {
     const wrap = el('div', { class: 'form' }, renderGear());
     const items = inventoryList(state);
+    if (state.player.pillToxicity || items.some(i => i.def.toxicity)) {
+      wrap.append(el('div',{class:'item-hint'},'丹毒 ' + (state.player.pillToxicity || 0) +
+        '/100 · 含丹毒的丹药当前药效 ' + Math.round(100*pillFactor(state.player)) + '% · 每过一日消退 5 点'));
+    }
     items.sort((a, b) => {
       const orderA = KIND_ORDER[a.kind] ?? 9;
       const orderB = KIND_ORDER[b.kind] ?? 9;
@@ -405,7 +426,7 @@ export function openBag({ state, onChanged } = {}) {
             : item.type === 'breakthrough' || Number(item.effect?.breakthrough) > 0
               ? '突破时可服用'
               : item.type === 'battle'
-                ? '战斗中自动生效'
+                ? (item.def.scroll ? '斗法中主动使用' : '战斗中自动生效')
                 : '';
       list.append(
         el(
@@ -420,15 +441,24 @@ export function openBag({ state, onChanged } = {}) {
               { class: 'item-name' },
               item.name,
               el('span', { class: 'item-qty' }, `×${item.qty}`),
-              el('span', { class: 'tag mini item-kind' }, ITEM_KIND_LABELS[item.kind] || '杂物'),
-              equipable ? qualityTag(item.def) : null
+              el('span', { class: 'tag mini item-kind' }, TYPES[item.def.subtype] || ITEM_KIND_LABELS[item.kind] || '杂物'),
+              (equipable || item.def.quality) ? qualityTag(item.def) : null
             ),
             el('div', { class: 'item-desc' }, item.desc),
+            item.def.quality ? itemDetails(item.def) : null,
             hint ? el('div', { class: 'item-hint' }, hint) : null
           ),
           el(
             'div',
             { class: 'item-actions' },
+            herbYield(item.def) ? el('button',{
+              class:'ghost small',
+              onclick: () => {
+                const result = processHerb(state,item.id);
+                toast(result.message,result.ok ? 'success' : 'warn');
+                if (result.ok) changed();
+              }
+            },'炮制一株 → 凝露草×' + herbYield(item.def)) : null,
             usable
               ? el(
                   'button',

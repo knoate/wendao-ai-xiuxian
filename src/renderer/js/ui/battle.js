@@ -1,3 +1,4 @@
+import { practicedSkill, practiceOf, domainBonus } from '../game/skill-practice.js';
 import { playSequence } from './skill-sequence.js';
 import { mechanismText } from '../game/skill-design.js';
 import { TRIALS, trialEnemy, objective, victoryOptions } from '../game/battle-trials.js';
@@ -150,7 +151,7 @@ function forecastText(preview) {
   if (preview.heal !== undefined) return '气血 +' + preview.heal;
   if (preview.shield) return '护盾 +' + preview.shield;
   const counter = preview.counter > 1 ? '克制 +20%' : preview.counter < 1 ? '受克 −15%' : '';
-  return [preview.min + '–' + preview.max, counter, preview.reaction || preview.mark].filter(Boolean).join(' · ');
+  return [preview.min + '–' + preview.max, counter, preview.chain ? '连携 +10%' : '', preview.reaction || preview.mark].filter(Boolean).join(' · ');
 }
 
 function battleTerrain(location) {
@@ -456,6 +457,8 @@ export function openBattle({
       target.hp = target.maxHp;
     }
     battle.turn = 0;
+    battle.lastStrikes = {};
+    battle.domain = null;
     battle.relicReady = {};
     battle.swordIntent = 0;
     battle.companionReady = 0;
@@ -486,6 +489,9 @@ export function openBattle({
     const skillEntries = testMode
       ? sandboxSkillEntries(state, sandboxExtraSkill, sandboxExtraDef)
       : activeSkillEntries(state);
+    for (const entry of skillEntries) {
+      entry.def = practicedSkill(state.player, entry.name, entry.def);
+    }
     const passiveEntries = testMode
       ? sandboxPassiveEntries(state, sandboxExtraSkill, sandboxExtraDef)
       : [];
@@ -542,6 +548,10 @@ export function openBattle({
     bannerRound = roundNow;
 
     const chips = [];
+    if (battle.domain?.end >= battle.turn) {
+      chips.push([battle.domain.title + ' · ' + (battle.domain.end - battle.turn + 1) + ' 回合' +
+        (domainBonus(battle, skill) > 1 ? ' · 增幅 15%' : ''), 'ally']);
+    }
     if (battle.companion) chips.push([battle.companion + ' · ' + (battle.companionReady > battle.turn ? '调息 ' + (battle.companionReady - battle.turn) : '待命'), 'ally']);
     if (testMode) chips.push(['演武', 'test']);
     if (!testMode && (state.inventory || []).some((item) => item.id === 'talisman' && (item.qty || 0) > 0)) {
@@ -581,6 +591,7 @@ export function openBattle({
 
     const arenaClass = [
       'battle-arena',
+      battle.domain?.end >= battle.turn && !over ? 'domain-active' : '',
       battle.boss ? 'boss-phase-' + battle.boss.phase : '',
       'terrain-' + battleTerrain(state.location),
       'fx-mode-' + fxMode,
@@ -1706,7 +1717,11 @@ export function animateSkill(arena, skillName, hit, state, extraDef = null, opti
     signature: variant,
     hit
   });
-  if (sequence) playSequence(layer, def, profile.delay * 1000, hit);
+  if (sequence || (!fromEnemy && def?.active && (state.player?.realm >= 2 || practiceOf(state.player,skillName).stage))) {
+    playSequence(layer, { ...def, effect, realm:state.player?.realm || 0,
+      practiceStage:practiceOf(state.player,skillName).stage,
+      choreography:def.choreography || {circle:'rune',residue:'ring'} }, profile.delay * 1000, hit);
+  }
   layer.style.setProperty('--impact-time', `${profile.delay}s`);
   if (!options.silent) playSkillVisual(effect.visual, effect.element, { delay: profile.delay });
   if (hit || !sequence) playSkillPixelFx(arena, {

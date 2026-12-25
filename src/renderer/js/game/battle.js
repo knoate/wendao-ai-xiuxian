@@ -1,3 +1,5 @@
+import { pillFactor, takePill } from './story-items.js';
+import { practicedSkill, recordPractice, settlePractice, openDomain, domainBonus } from './skill-practice.js';
 import { controlChance } from './skill-design.js';
 import {
   prepareTrial, trialDamage, trialIntent, advanceTrial, endTrial, settleChoice, TRIALS
@@ -121,7 +123,7 @@ export function trimNarrativeBeforeBattle(text, encounter = null) {
 }
 
 export const STATUS_LABELS = {
-  wet: '潮湿', frozen: '冻结', burn: '灼烧', bind: '缠绕', exposed: '破甲',
+  yin:'阴煞', yang:'阳炎', wet: '潮湿', frozen: '冻结', burn: '灼烧', bind: '缠绕', exposed: '破甲',
   poison: '中毒',
   stun: '眩晕',
   shield: '护盾',
@@ -326,6 +328,10 @@ export function interruptCost(battle) {
 // 仅从实装栏、背包和演武样品生成指令。按钮和回合结算都查此表。
 export function battleTools(state, battle, target) {
   const tools = relics(state, battle);
+  for (const {id,qty} of state.inventory || []) {
+    const scroll = state.customItems?.[id]?.scroll;
+    if (scroll && qty > 0) tools.push({...scroll,id,qty,cost:0,scroll:true});
+  }
   for (const [id, scroll] of Object.entries(SCROLLS)) {
     const qty = countItem(state, id);
     if (qty || battle.testMode) tools.push({ ...scroll, id, qty, cost: 0, scroll: true });
@@ -438,7 +444,7 @@ function resolveAction(state, battle, actionId, skillNameOverride, itemId, targe
   if (!battle.enemyStatus) battle.enemyStatus = {};
 
   const atk = attackOf(player, state);
-  const spreadBurn = [];
+  const pendingSpread = [];
   const mAtk = magicAttackOf(player, state);
   const def = defenseOf(player, state);
   const stunned = Number(battle.playerStatus.stun?.turns) > 0;
@@ -461,7 +467,7 @@ function resolveAction(state, battle, actionId, skillNameOverride, itemId, targe
     plans.delete(focus);
     events.push({ kind: 'good', reaction: '截脉', text: '你耗费 ' + interruptCost(battle) + ' 点灵力，打断了' + focus.name + '的施法。' });
   } else if (tool) {
-    useTool(state, battle, tool, focus, rng, events, plans, spreadBurn);
+    useTool(state, battle, tool, focus, rng, events, plans, pendingSpread);
   } else if (actionId === 'item') {
     useBattleItem(state, battle, itemId, events);
   } else if (actionId === 'flee') {
@@ -513,7 +519,7 @@ function resolveAction(state, battle, actionId, skillNameOverride, itemId, targe
         ? null
         : firstActiveSkill(state);
     const skillName = active?.name;
-    const skill = active?.def || null;
+    const skill = practicedSkill(player, skillName, active?.def || null);
     if (!skill) {
       events.push({ kind: 'bad', text: '你尚未习得可催动的术法，只得挥拳上前。' });
       playerAttack(state, battle, rng, events, atk, enemy);
@@ -529,6 +535,8 @@ function resolveAction(state, battle, actionId, skillNameOverride, itemId, targe
       battle.playerSpirit -= battleCost(player, skill);
       if (!battle.skillCooldowns) battle.skillCooldowns = {};
       startCooldown(battle.skillCooldowns, skillName, skill);
+      recordPractice(player, battle, skillName);
+      const castStart = events.length;
       if (isRestoration(skill)) {
         const { heal } = previewStrike(state, battle, null, skill);
         const cleansed = skill.mechanic === 'cleanse' && battle.playerStatus.poison;
@@ -538,7 +546,7 @@ function resolveAction(state, battle, actionId, skillNameOverride, itemId, targe
           text: '你催动「' + skillName + '」，' + (cleansed ? '毒性消散，' : '') + '恢复 ' + heal + ' 点气血。' });
       } else if (skillRole(skill) === 'support') {
         const growth = skillGrowthMultiplier(battle.playerRealm);
-        const value = Math.max(1, Math.round(skill.active.power * growth));
+        const value = Math.max(1, Math.round(skill.active.power * growth * domainBonus(battle,skill)));
         const turns = 3;
         const current = battle.playerStatus.shield;
         if (current && current.turns > 0) {
@@ -589,7 +597,7 @@ function resolveAction(state, battle, actionId, skillNameOverride, itemId, targe
             });
             continue;
           }
-          const { affinity, counter, ...dealt } = strike(state, battle, target, skill, charge, rng, check, events, spreadBurn, split);
+          const { affinity, counter, ...dealt } = strike(state, battle, target, skill, charge, rng, check, events, pendingSpread, split);
           events.push({
             kind: 'player',
             text: `「${skillName}」扫过${target.name}，造成 ${dealt.damage} 点伤害${
@@ -625,7 +633,7 @@ function resolveAction(state, battle, actionId, skillNameOverride, itemId, targe
             defense: target.mDef ?? target.def
           });
           if (check.success) {
-            const { affinity, counter, ...dealt } = strike(state, battle, target, skill, charge, rng, check, events, spreadBurn);
+            const { affinity, counter, ...dealt } = strike(state, battle, target, skill, charge, rng, check, events, pendingSpread);
             events.push({
               kind: 'player',
               text: `你催动「${skillName}」，命中${target.name}（判定 ${check.label}），造成 ${
@@ -661,16 +669,26 @@ function resolveAction(state, battle, actionId, skillNameOverride, itemId, targe
           }
         }
       }
+      if (events.slice(castStart).some(e => e.skill === skillName && (e.damage > 0 || e.shield || e.heal !== undefined))) {
+        openDomain(battle, skill, skillName, events);
+      }
     }
   } else {
     const target = chosenTarget || activeTarget(battle);
     if (target) playerAttack(state, battle, rng, events, atk, target);
   }
 
-  // 群攻全部结算后才传播灼烧，防止同一次风法连锁引爆。
-  for (const source of spreadBurn) {
+  // 主招结算后才传播灼烧和雷弧，二次伤害不再触发连携。
+  for (const source of pendingSpread) {
     for (const other of livingTargets(battle)) {
       if (other === source.target) continue;
+      if (source.lightning) {
+        const extra = dealTargetDamage(battle, other, source.value);
+        trackHit(battle, extra);
+        events.push({ kind:'good', reaction:'连锁雷击', target:'enemy', tickTarget:other.name,
+          ...extra, text:'雷弧跃向' + other.name + '，造成 ' + extra.damage + ' 点伤害。' });
+        break;
+      }
       const status = statusOf(battle, other);
       status.burn = { turns: 2, value: Math.max(status.burn?.value || 0, source.value) };
     }
@@ -743,7 +761,7 @@ function useBattleItem(state, battle, itemId, events) {
     events.push({ kind: 'bad', text: `你身上没有${def.name}。` });
     return;
   }
-  const boost = healingMultiplier(state) * (battle.path === 'pill' ? 1.35 : 1);
+  const boost = healingMultiplier(state) * (def.toxicity ? pillFactor(state.player) : 1) * (battle.path === 'pill' ? 1.35 : 1);
   const baseHeal = Number(def.effect?.heal ?? (def.type === 'heal' ? def.value : 0));
   const baseSpirit = Number(def.effect?.spirit ?? (def.type === 'spirit' ? def.value : 0));
   const heal = baseHeal > 0 ? Math.max(1, Math.round(baseHeal * boost)) : 0;
@@ -758,7 +776,7 @@ function useBattleItem(state, battle, itemId, events) {
     events.push({ kind: 'bad', text: `你气血与灵力充盈，无需服用${def.name}。` });
     return;
   }
-  if (!battle.testMode) removeItem(state, itemId, 1);
+  if (!battle.testMode && removeItem(state, itemId, 1)) takePill(state.player,def);
   if (heal > 0) {
     const before = battle.playerHp;
     battle.playerHp = Math.min(battle.playerMaxHp, battle.playerHp + heal);
@@ -898,6 +916,10 @@ function attackCheck(battle, { title, action, attacker, target, offense, defense
 
 // 预览和实战共用倍率、取整顺序和反应条件。只在命中后写入状态。
 function reactionFor(status, element) {
+  if (element === 'metal' && status.frozen) return ['碎冰穿甲', 1.6, 'frozen'];
+  if (element === 'light' && status.yin) return ['阴阳逆转', 1.35, 'yin'];
+  if (element === 'dark' && status.yang) return ['阴阳逆转', 1.35, 'yang'];
+  if (element === 'earth' && status.wet) return ['泥沼', 1.2, 'wet'];
   if (!element && status.frozen) return ['碎冰', 1.6, 'frozen'];
   if (!element && status.exposed) return ['破甲追击', 1.35, 'exposed'];
   if (element === 'ice' && status.wet) return ['冻结', 1.15, 'wet'];
@@ -908,13 +930,16 @@ function reactionFor(status, element) {
   return ['', 1];
 }
 
-const MARKS = { water: 'wet', wood: 'bind', metal: 'exposed', fire: 'burn' };
+const MARKS = { dark:'yin', light:'yang', water: 'wet', wood: 'bind', metal: 'exposed', fire: 'burn' };
 
 function strikeProfile(state, battle, target, skill, charge, split) {
   const player = state.player;
   const element = skill?.element;
   const status = readStatus(battle, target);
   const [reaction, bonus, consume] = reactionFor(status, skill ? element || 'neutral' : null);
+  const previous = battle.lastStrikes?.[(battle.targets || [battle.enemy]).indexOf(target)];
+  const chain = Boolean(skill && !skill.source && previous?.turn === battle.turn - 1 &&
+    previous.element !== element && previous.name !== skill.name);
   const affinity = rootSkillMultiplier(player, element);
   const counter = elementMult(element, target.element);
   const spread = skill && skillTarget(skill) === 'all' && split ? 0.7 : 1;
@@ -924,18 +949,19 @@ function strikeProfile(state, battle, target, skill, charge, split) {
     : attackOf(player, state);
   const defense = skill ? target.mDef ?? target.def : target.def;
   const pen = skill ? player.combat?.penMagic : player.combat?.penPhys;
-  let pathBonus = 1;
+  let pathBonus = skill ? domainBonus(battle,skill) : 1;
   if (battle.path === 'sword' && !skill && battle.swordIntent === 2) pathBonus = 1.75;
-  if (battle.path === 'mage' && skill && !skill.source && reaction) pathBonus = 1.25;
+  if (battle.path === 'mage' && skill && !skill.source && reaction) pathBonus *= 1.25;
   if (battle.path === 'rune' && skill?.source === 'scroll') pathBonus = 1.35;
-  if (battle.path === 'blood' && !skill?.source && battle.playerHp < battle.playerMaxHp * 0.4) pathBonus = 1.3;
+  if (battle.path === 'blood' && !skill?.source && battle.playerHp < battle.playerMaxHp * 0.4) pathBonus *= 1.3;
   const raw = (swing, level = 'success') => {
-    const hit = Math.round(damageThrough(base * bonus * pathBonus, defense, pen, target.realm, swing) * CHECK_DAMAGE[level]);
-    return charge ? Math.round(hit * charge.mult) : hit;
+    const hit = Math.round(damageThrough(base * bonus * pathBonus * (chain ? 1.1 : 1), defense, pen, target.realm, swing) * CHECK_DAMAGE[level]);
+    const detonation = reaction === '毒爆' ? Math.min(hit, (status.poison.value || 0) * status.poison.turns) : 0;
+    return (charge ? Math.round(hit * charge.mult) : hit) + detonation;
   };
   const added = { burn: 'burn', sunder: 'exposed', poison: 'poison' }[skill?.mechanic];
-  const mark = reaction === '冻结' ? 'frozen' : MARKS[element];
-  return { raw, reaction, consume, mark, added, affinity, counter };
+  const mark = reaction === '冻结' ? 'frozen' : reaction === '泥沼' ? 'bind' : MARKS[element];
+  return { raw, reaction, chain, consume, mark, added, affinity, counter };
 }
 
 function isRestoration(skill) {
@@ -943,13 +969,14 @@ function isRestoration(skill) {
 }
 
 export function previewStrike(state, battle, target, skill = null) {
+  if (skill?.name) skill = practicedSkill(state.player, skill.name, skill);
   if (isRestoration(skill)) {
-    const power = skill.active.power * skillGrowthMultiplier(battle.playerRealm);
+    const power = skill.active.power * skillGrowthMultiplier(battle.playerRealm) * domainBonus(battle,skill);
     const value = Math.max(1, Math.round(power * (skill.mechanic === 'cleanse' ? 0.7 : 1)));
     return { heal: Math.max(0, Math.min(value, battle.playerMaxHp - battle.playerHp)) };
   }
   if (skill && skillRole(skill) === 'support') {
-    return { shield: Math.max(1, Math.round(skill.active.power * skillGrowthMultiplier(battle.playerRealm))) };
+    return { shield: Math.max(1, Math.round(skill.active.power * skillGrowthMultiplier(battle.playerRealm) * domainBonus(battle,skill))) };
   }
   const profile = strikeProfile(state, battle, target, skill, battle.charge, livingTargets(battle).length > 1);
   const shield = readStatus(battle, target).shield;
@@ -957,7 +984,7 @@ export function previewStrike(state, battle, target, skill = null) {
     - (shield?.turns > 0 ? shield.value : 0)));
   const max = net(1.15);
   return {
-    min: net(0.85), max, counter: profile.counter,
+    min: net(0.85), max, counter: profile.counter, ...(profile.chain && max ? { chain:true } : {}),
     reaction: max ? profile.reaction : '', mark: max ? [...new Set([profile.mark, profile.added])].map(key => STATUS_LABELS[key]).filter(Boolean).join('、') || undefined : null
   };
 }
@@ -975,6 +1002,16 @@ function strike(state, battle, target, skill, charge, rng, check, events, spread
   const { reaction, consume, mark } = profile;
   const status = statusOf(battle, target);
   if (!dealt.damage) return { ...dealt, affinity: profile.affinity, counter: profile.counter };
+  if (skill && !skill.source) {
+    const index = (battle.targets || [battle.enemy]).indexOf(target);
+    battle.lastStrikes ||= {};
+    battle.lastStrikes[index] = { name:skill.name, element:skill.element, turn:battle.turn };
+    if (profile.chain) events.push({ kind:'good', reaction:'异属连携', text:target.name + '遭异属连携，伤害提升 10%。' });
+  }
+  if (profile.reaction === '阴阳逆转' && battle.playerStatus.poison) {
+    delete battle.playerStatus.poison;
+    events.push({ kind:'good', text:'阴阳逆转，体内余毒尽散。' });
+  }
   if (battle.path === 'sword' && !skill) {
     battle.swordIntent = (battle.swordIntent + 1) % 3;
     if (!battle.swordIntent) events.push({ kind: 'good', reaction: '剑意爆发', text: '剑意贯虹，此击威力提升七成五。' });
@@ -993,7 +1030,10 @@ function strike(state, battle, target, skill, charge, rng, check, events, spread
   }
   if (consume) delete status[consume];
   if (reaction) events.push({ kind: 'good', reaction, text: target.name + '触发「' + reaction + '」。' });
-  if (reaction === '风助火势') spread.push({ target, value: Math.max(1, Math.round(dealt.damage * 0.2)) });
+  if (reaction === '雷暴' && skillTarget(skill) === 'single') {
+    spread.push({ target, lightning:true, value:Math.max(1,Math.round(dealt.damage * 0.35)) });
+  }
+  if (reaction === '风助火势' || reaction === '焚藤') spread.push({ target, value: Math.max(1, Math.round(dealt.damage * 0.2)) });
   if (target.hp > 0) {
     for (const key of new Set([mark, profile.added].filter(Boolean))) {
       status[key] = key === 'burn' || key === 'poison'
@@ -1645,15 +1685,21 @@ function settleBattle(state, battle, choice) {
       : `你击败了${foeText}，得修为 ${totalExp}、灵石 ${totalStones}${
           dropName ? `、${dropName}×1` : ''
         }。`;
-    let masteryNote = '';
+    const practice = settlePractice(state, battle);
+    let masteryNote = practice.join('');
+    if (masteryNote) {
+      events.push(...practice);
+      addLog(state,'battle',masteryNote);
+    }
     if (battle.natalUsed && !battle.testMode && !battle.equalTurns) {
       const id = battle.natalUsed;
       const level = natalLevel(state, id);
       if (level < 10) {
         state.player.natalMastery = { ...state.player.natalMastery, [id]: level + 1 };
-        masteryNote = getItemDef(state, id).name + '温养至第 ' + (level + 1) + ' 层。';
-        events.push(masteryNote);
-        addLog(state, 'battle', masteryNote);
+        const natalNote = getItemDef(state, id).name + '温养至第 ' + (level + 1) + ' 层。';
+        masteryNote += natalNote;
+        events.push(natalNote);
+        addLog(state, 'battle', natalNote);
       }
     }
     addLog(state, 'battle', summary + (challenge ? '' : extra));

@@ -395,7 +395,7 @@ export function showChoices(
   if (!container) return null;
   const items = (Array.isArray(choices) ? choices : [])
     .filter((choice) => typeof choice === 'string' && choice.trim())
-    .slice(0, 4);
+    .slice(0, 5);
   if (!items.length && !onRegenerate) return null;
 
   const head = el(
@@ -444,7 +444,7 @@ export function showChoices(
             if (onChoice) onChoice(choice);
           }
         },
-        el('span', { class: 'choice-index' }, ['一', '二', '三', '四'][index] || '·'),
+        el('span', { class: 'choice-index' }, ['一', '二', '三', '四', '五'][index] || '·'),
         el('span', {}, choice)
       )
     );

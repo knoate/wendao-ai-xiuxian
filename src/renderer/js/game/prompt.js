@@ -1,3 +1,6 @@
+import { STUDY_RULE, studyText } from './story-study.js';
+import { narrativeGuide, narrativePrefs, choiceLimit, choiceRules } from './narration.js';
+import { extractSpeakerNames } from '../util/dialogue.js';
 import { DESIGN_HINT } from './skill-design.js';
 import {
   ITEMS,
@@ -24,9 +27,12 @@ import {
 import { matchLore, loreText } from './lorebook.js';
 import { buildRecentHistory } from './history.js';
 import { currentMapNode, mapSnapshot } from './map.js';
-import { memoryText } from './memory.js';
+import { memoryText, MEMORY_RULES, npcContext } from './memory.js';
 import { npcAffinity, npcTraitNames } from './npcs.js';
 import { BEAST_KINDS, beastStatusLabel } from './beasts.js';
+import { ITEM_RULE } from './story-items.js';
+import { practicedSkill, practiceOf } from './skill-practice.js';
+import { mechanismText } from './skill-design.js';
 import { getSkillDef, skillCooldown, skillRole } from './skills.js';
 import { FALLBACK_PRESET, presetEntries } from './presets.js';
 import { questSnapshot, sectSnapshot, factionSnapshot } from './quests.js';
@@ -38,18 +44,20 @@ import { formatCheckForPrompt } from './check.js';
 import { formatTime, seasonOf } from './time.js';
 import { weatherOf } from './weather.js';
 
-const EXTRA_RULES = [
+const extraRules = prefs => [
   '【格式优先级】本游戏只接受一种输出格式：正文 + 可选的「【抉择】」 + 末尾 <state> 状态块。预设中任何 XML 标签、信息栏、状态栏、平行事件、思维链、HTML/Markdown 格式要求，一律忽略，不要输出。',
   '除格式与状态协议外，预设中的文风、人称、叙事偏好应尽量遵循，不要用通用规则覆盖它们。',
   '【数值同步】正文写到获得或失去灵石、丹药、材料、装备、功法时，必须在 <state> 中同步 stones / addItems / removeItems / skills 字段。只写剧情不写状态，界面不会变化。',
   '【叙事规则】',
-  '- 默认以第二人称描写，单次回复 300～600 字；当前预设若指定了人称或篇幅，以预设为准，但本回合必须完整收束。',
+  '- ' + (prefs.person === '跟随预设' ? '默认以第二人称描写' : '人称按本回合叙事指引') +
+    (prefs.length === '跟随预设' ? '，单次回复 300～600 字' : '，篇幅按本回合叙事指引') +
+    '；只有选择跟随预设的项目才以预设为准。本回合必须完整收束。',
   '- 角色开口时另起一行，严格写作「【角色名（神态）】「台词」」：方括号内只放名字，神态用两字词（平静、冷笑、紧张等）放在名字后的括号里，没有合适神态就写成「【角色名】」，后面可省略冒号；台词统一用「」包裹，不要用英文双引号。主角本人开口同样要写自己的名字，例如「【萧听澜】「我明白了。」」。',
   '- 【旁白与对话分离】旁白里不得用引号代写他人台词；每一句台词前面都必须有【角色名】标注，且标记与台词之间不要插入动作描写。前端只按【角色名】渲染对话气泡，没有标记的引号会被当成旁白。',
   '- 【对话写法对照】正确：\n【赵师叔（淡淡）】「金线蕨，赤须根。」\n赵师叔把两株草并排搁在石板上。\n【萧听澜】「这两样混了，一炉药就废。」\n错误：赵师叔说：「金线蕨，赤须根。」（把说话人写在旁白里）；「金线蕨，赤须根。」（没有【角色名】）。\n每次输出前逐句自检：只要正文里出现「」，它的正前方必须有【角色名】，否则把那句改成不带引号的旁白。',
-  '- 不替玩家做关键决定；预设若允许适度扩写玩家的动作与对白，可照办，但不得代替玩家选择。',
+  '- 玩家代演权限按本回合叙事指引执行，不替玩家做关键决定。',
   '- 行动检定由系统自动完成：正文不要自行掷骰、不要虚构检定数值，也不要要求玩家去点检定；若本轮收到【行动检定】，必须严格按其成败叙事。',
-  '- 每回合结尾尽量用「【抉择】1. … 2. … 3. …」给出二至三个具体行动选项，推动剧情继续；确实无可行选项或预设另有要求时可省略。',
+  '- 需要行动选项时，在正文后另起一行写【抉择】，再用阿拉伯数字逐行编号；数量以本回合叙事指引为准。',
   '- 不使用现代词汇、Markdown 标题、代码块或表情符号。',
   '- 修为增量以「当前状态」中的单层需求为尺度：寻常修炼约半成至一成，机缘或苦修两至三成，单回合不超过该层需求的三成；同一小层通常需三至五个回合积累，不要连续回合晋层。'
 ].join('\n');
@@ -131,18 +139,13 @@ const PROFICIENCY_RULES = [
   '熟练度会影响实际玩法：炼丹/符箓更易额外成丹成符，炼器更易出高品阶，种植影响采药收获，灵膳影响丹药恢复，阵法影响突破成功率，御兽/傀儡影响斗法攻防。'
 ].join('\n');
 
-const MEMORY_RULES = [
-  '【长期记忆协议】重要事实应及时写入结构化记忆，避免被后续对话遗忘（无变化则省略）：',
-  '"memoryAdd":[{"kind":"event|promise|clue","text":"不超过80字的事实"}]',
-  '"memoryResolve":["已兑现的承诺或已揭晓的伏笔关键词"]',
-  'event 记录会长期影响剧情的大事；promise 记录对他人许下、尚未兑现的约定；clue 记录尚未揭晓的伏笔与疑点。每回合最多两条，不要重复已有记忆。'
-].join('\n');
+
 
 const SKILL_RULES = [
-  '【技能协议】主角通过传承、藏经阁研读玉简、师授指点、闭关顿悟，或反复练习并成功施展一门有名字的术法时，视为习得，必须在当回合授予；每回合最多一个，不得覆盖已有功法或技能。',
+  '【技能协议】主角通过传承、藏经阁研读玉简、师授指点、闭关顿悟，或反复练习并成功施展一门有名字的术法时，视为习得，必须在当回合授予；只有主角实际学成才授予，尝试、失败、仅得秘籍、他人施法均不授予，不得覆盖已有功法或技能。',
   '授予时在 <state> 中加入（无授予则省略）：',
   '"skillDefs":[{"kind":"active|passive|art","name":"不超过16字","element":"metal|fire|water|wood|thunder|ice|wind|earth|dark|light","desc":"一句描述"}]',
-  DESIGN_HINT,
+  DESIGN_HINT, STUDY_RULE,
   `主动技能可另加 "visual":"特效id" 指定专属像素演出（可选）：${skillVisualHint()}。未指定时按属性与名称自动匹配。`,
   '主动技能（kind=active）另加："cost":5-30,"power":8-40,"effect":{"preset":"burst|slash|bloom|beam|storm|shield","projectile":"orb|blade|bolt|none","color":"#RRGGBB"}；护体、增益类辅助技能 preset 用 shield。',
   '威力与消耗要匹配：cost 至少约为 power 的四成（如 power 20 至少 cost 8，power 35 至少 cost 14）；不要写低耗高威的术法，系统会把消耗抬到下限。',
@@ -153,7 +156,7 @@ const SKILL_RULES = [
   '被动加成要克制：单门被动最多两项、功法最多三项，不要五维全加；系统会按预算压缩超出部分，写得多反而每项都被削。',
   '功法与被动来自传承、闭关、顿悟、历练、体悟、血脉觉醒；有名字的攻击或辅助术法来自玉简、秘籍、师授、反复练习成功。',
   '不要用改一个字的方式重复授予已有功法（如已有「流云剑诀」就不再给「流云剑法」）；同类术法请写清新意与差异。',
-  '若正文已经明确写出术法名称并成功施展，不要只写旁白而漏掉 skillDefs；新授予会自动加入 skills，不要重复输出同名。'
+  '若正文已经明确写出主角新学的术法名称并成功施展，不要只写旁白而漏掉 skillDefs；新授予会自动加入 skills，不要重复输出同名。'
 ].join('\n');
 
 const CODEX_RULES = [
@@ -195,9 +198,9 @@ const QUEST_RULES = [
 const ITEM_RULES = [
   '【物品协议】物品分丹药符箓（consumable）、炼材（material）与法宝装备（equipment）。',
   '剧情中获得已有物品时，用 "addItems":[{"id":"物品id","qty":1}]；失去时用 "removeItems"。',
-  '若获得的是全新物品，须在同一 <state> 中先给出定义（每回合最多两件）：',
-  '"itemDefs":[{"id":"唯一标识","name":"不超过16字","kind":"consumable|material|equipment","desc":"一句描述","value":物品价值}]',
-  '丹药符箓另加 "effect":{"heal":1-200,"spirit":1-200,"breakthrough":1-30}；材料无需额外字段。',
+  '若获得的是全新物品，须在同一 <state> 中先给出定义（每回合最多十二件）：',
+  ITEM_RULE,
+  '恢复或突破丹药另加 "effect":{"heal":1-200,"spirit":1-200,"breakthrough":1-30}；材料无需额外字段。',
   '装备另加 "slot":"' +
     ITEM_SLOTS.join('|') +
     '"，可选 "quality":"common|fine|superior|exquisite"，以及 "bonus":{"atk":1-20,"def":1-20,"hp":5-200,"spirit":5-120,"agi":1-8}，至少一项。',
@@ -341,7 +344,10 @@ function availableItemIdList(state) {
 }
 
 function compactWorldPulse(state) {
-  const entries = Array.isArray(state.worldPulse) ? state.worldPulse.slice(-3) : [];
+  const history = Array.isArray(state.worldPulse) ? state.worldPulse : [];
+  const entries = history.slice(-3);
+  const local = history.slice(0, -3).reverse().find(e => e.location && e.location === state.location);
+  if (local && !entries.some(e => e.location === state.location)) entries.unshift(local);
   if (!entries.length) return '暂无';
   return entries
     .map((entry) => {
@@ -424,6 +430,7 @@ export function buildSnapshot(state) {
     `灵石：${player.stones}　声望：${player.reputation}`,
     `功法：${arts.join('、') || '无'}`,
     `百艺：${proficiencySnapshot(state)}`,
+    `参悟中：${studyText(state)}。门槛未满足不得写成学会，主角亲自研习时写明招式名、收获与是否入门。`,
     `主动技能：${actives.join('、') || '无'}`,
     `被动技能：${passives.join('、') || '无'}`,
     `物品：${inventory}`,
@@ -439,7 +446,7 @@ export function buildSnapshot(state) {
     `天候：${weatherOf(state).name}（${weatherOf(state).desc}）`,
     `人物：${npcs}`,
     `灵兽与傀儡：${beasts}`,
-    `世界动态：${compactWorldPulse(state)}`,
+    `世界动态：${compactWorldPulse(state)}（异地消息须经传闻、书信或见证人传达，不得让主角凭空知晓。）`,
     `因果：${(player.karma || []).join('；') || '无'}`,
     `任务：${questSnapshot(state)}`,
     `门派：${sectSnapshot(state)}`,
@@ -451,20 +458,30 @@ export function buildSnapshot(state) {
 /**
  * 仅生成行动选项的轻量请求：剧情与状态作上下文，格式固定，便于解析。
  */
-export function buildChoiceMessages({ state, story = '', prompt = '' } = {}) {
+export function buildChoiceMessages({ state, story = '', prompt = '', narration, previous = [] } = {}) {
+  if (!choiceLimit(narration)) return [];
+  const avoid = previous.filter(s=>typeof s === 'string').slice(0,5).map(s=>s.slice(0,40)).join('、');
+  const resources = state ? actionResources(state) : '';
   const custom = String(prompt || '').trim() || DEFAULT_CHOICE_PROMPT;
   const storyText = String(story || '').trim().slice(-1600);
   const snapshot = state ? buildSnapshot(state) : '';
   return [
     {
       role: 'system',
-      content: `${custom}\n\n【输出格式】只输出二至三个行动选项，每行一个，以「1. 」「2. 」「3. 」开头，每项不超过 20 字；不要输出解释、标题、【抉择】、状态块或其它内容。`
+      content: `${custom}\n${choiceRules(narration)}\n\n【输出格式】只输出行动选项，每行一个，以「1. 」「2. 」等顺序编号，每项不超过 20 字；不要输出解释、标题、【抉择】、状态块或其它内容。`
     },
     {
       role: 'user',
-      content: `【当前状态】\n${snapshot.slice(0, 1800)}\n\n【最近剧情】\n${storyText || '（无）'}`
+      content: `【当前状态】\n${snapshot.slice(0, 1800)}\n${resources}\n${avoid ? '换个思路，避免重复上组选项：' + avoid : ''}\n【最近剧情】\n${storyText || '（无）'}`
     }
   ];
+}
+
+function actionResources(state) {
+  const skills = (state.player.skills || []).filter(name=>getSkillDef(state,name)?.active);
+  const carried = compactInventory(state).slice(0,220);
+  return '可选行动依据：已习主动术法 ' + (skills.slice(0,12).join('、') || '无') +
+    '；随身物品 ' + carried + '。有合适资源时可给出一种对应行动，不必强行使用。';
 }
 
 function applyMacros(text, { state }) {
@@ -486,10 +503,13 @@ export function buildMessages({
   userInput,
   historyLimit = 10,
   choicePrompt = '',
+  narration,
   check = null,
   narrativeOnly = false
 }) {
   const activePreset = preset || FALLBACK_PRESET;
+  const prefs = narrativePrefs(narration);
+  const optionsEnabled = choiceLimit(prefs) > 0;
   const recentText = state.history.slice(-4).map((message) => message.content).join('\n');
   const loreMatches = matchLore(loreEntries, `${recentText}\n${userInput}`, { budget: 1500 });
   const skills = state.player.skills || [];
@@ -498,12 +518,18 @@ export function buildMessages({
   const actives = skills.filter((name) => ['attack', 'support'].includes(roleOf(name)));
   const passives = skills.filter((name) => roleOf(name) === 'passive');
 
+  // 内置模板旧版自带固定人称、代演和选项要求。定制条目原样保留。
+  const presetContent = content => {
+    if (content !== FALLBACK_PRESET.prompts.sys) return content;
+    const style = prefs.style === '跟随预设' ? '用凝练克制的古典仙侠白话，重意境与细节。' : '';
+    return '你是《问道》的叙事者。' + style + '每回合推进一小段情节，避免现代词汇与网络用语。';
+  };
   const entries = presetEntries(activePreset)
     .filter((entry) => entry.enabled)
     .map((entry) => ({
       role: entry.role,
       position: entry.position === 'post' ? 'post' : 'pre',
-      content: applyMacros(entry.content, { state }).trim()
+      content: applyMacros(presetContent(entry.content), { state }).trim()
     }))
     .filter((message) => message.content);
   const toMessage = ({ position, ...message }) => message;
@@ -511,27 +537,22 @@ export function buildMessages({
   const postEntries = entries.filter((entry) => entry.position === 'post').map(toMessage);
 
   const rulesParts = [
-    EXTRA_RULES,
-    `【状态格式】\n${activePreset.prompts?.formatGuide || FALLBACK_PRESET.prompts.formatGuide}`,
-    MAP_RULES,
-    TIME_RULES,
-    PLAYER_STATE_RULES,
-    LIFE_PATH_RULES,
+    extraRules(prefs),
+    ...(narrativeOnly ? [] : [
+      `【状态格式】\n${activePreset.prompts?.formatGuide || FALLBACK_PRESET.prompts.formatGuide}`,
+      MAP_RULES, TIME_RULES, PLAYER_STATE_RULES, LIFE_PATH_RULES,
+      NPC_RULES, BEAST_RULES, PROFICIENCY_RULES, MEMORY_RULES,
+      SKILL_RULES, CODEX_RULES, ITEM_RULES
+    ]),
     WORLD_PULSE_RULES,
-    NPC_RULES,
-    BEAST_RULES,
-    PROFICIENCY_RULES,
-    MEMORY_RULES,
-    SKILL_RULES,
-    CODEX_RULES,
     ILLUSTRATION_RULES,
-    ITEM_RULES,
-    ...(String(choicePrompt || '').trim()
+    ...(optionsEnabled && String(choicePrompt || '').trim()
       ? [`【行动选项偏好】${String(choicePrompt).trim()}`]
       : []),
-    BATTLE_RULES,
-    QUEST_RULES,
-    `【可用物品 id】${availableItemIdList(state)}`,
+    narrativeOnly
+      ? '【战斗协议】不可避免的交手或玩家明确开战时，写明敌方原名，停在出手前，末尾独占一行写 [[交手]]。禁止预写交锋、结果、奖励或选项。口角、威慑、点到为止或历练寻敌不触发。'
+      : BATTLE_RULES,
+    ...(narrativeOnly ? [] : [QUEST_RULES, `【可用物品 id】${availableItemIdList(state)}`]),
     `【功法】${
       arts
         .map((name) => {
@@ -544,11 +565,11 @@ export function buildMessages({
     `【主动技能】${
       actives
         .map((name) => {
-          const def = getSkillDef(state, name);
+          const def = practicedSkill(state.player, name, getSkillDef(state, name));
           const role = skillRole(def) === 'support' ? '辅助' : '攻击';
           const cost = def?.active ? `，耗灵 ${def.active.cost}，威力 ${def.active.power}` : '';
           const cooldown = def?.active ? `，冷却 ${skillCooldown(def)} 回合` : '';
-          return `${name}（${role}${cost}${cooldown}${def?.desc ? `，${def.desc}` : ''}）`;
+          return `${name}（${role}，${practiceOf(state.player,name).title}${cost}${cooldown}${def?.mechanic ? "，可能触发：" + mechanismText(def) : ""}${def?.desc ? `，${def.desc}` : ''}）`;
         })
         .join('；') || '尚无'
     }`,
@@ -574,7 +595,10 @@ export function buildMessages({
     messages.push({ role: 'system', content: `【前情提要】${state.summary}` });
   }
 
-  const memory = memoryText(state);
+  const recent = recentText;
+  const memory = memoryText(state,{input:userInput || '',recent});
+  const people = npcContext(state,userInput || '',recent);
+  if (people) messages.push({role:'system',content:people});
   if (memory) messages.push({ role: 'system', content: memory });
 
   messages.push(...buildRecentHistory(state, historyLimit));
@@ -585,7 +609,7 @@ export function buildMessages({
       content: `【斗法结算锚点】上一场斗法已由系统判定并写入剧情：${String(lastHistory.battleReport?.facts || lastHistory.content).slice(
         0,
         260
-      )}。本回合必须以此为准：不得改写胜负，不得重复发放战利品或再扣损失，不得把已认主的灵兽当作敌人，不得将落败等同于死亡，不得让已消耗的气血、灵力、丹药或已失去的物品复原，也不得凭空出现未获得的战利品；若对手仍存活或又有敌人赶到，必须重新输出 encounter 交给系统结算。`
+      )}。本回合必须以此为准：不得改写胜负，不得重复发放战利品或再扣损失，不得把已认主的灵兽当作敌人，不得将落败等同于死亡，不得让已消耗的气血、灵力、丹药或已失去的物品复原，也不得凭空出现未获得的战利品；若对手仍存活或又有敌人赶到，必须重新按战斗协议交给系统结算。`
     });
   }
   messages.push({
@@ -623,8 +647,17 @@ export function buildMessages({
   messages.push({
     role: 'system',
     content:
-      '【物品同步提醒】本回合正文若清点、列出或获得多件物品（灵石、丹药、玉简、法器、灵草等），必须在 <state> 中逐件写入 addItems / itemDefs，不能只写其中一部分；漏写会导致储物袋不更新。'
+      '【物品同步提醒】本回合正文若实际获得多件物品（灵石、丹药、玉简、法器、灵草等），必须在 <state> 中逐件写入 addItems / itemDefs，不能只写其中一部分；漏写会导致储物袋不更新。'
   });
+  const recentStory = state.history.filter(m => m.role === 'assistant').at(-1);
+  const speakers = extractSpeakerNames(String(recentStory?.content || '').slice(-1400))
+    .map(s=>s.name).filter(n=>n !== state.name).slice(-4);
+  const guide = [
+    narrativeGuide(state, userInput, prefs),
+    speakers.length ? '上段发言者：' + speakers.join('、') + '。仅供承接称谓，是否在场以上文为准。' : '',
+    optionsEnabled ? '选项可结合前述主角当前的术法和物品，勿拿世界设定中的宝物当作已有物品。' : ''
+  ].filter(Boolean).join('\n');
+  messages.push({role:'system',content:guide});
   if (check) {
     messages.push({ role: 'system', content: formatCheckForPrompt(check) });
   }
@@ -642,7 +675,7 @@ export function buildMessages({
 
 const NARRATIVE_ONLY_RULE =
   '【本回合只写正文】不要输出 <state>、JSON、状态栏或任何数值结算；角色演化、地图更新与物品变化由系统在正文之后分别调用模型结算。' +
-  '正文仍须严格遵循「当前状态」中的境界、修为、气血、灵石、物品与身份，不得写出与之冲突的内容；结尾可给【抉择】。';
+  '正文仍须严格遵循「当前状态」中的境界、修为、气血、灵石、物品与身份，不得写出与之冲突的内容；结尾是否提供【抉择】遵循本回合叙事指引。';
 
 /** 分阶段模式下，把提示词里所有要求输出状态块的内容剥掉，只保留叙事约束。 */
 export function toNarrativeOnlyMessages(messages) {

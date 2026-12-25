@@ -1,3 +1,5 @@
+import { applyStudy } from './story-study.js';
+import { boundItem, pillFactor, takePill } from './story-items.js';
 import {
   REALMS,
   ROOTS,
@@ -470,6 +472,11 @@ export function ensureStateDefaults(state) {
     player.combatDebuff && typeof player.combatDebuff === 'object' ? player.combatDebuff : {};
   ensureCombat(player);
   player.proficiency = normalizeProficiency(player.proficiency);
+  if (player.skillStudy) {
+    player.skillStudy = Object.fromEntries(Object.entries(player.skillStudy)
+      .filter(([name,row])=>row && row.name===name && typeof row.progress==='number' &&
+        (!row.parents || Array.isArray(row.parents)) && !player.skills?.includes?.(name)));
+  }
   player.skills = Array.isArray(player.skills) ? player.skills.filter((name) => typeof name === 'string') : [];
   player.traits = Array.isArray(player.traits)
     ? player.traits.filter((id) => typeof id === 'string')
@@ -545,7 +552,7 @@ export function ensureStateDefaults(state) {
       const choices = Array.isArray(message.choices)
         ? message.choices
             .filter((choice) => typeof choice === 'string' && choice.trim())
-            .slice(0, 4)
+            .slice(0, 5)
             .map((choice) => choice.trim().slice(0, 60))
         : [];
       delete next.choices;
@@ -888,9 +895,7 @@ export function ensureStateDefaults(state) {
     for (let index = 0; index < state.history.length && added < 3; index += 1) {
       const message = state.history[index];
       if (message.role !== 'assistant') continue;
-      const previous = state.history[index - 1];
-      const context = `${previous?.role === 'user' ? previous.content : ''}\n${message.content}`;
-      for (const name of extractLearnedSkills(context)) {
+      for (const name of extractLearnedSkills(message.content,state.name)) {
         if (added >= 3) break;
         if (state.player.skills.includes(name)) continue;
         if (SKILLS[name]) {
@@ -899,7 +904,7 @@ export function ensureStateDefaults(state) {
           continue;
         }
         if (state.customSkills[name]) continue;
-        if (Object.keys(state.customSkills).length >= 20) break;
+        if (Object.keys(state.customSkills).length >= 120) break;
         const def = defaultSkillDefFromName(name, '剧情中研习有得，已能勉强施展。');
         if (!def) continue;
         state.customSkills[name] = def;
@@ -1471,6 +1476,7 @@ export function advanceTime(state, days, { onRoad = false } = {}) {
   const events = [];
   const player = state.player;
   const roll = addDays(state.time, totalDays);
+  if (state.player.pillToxicity) state.player.pillToxicity = Math.max(0,state.player.pillToxicity - totalDays*5);
   for (const weather of advanceWeather(state, totalDays)) {
     addLog(state, 'world', `天色转${weather.name}。${weather.desc}`);
     events.push(`天气转${weather.name}`);
@@ -1526,6 +1532,22 @@ export function advanceHours(state, hours) {
   return advanceTime(state, days);
 }
 
+export function herbYield(def) {
+  if (def?.subtype !== 'herb' || def.kind !== 'material') return 0;
+  return 1 + [100, 500, 1000].filter(years => def.years >= years).length;
+}
+
+// 由玩家主动炮制，避免普通丹方自动消耗珍稀药材。
+export function processHerb(state,id) {
+  const def = getItemDef(state,id);
+  const qty = herbYield(def);
+  if (!qty || !removeItem(state,id,1)) return {ok:false,message:'没有可炮制的灵草。'};
+  addItem(state,'spirit_herb',qty);
+  const message = '炮制' + def.name + '一株，折合凝露草×' + qty + '，可用于炼制。';
+  addLog(state,'story',message);
+  return {ok:true,message};
+}
+
 export function useItem(state, id) {
   const def = getItemDef(state, id);
   if (!def) return { ok: false, message: '此物来历不明，无法使用。' };
@@ -1538,20 +1560,21 @@ export function useItem(state, id) {
     return { ok: false, message: `${def.name}需先装备，方可发挥效用。` };
   }
   const heal = Number(def.effect?.heal ?? (def.type === 'heal' ? def.value : 0));
-  if (heal > 0) {
-    const before = state.player.hp;
-    const amount = Math.max(1, Math.round(heal * healingMultiplier(state)));
-    state.player.hp = Math.min(maxHp(state.player, state), state.player.hp + amount);
-    removeItem(state, id, 1);
-    return { ok: true, message: `服下${def.name}，气血恢复 ${state.player.hp - before} 点。` };
-  }
   const spirit = Number(def.effect?.spirit ?? (def.type === 'spirit' ? def.value : 0));
-  if (spirit > 0) {
-    const before = state.player.spirit;
-    const amount = Math.max(1, Math.round(spirit * healingMultiplier(state)));
-    state.player.spirit = Math.min(maxSpirit(state.player, state), state.player.spirit + amount);
-    removeItem(state, id, 1);
-    return { ok: true, message: `服下${def.name}，灵力恢复 ${state.player.spirit - before} 点。` };
+  if (heal > 0 || spirit > 0) {
+    const p = state.player;
+    const rate = healingMultiplier(state) * (def.toxicity ? pillFactor(p) : 1);
+    const gains = [];
+    for (const [key,base,limit,label] of [['hp',heal,maxHp(p,state),'气血'],['spirit',spirit,maxSpirit(p,state),'灵力']]) {
+      if (!(base > 0) || p[key] >= limit) continue;
+      const gain = Math.min(limit-p[key], Math.max(1,Math.round(base*rate)));
+      p[key] += gain;
+      gains.push(label + '恢复 ' + gain + ' 点');
+    }
+    if (!gains.length) return {ok:false,message:'无需服用，药物已保留。'};
+    removeItem(state,id,1);
+    takePill(p,def);
+    return {ok:true,message:'服下' + def.name + '，' + gains.join('，') + (def.toxicity ? '，丹毒升至 ' + p.pillToxicity : '') + '。'};
   }
   if (def.type === 'sell') {
     removeItem(state, id, 1);
@@ -1654,6 +1677,7 @@ export function unequipItem(state, slot) {
 export function addSkill(state, name) {
   if (!name || state.player.skills.includes(name)) return false;
   state.player.skills.push(name);
+  if (state.player.skillStudy) delete state.player.skillStudy[name];
   return true;
 }
 
@@ -2211,8 +2235,9 @@ export function applyStateDelta(state, delta) {
     if (diff !== 0) changes.push(`灵力 ${signed(diff)}`);
   }
   if (Number.isFinite(delta.stones) && delta.stones !== 0) {
-    player.stones = Math.max(0, player.stones + Math.round(delta.stones));
-    changes.push(`灵石 ${signed(delta.stones)}`);
+    const actual = Math.max(-player.stones, Math.round(delta.stones));
+    player.stones += actual;
+    if (actual) changes.push('灵石 ' + signed(actual));
   }
   if (Number.isFinite(delta.reputation) && delta.reputation !== 0) {
     player.reputation = clampInt(player.reputation + delta.reputation, -999, 999);
@@ -2222,7 +2247,7 @@ export function applyStateDelta(state, delta) {
     const cap = Math.max(1, Math.round(stageNeed(player) * 0.3));
     events.push(...gainExp(state, Math.min(Math.round(delta.exp), cap)));
   }
-  if (Number.isFinite(delta.age) && delta.age > 0) {
+  if (Number.isFinite(delta.age) && delta.age > 0 && !(delta.timeAdvance > 0 || delta.timeHours > 0)) {
     player.age += clampInt(delta.age, 0, 10);
     changes.push(`年岁 ${signed(delta.age)}`);
   }
@@ -2253,13 +2278,19 @@ export function applyStateDelta(state, delta) {
       aliasedIds.set(def.id, known);
       continue;
     }
-    if (Object.keys(state.customItems).length >= 80) break;
-    state.customItems[def.id] = def;
+    if (Object.keys(state.customItems).length >= 400) {
+      events.push('物品图鉴已满，无法记录「' + def.name + '」。');
+      continue;
+    }
+    state.customItems[def.id] = boundItem(def,state);
     idByName.set(def.name, def.id);
     changes.push(`识得「${def.name}」`);
   }
   for (const item of delta.addItems || []) {
     const id = aliasedIds.get(item.id) || item.id;
+    if (!getItemDef(state,id)) continue;
+    const def = state.customItems?.[id];
+    if (def && !def.acquired) def.acquired = {turn:state.turn,location:delta.mapMove || state.location};
     addItem(state, id, item.qty || 1);
     changes.push(`获得${getItemDef(state, id)?.name || id}×${item.qty || 1}`);
     recordCodexItem(state, id, state.turn);
@@ -2269,39 +2300,49 @@ export function applyStateDelta(state, delta) {
     changes.push(...result.changes);
   }
   for (const item of delta.removeItems || []) {
-    if (removeItem(state, item.id, item.qty || 1)) {
-      changes.push(`失去${getItemDef(state, item.id)?.name || item.id}×${item.qty || 1}`);
-    }
+    const id = aliasedIds.get(item.id) || item.id;
+    if (removeItem(state, id, item.qty || 1)) {
+      const consumed = (delta.pillsTaken || []).filter(p => p.id === id).reduce((n,p)=> n+p.qty,0);
+      if (consumed) takePill(player,getItemDef(state,id),Math.min(item.qty,consumed));
+      changes.push(`失去${getItemDef(state, id)?.name || id}×${item.qty || 1}`);
+    } else events.push("库存不足，未扣除" + (getItemDef(state,id)?.name || id));
   }
   if (state.flags?.autoEquip && Array.isArray(delta.addItems) && delta.addItems.length) {
     const auto = autoEquipBest(state);
     if (auto.ok) changes.push(...auto.messages);
   }
-  const definedNames = new Set((delta.skillDefs || []).map((def) => def?.name).filter(Boolean));
+  applyStudy(state,delta,changes);
   for (const name of delta.skills || []) {
+    if (delta.skillDefs?.some(def => def.name === name)) continue;
     state.customSkills = state.customSkills || {};
     if (
       !SKILLS[name] &&
       !state.customSkills[name] &&
-      Object.keys(state.customSkills).length < 20
+      Object.keys(state.customSkills).length < 120
     ) {
       const def = defaultSkillDefFromName(name, '剧情中习得的术法。');
       if (def) state.customSkills[name] = def;
     }
+    if (!SKILLS[name] && !state.customSkills[name]) {
+      events.push('未能建立技能「' + name + '」，请检查名称或技能容量。');
+      continue;
+    }
     if (addSkill(state, name)) {
       changes.push(`习得「${SKILLS[name]?.name || name}」`);
-      if (!definedNames.has(name)) {
-        recordSkillHistory(state, 'learn', name, SKILLS[name] || state.customSkills[name] || null);
-      }
+      recordSkillHistory(state, 'learn', name, SKILLS[name] || state.customSkills[name] || null);
     }
   }
   for (const def of delta.skillDefs || []) {
     if (!def?.name) continue;
     const before = state.customSkills[def.name] || null;
     const isNew = !before;
-    if (isNew && Object.keys(state.customSkills).length >= 20) continue;
+    if (isNew && Object.keys(state.customSkills).length >= 120) {
+      events.push('技能库已满，无法记录「' + def.name + '」。');
+      continue;
+    }
     const wasKnown = state.player.skills.includes(def.name);
-    state.customSkills[def.name] = def;
+    state.customSkills[def.name] = before?.lineage && def.active
+      ? { ...def, lineage:before.lineage } : def;
     if (addSkill(state, def.name)) {
       const label = def.category === 'art' ? '功法' : def.active ? '技能' : '被动技能';
       changes.push(`习得${label}「${def.name}」`);
@@ -2339,15 +2380,19 @@ export function applyStateDelta(state, delta) {
       if (gained) changes.push(`百艺·${gained.name} ${signed(gained.gained)}`);
     }
   }
-  for (const entry of delta.memoryAdd || []) {
-    const record = addMemory(state, entry);
-    if (!record) continue;
-    const label = record.kind === 'event' ? '记下' : record.kind === 'promise' ? '记下承诺' : '记下伏笔';
-    changes.push(`${label}「${record.text.slice(0, 18)}」`);
-  }
   for (const keyword of delta.memoryResolve || []) {
     const removed = resolveMemory(state, keyword);
     if (removed.length) changes.push(`了却「${removed[0].slice(0, 18)}」`);
+  }
+  for (const entry of delta.memoryAdd || []) {
+    // 只有正文有此人且已收录时，才采纳模型明确给出的知情标记。
+    const story = state.history?.at(-1);
+    const witnesses = Array.isArray(entry?.witnesses) ? entry.witnesses.filter(name =>
+      story?.role === 'assistant' && story.content?.includes(name) && state.npcs.some(n=>n.name === name)) : [];
+    const record = addMemory(state, { ...entry, witnesses });
+    if (!record) continue;
+    const label = record.kind === 'event' ? '记下' : record.kind === 'promise' ? '记下承诺' : '记下伏笔';
+    changes.push(`${label}「${record.text.slice(0, 18)}」`);
   }
   if (Array.isArray(delta.karma) && delta.karma.length) {
     state.player.karma = Array.isArray(state.player.karma) ? state.player.karma : [];
@@ -2389,8 +2434,7 @@ export function applyStateDelta(state, delta) {
   }
   if (Number.isFinite(delta.timeAdvance) && delta.timeAdvance > 0) {
     events.push(...advanceTime(state, delta.timeAdvance));
-  }
-  if (Number.isFinite(delta.timeHours) && delta.timeHours > 0) {
+  } else if (Number.isFinite(delta.timeHours) && delta.timeHours > 0) {
     events.push(...advanceHours(state, delta.timeHours));
   }
   if (Array.isArray(delta.mapAdd)) {

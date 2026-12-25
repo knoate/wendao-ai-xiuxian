@@ -1,5 +1,6 @@
+import { studyBlock } from './story-study.js';
 import { addItem, addLog, removeItem, touch } from './state.js';
-import { getItemDef } from './stats.js';
+import { getItemDef, SKILLS } from './stats.js';
 import { learnNpcSkill } from './skills.js';
 
 function hashText(text) {
@@ -48,8 +49,15 @@ export function studyManual(state, itemId) {
   if (!def || def.kind !== 'manual' || !def.skill) {
     return { ok: false, message: '这并非可研习的功法残篇。' };
   }
-  const result = learnNpcSkill(state, def.skill, '残篇');
+  const name = def.skill.name;
+  const pending = state.player.skillStudy?.[name];
+  const block = pending && studyBlock(state,pending);
+  if (block) return {ok:false,message:'研习条件未满足：' + block};
+  const builtIn = SKILLS[name] && !state.player.skills.includes(name);
+  if (builtIn) state.player.skills.push(name);
+  const result = builtIn ? {ok:true,name} : learnNpcSkill(state, def.skill, '残篇');
   if (!result.ok) return result;
+  if (pending) delete state.player.skillStudy[name];
   removeItem(state, itemId, 1);
   addLog(state, 'story', `你研习「${def.name}」，习得「${result.name}」。`);
   touch(state);

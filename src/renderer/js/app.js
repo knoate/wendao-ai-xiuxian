@@ -1,3 +1,4 @@
+import { choiceLimit, cleanChoices, lengthRange } from './game/narration.js';
 import { $, $$, el, clear } from './util/dom.js';
 import { battleReport, followUps, storyMessages, requestBattleStory, storyStillCurrent } from './game/battle-story.js';
 import { uid } from './util/id.js';
@@ -88,7 +89,7 @@ import {
   needsResourceSupplement
 } from './game/protocol.js';
 import { detectStateIssues, hasTimePassage } from './game/state-check.js';
-import { extractLearnedSkills } from './game/skills.js';
+import { reconcileStory } from './game/story-sync.js';
 import {
   ensurePlanCount,
   extractIllustrationPlans,
@@ -142,7 +143,7 @@ import {
   restoreTurn,
   clearTurnStack
 } from './game/snapshots.js';
-import { forgetMemory } from './game/memory.js';
+import { forgetMemory, toggleMemoryPin, resolveMemory, PIN_LIMIT } from './game/memory.js';
 import { attemptBreakthrough, breakthroughInfo } from './game/breakthrough.js';
 import { normalizePreset, pickPreset, resolvePresetId } from './game/presets.js';
 import { buildScenePrompt, shouldAutoIllustrate } from './game/scene.js';
@@ -289,7 +290,7 @@ function bindEvents() {
     } else if (key === 'j') {
       event.preventDefault();
       switchRightTab('log');
-    } else if (['1', '2', '3', '4'].includes(key)) {
+    } else if (['1', '2', '3', '4', '5'].includes(key)) {
       if (chooseVisibleOption(Number(key) - 1)) event.preventDefault();
     }
   });
@@ -375,7 +376,13 @@ async function onPresetChanged(activeId) {
 function openSettingsDialog() {
   openSettings({
     onSaved: (next) => {
+      const oldLimit = choiceLimit(settings?.gen?.narration);
       settings = next;
+      const last = getState()?.history?.at(-1);
+      if (!busy && oldLimit !== choiceLimit(next?.gen?.narration) && last?.role === 'assistant' &&
+          !getState().flags?.dead && !getState().flags?.ascended) {
+        presentChoices(last.choices || extractChoices(last.content).choices, true);
+      }
       applyReadingSettings(next?.reading);
       renderComposerHint();
     }
@@ -486,6 +493,19 @@ function openBeastDetailDialog(beast) {
       saveNow(state).catch((error) => toast(`存档失败：${error.message}`, 'error'));
     }
   });
+}
+
+async function changeMemory(state, key, id, entry = null) {
+  if (busy || rewinding) return toast('请等本轮推演结束。','warn');
+  if (entry) {
+    const ok = await confirmDialog({title:'了结旧事',message:'将「' + entry.text + '」记为已了结并移入旧卷？此操作不会改变任务和奖励。',okText:'移入旧卷'});
+    if (!ok || state !== getState() || busy || rewinding || !resolveMemory(state,id).length) return;
+  } else if (!toggleMemoryPin(state,key,id)) {
+    return toast('至多铭记 ' + PIN_LIMIT + ' 条，请先取消一条。','warn');
+  }
+  touch(state);
+  renderAll();
+  saveNow(state).catch(error=>toast('存档失败：' + error.message,'error'));
 }
 
 function forgetMemoryEntry(key, id) {
@@ -611,11 +631,17 @@ function renderNarrativeFromState() {
 
   if (state.flags?.dead) appendSystem(state.flags.deathType === 'battle' ? '你已在斗法中陨落，请开启新游戏。' : '寿元已尽，你的意识沉入无边黑暗……请开启新游戏。', 'error');
   else if (state.flags?.ascended) appendSystem('天门洞开，你已渡劫飞升，此界故事告一段落。', 'info');
-  else showChoices(lastChoices, choiceHandlers());
+  else presentChoices(lastChoices);
 }
 
 function handleChoice(choice) {
   sendAction(choice);
+}
+
+function presentChoices(values, keepPosition = false) {
+  const prefs = settings?.gen?.narration;
+  if (!choiceLimit(prefs)) return clearChoices();
+  return showChoices(cleanChoices(values,prefs,getState()), { ...choiceHandlers(), keepPosition });
 }
 
 function choiceHandlers() {
@@ -632,6 +658,7 @@ async function requestChoices(state, story) {
   } catch (error) {
     return { choices: [], error: `设置读取失败：${error.message}` };
   }
+  if (!choiceLimit(settings.gen?.narration)) return { choices: [], error: '' };
   if (!settings.hasKey) {
     return { choices: [], error: '尚未配置 API Key，无法生成行动选项' };
   }
@@ -641,6 +668,8 @@ async function requestChoices(state, story) {
       buildChoiceMessages({
         state,
         story,
+        narration: settings.gen?.narration,
+        previous: state.history.at(-1)?.choices || [],
         prompt: settings?.gen?.choicePrompt || ''
       }),
       {
@@ -651,7 +680,7 @@ async function requestChoices(state, story) {
     if (!result.ok) {
       return { choices: [], error: result.error || '生成行动选项失败' };
     }
-    const choices = parseChoiceList(result.text || '');
+    const choices = cleanChoices(parseChoiceList(result.text || ''), settings.gen?.narration, state);
     return {
       choices,
       error: choices.length ? '' : '模型未返回有效的行动选项'
@@ -665,7 +694,7 @@ async function requestChoices(state, story) {
  * 剧情回复后主模型没有给出可用选项时，自动补一次选项生成。
  */
 async function autoGenerateChoices(state, message, story, turn) {
-  showChoices([], choiceHandlers());
+  presentChoices([]);
   setChoicesBusy(true);
   const { choices, error } = await requestChoices(state, story);
   if (getState() !== state || state.turn !== turn || state.history.at(-1) !== message) return;
@@ -680,7 +709,7 @@ async function autoGenerateChoices(state, message, story, turn) {
   }
   message.choices = choices;
   touch(state);
-  showChoices(choices, choiceHandlers());
+  presentChoices(choices);
   try {
     await saveNow(state);
   } catch (saveError) {
@@ -716,7 +745,7 @@ async function regenerateChoices() {
   lastAssistant.choices = choices;
   touch(state);
   if (state.history.filter((message) => message.role === 'assistant').pop() === lastAssistant) {
-    showChoices(choices, choiceHandlers());
+    presentChoices(choices);
   }
   try {
     await saveNow(state);
@@ -873,16 +902,20 @@ async function callEvolutionStage(stage, ctx, tracker) {
     if (result?.aborted) break;
     if (result?.ok) {
       const parsed = parseEvolutionDelta(stage.key, result.text, {
-        customItems: ctx.state.customItems
+        customItems: ctx.state.customItems, battlePending: ctx.battlePending
       });
       if (!parsed.errors.length) {
-        const applied = applyStateDelta(ctx.state, parsed.delta);
-        tracker.finish(stage.key, {
-          ms: Date.now() - startedAt,
-          response: parsed.raw,
-          changes: applied.changes
-        });
-        return applied;
+        return () => {
+          const notes = reconcileStory(parsed.delta,ctx,stage.key);
+          for (const note of [...(parsed.warnings || []),...notes]) addLog(ctx.state,'system',note);
+          const applied = applyStateDelta(ctx.state, parsed.delta);
+          Object.assign(ctx.delta, parsed.delta);
+          if (stage.key === 'map') ctx.mapReady = true;
+          tracker.finish(stage.key, {
+            ms: Date.now() - startedAt, response: parsed.raw, changes: applied.changes
+          });
+          return applied;
+        };
       }
       result = { ok: false, error: '演化结果不是有效 JSON' };
     }
@@ -917,8 +950,10 @@ async function retryEvolutionStage(stage, ctx, tracker) {
   busy = true;
   updateComposerState();
   try {
-    const applied = await callEvolutionStage(stage, ctx, tracker);
+    const commit = await callEvolutionStage(stage, ctx, tracker);
+    const applied = commit?.();
     if (applied) {
+      if (stage.key === 'map') settleStoryTime(ctx);
       for (const eventText of applied.events) addLog(current, 'story', eventText);
       toast(`${stage.label}已更新`, 'success');
     }
@@ -939,12 +974,26 @@ async function runEvolutionStages(ctx, tracker) {
   );
   const events = [];
   const changes = [];
-  for (const applied of results) {
-    if (!applied) continue;
+  // 请求并行，按角色、地图、物品顺序写入，获得地点与境界不受网络响应先后影响。
+  for (const commit of results) {
+    if (!commit) continue;
+    const applied = commit();
     events.push(...applied.events);
     changes.push(...applied.changes);
   }
   return { events, changes };
+}
+
+function settleStoryTime({ state, since, narrative, delta, encounter }) {
+  if (state.flags?.dead || state.flags?.ascended) return;
+  if (!(delta.timeAdvance > 0 || delta.timeHours > 0) && !hasTimePassage(narrative)) {
+    for (const event of advanceHours(state, 1)) addLog(state, 'story', event);
+  }
+  if (state.flags?.dead || state.flags?.ascended) return;
+  const reserved = [encounter, ...(encounter?.enemies || []), ...(delta.npcs || [])].map(n => n?.name);
+  for (const pulse of advanceWorldPulse(state, { since, reserved })) {
+    addLog(state, 'world', pulse.text, { pulseKind: pulse.kind, location: pulse.location });
+  }
 }
 
 async function sendAction(rawText, { extraInstruction = '' } = {}) {
@@ -990,6 +1039,7 @@ async function sendAction(rawText, { extraInstruction = '' } = {}) {
     userInput: text,
     choicePrompt: settings?.gen?.choicePrompt || '',
     check,
+    narration: settings.gen?.narration,
     narrativeOnly: staged
   });
   if (extraInstruction) {
@@ -1008,6 +1058,7 @@ async function sendAction(rawText, { extraInstruction = '' } = {}) {
   if (check) appendSystem(`【行动检定】${check.text}`, check.success ? 'good' : 'warn');
   $('#action-input').value = '';
   startStream();
+  const previousBattle = state.history?.at(-1)?.battleReport;
   pushHistory(state, 'user', text);
   state.turn += 1;
   addLog(state, 'action', `第 ${state.turn} 回合：${text}`);
@@ -1021,7 +1072,7 @@ async function sendAction(rawText, { extraInstruction = '' } = {}) {
       result = await api.llm.chat(currentReqId, messages, {
         temperature: preset.params?.temperature,
         topP: preset.params?.topP,
-        maxTokens: preset.params?.maxTokens
+        maxTokens: lengthRange(settings.gen?.narration) ? settings.gen?.maxTokens ?? 1200 : preset.params?.maxTokens
       });
     } catch (error) {
       result = { ok: false, error: error.message };
@@ -1100,7 +1151,9 @@ async function sendAction(rawText, { extraInstruction = '' } = {}) {
     if (supplement) mergeStateDelta(parsed.delta, supplement.delta);
   }
 
-  const encounter = parsed.delta.encounter || null;
+  const battlePending = /^\s*\[\[交手\]\]\s*$/m.test(split.narrative || '');
+  let encounter = parsed.delta.encounter || (battlePending
+    ? { name: '拦路敌手', tier: 0, desc: '', enemies: [] } : null);
   // 出现遭遇战时正文只保留交手前的内容，战斗过程与结果由斗法系统接管
   const narrativeText = encounter
     ? trimNarrativeBeforeBattle(split.narrative || '', encounter)
@@ -1109,37 +1162,17 @@ async function sendAction(rawText, { extraInstruction = '' } = {}) {
   const illustration = extractIllustrationPlans(mainParsed.body || '');
   const body = (illustration.body || '').replace(/\[\[交手\]\]/g, '').trim();
   const illustrationPlans = illustration.plans;
-  const choices = encounter
-    ? []
-    : mainParsed.choices.length
-      ? mainParsed.choices
-      : extractChoices(split.trailing || '').choices;
+  const proposedChoices = encounter ? [] :
+    mainParsed.choices.length ? mainParsed.choices : extractChoices(split.trailing || '').choices;
   pushHistory(state, 'assistant', body || '（沉默）');
   const lastMessage = state.history[state.history.length - 1];
-  if (lastMessage && choices.length) lastMessage.choices = choices;
   if (lastMessage) lastMessage.narrativeMs = narrativeMs;
 
   const realmBefore = realmTitle(state.player);
+  const ctx = { state, input: text, narrative: body || '', turn: state.turn, battlePending,
+    previousBattle, since: { ...state.time }, delta: parsed.delta, mapReady: !staged, encounter };
+  if (!staged) parsed.warnings.push(...reconcileStory(parsed.delta,ctx));
   const applied = applyStateDelta(state, parsed.delta);
-  applied.events.push(...syncRealmFromNarration(state, body || ''));
-  const learningIntent = /(练习|研习|研读|修炼|参悟|学习|请教|尝试|施展|练成|习得)/.test(
-    String(text || '')
-  );
-  if (
-    learningIntent &&
-    !Array.isArray(parsed.delta.skills) &&
-    !Array.isArray(parsed.delta.skillDefs)
-  ) {
-    const learnedNames = extractLearnedSkills(`${text || ''}\n${body || ''}`);
-    for (const name of learnedNames.slice(0, 1)) {
-      if (state.player.skills.includes(name)) continue;
-      const learned = applyStateDelta(state, { skills: [name] });
-      if (learned.changes.length) {
-        applied.changes.push(...learned.changes);
-        toast(`从剧情中习得「${name}」`, 'success', 3200);
-      }
-    }
-  }
   let autoNpcAdded = 0;
   for (const { name, count } of extractSpeakerNames(body || '')) {
     if (autoNpcAdded >= 2) break;
@@ -1150,21 +1183,10 @@ async function sendAction(rawText, { extraInstruction = '' } = {}) {
       autoNpcAdded += 1;
     }
   }
-  const hasTimeAdvance = Number(parsed.delta.timeAdvance) > 0;
-  const hasTimeHours = Number(parsed.delta.timeHours) > 0;
-  if (!hasTimeAdvance && !hasTimeHours && !hasTimePassage(body || '')) {
-    applied.events.push(...advanceHours(state, 1));
-  }
   for (const eventText of applied.events) addLog(state, 'story', eventText);
   if (applied.changes.length) addLog(state, 'state', `数值变化：${applied.changes.join('、')}`);
   if (parsed.warnings.length) addLog(state, 'system', `解析提示：${parsed.warnings.join('；')}`);
   touch(state);
-
-  if (!state.flags?.dead && !state.flags?.ascended) {
-    for (const pulse of advanceWorldPulse(state)) {
-      addLog(state, 'world', pulse.text, { pulseKind: pulse.kind, location: pulse.location });
-    }
-  }
 
   const bubble = endStream(body || '（此番无话。）');
   if (bubble && !state.flags?.dead && !state.flags?.ascended && peekTurn(state)) {
@@ -1179,7 +1201,7 @@ async function sendAction(rawText, { extraInstruction = '' } = {}) {
   if (staged && !state.flags?.dead && !state.flags?.ascended) {
     // 正文已落版，角色演化、地图更新、物品演化并行结算；单路失败不影响其他两路
     const evolution = await runEvolutionStages(
-      { state, input: text, narrative: body || '', turn: state.turn },
+      ctx,
       runTracker
     );
     for (const eventText of evolution.events) addLog(state, 'story', eventText);
@@ -1190,6 +1212,15 @@ async function sendAction(rawText, { extraInstruction = '' } = {}) {
     applied.events.push(...evolution.events);
     touch(state);
   }
+  encounter = ctx.encounter = ctx.delta.encounter || encounter;
+  for (const event of syncRealmFromNarration(state, body || '')) {
+    applied.events.push(event);
+    addLog(state, 'story', event);
+  }
+  if (ctx.mapReady) settleStoryTime(ctx);
+  // 角色与物品演化都落地后再校验，允许使用刚获得的丹药或新学会的术法。
+  const choices = cleanChoices(proposedChoices, settings.gen?.narration, state);
+  if (lastMessage && choices.length) lastMessage.choices = choices;
   const realmAfter = realmTitle(state.player);
   if (realmAfter !== realmBefore) {
     const advanceEvent = applied.events.find((item) => item.includes('晋入'));
@@ -1204,11 +1235,9 @@ async function sendAction(rawText, { extraInstruction = '' } = {}) {
     bubble,
     plans: illustrationPlans
   });
-  const stateIssues = staged
-    ? []
-    : detectStateIssues(body || '', parsed.delta, {
+  const stateIssues = detectStateIssues(body || '', parsed.delta, {
         parseErrors: parsed.errors.length,
-        hasStateBlock: split.hadStateBlock
+        hasStateBlock: staged || split.hadStateBlock
       });
   if (stateIssues.length) {
     const checkTurn = state.turn;
@@ -1219,9 +1248,9 @@ async function sendAction(rawText, { extraInstruction = '' } = {}) {
   }
   if (state.flags?.dead) appendSystem('寿元已尽，你的意识沉入无边黑暗……', 'error');
   if (state.flags?.ascended) appendSystem('天门洞开，你已渡劫飞升。', 'info');
-  if (!state.flags?.dead && !state.flags?.ascended && !encounter) {
+  if (!state.flags?.dead && !state.flags?.ascended && !encounter && choiceLimit(settings.gen?.narration)) {
     if (choices.length >= 2) {
-      showChoices(choices, choiceHandlers());
+      presentChoices(choices);
     } else {
       void autoGenerateChoices(state, lastMessage, body || '', state.turn);
     }
@@ -1244,8 +1273,10 @@ async function sendAction(rawText, { extraInstruction = '' } = {}) {
     toast(`自动存档失败：${error.message}`, 'error');
   }
 
-  if (encounter) {
-    window.setTimeout(() => startEncounterBattle(encounter), 150);
+  if (encounter && !state.flags?.dead && !state.flags?.ascended) {
+    window.setTimeout(() => {
+      if (getState() === state && state.turn === ctx.turn) startEncounterBattle(encounter);
+    }, 150);
     return;
   }
   maybeRefreshSummary(state);
@@ -1691,6 +1722,11 @@ async function fixStateIssues(issues, narrative, state, baseDelta, checkTurn) {
       toast('状态检测已过期，补全结果未写入', 'warn', 2600);
       return false;
     }
+    if (patch.skills) {
+      reconcileStory(patch,{state,narrative},'character');
+      delete patch.storyPractice;
+      delete patch.studyUpdates;
+    }
     const applied = applyStateDelta(state, patch);
     if (!applied.changes.length) {
       toast('没有找到可补全的状态数据', 'warn', 2600);
@@ -2091,11 +2127,11 @@ function recordBattleOutcome(state, result, battle) {
   pushHistory(state, 'assistant', report.conclusion);
   const message = state.history.at(-1);
   const terminal = state.flags.dead || state.flags.ascended;
-  Object.assign(message, { kind: 'battle', battleReport: report, choices: terminal ? [] : followUps(report) });
+  Object.assign(message, { kind: 'battle', battleReport: report, choices: terminal ? [] : cleanChoices(followUps(report),settings?.gen?.narration) });
   clearChoices();
   clearTurnActions();
   const bubble = appendBattleCard(message);
-  if (!terminal) showChoices(message.choices, choiceHandlers());
+  if (!terminal) presentChoices(message.choices);
   const entry = addTimeline(state, { kind: 'battle', title: report.title, text: report.facts });
   for (const item of evaluateAchievements(state)) {
     toast(`成就「${item.name}」 +${item.points} 传承点`, 'success', 3600);
@@ -2122,8 +2158,9 @@ async function saveAndTellBattle(state, message, bubble, entry, playable) {
     // 先保存本地结算和可用行动，再等待可选的叙事请求。
     await saveNow(state);
     if (!enabled || !current()) return;
-    const messages = storyMessages(state, report, settings.gen?.choicePrompt);
-    const story = await requestBattleStory(getApi().llm, request, messages, report);
+    const prefs = settings.gen?.narration;
+    const messages = storyMessages(state, report, settings.gen?.choicePrompt, prefs);
+    const story = await requestBattleStory(getApi().llm, request, messages, report, 25000, prefs);
     if (!story || !current()) return;
 
     const reader = $('#narrative');
@@ -2131,10 +2168,10 @@ async function saveAndTellBattle(state, message, bubble, entry, playable) {
     report.scene = story.scene;
     report.aftermath = story.aftermath;
     message.content = [story.scene, story.aftermath, report.conclusion].join('\n\n');
-    message.choices = story.choices;
+    message.choices = cleanChoices(story.choices, settings.gen?.narration, state);
     if (entry) entry.text = (report.facts + ' ' + story.aftermath).slice(0, 200);
     updateBattleCard(bubble, report);
-    showChoices(message.choices, { ...choiceHandlers(), keepPosition: true });
+    presentChoices(message.choices,true);
     if (atEnd) {
       reader.scrollTop += bubble.getBoundingClientRect().top - reader.getBoundingClientRect().top - 12;
     }
@@ -2278,7 +2315,9 @@ function openBreakthroughDialog() {
   let useElixir = false;
   const infoBox = el('div', { class: 'breakdown' });
   const elixirBox = el('input', { type: 'checkbox' });
-  const elixirLabel = el('label', { class: 'checkbox-field' }, elixirBox, '服用破境丹（成功率 +18%）');
+  const best = breakthroughInfo(state).best;
+  const elixirLabel = el('label', { class: 'checkbox-field' }, elixirBox,
+    best ? '服用' + best.name + '（成功率 +' + best.bonus + '%）' : '无破境丹');
 
   const updateInfo = () => {
     const info = breakthroughInfo(state, { useElixir });
@@ -2374,6 +2413,8 @@ function rightPanelHandlers(state) {
     onOpenNpc: openNpcDetailDialog,
     onOpenBeast: openBeastDetailDialog,
     onForgetMemory: forgetMemoryEntry,
+    onPinMemory: (key,id)=>changeMemory(state,key,id),
+    onResolveMemory: entry=>changeMemory(state,null,entry.id,entry),
     onSectExchange: handleSectExchange,
     onSectMission: handleSectMission,
     onOpenEnding: () => openEnding({ state, onRestart: openNewGameDialog })
@@ -2459,7 +2500,7 @@ function renderComposerHint() {
     hint.textContent = window.matchMedia('(pointer: coarse)').matches
       ? '每回合自动存档'
       : 'Enter 发送 · Shift + Enter 换行 · Ctrl + S 保存 · 每回合自动存档';
-    hint.title = 'M 舆图 · B 储物袋 · J 日志 · 1–4 选择行动';
+    hint.title = 'M 舆图 · B 储物袋 · J 日志 · 1–5 选择行动';
   }
 }
 

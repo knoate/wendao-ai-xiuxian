@@ -29,7 +29,7 @@ import {
 import { beastKindLabel, beastStatusLabel } from '../game/beasts.js';
 import { ARTS, artInfo } from '../game/proficiency.js';
 import { npcAffinity, npcRelationKind, npcTraitNames } from '../game/npcs.js';
-import { MEMORY_SECTIONS, memoryCount } from '../game/memory.js';
+import { MEMORY_SECTIONS, memoryCount, PIN_LIMIT } from '../game/memory.js';
 import {
   QUEST_KINDS,
   QUEST_STATUS,
@@ -644,48 +644,49 @@ function renderBeasts(container, state, handlers = {}) {
 }
 
 function renderMemory(container, state, handlers = {}) {
-  const total = memoryCount(state);
-  container.append(el('h4', { class: 'right-title' }, `忆海 ${total}`));
+  const total = memoryCount(state) + state.memory.archive.length;
+  container.append(el('h4', {class:'right-title'}, '忆海 · ' + total));
   if (!total) {
-    container.append(el('div', { class: 'empty-hint' }, '尚未留下值得铭记的旧事。'));
+    container.append(el('div', {class:'empty-hint'}, '尚未留下值得铭记的旧事。'));
     return;
   }
-  for (const section of MEMORY_SECTIONS) {
-    const entries = state.memory?.[section.key] || [];
-    if (!entries.length) continue;
-    const list = el('div', { class: 'memory-list' });
-    for (const entry of [...entries].reverse()) {
-      list.append(
-        el(
-          'div',
-          { class: `memory-item memory-${section.kind}` },
-          el(
-            'div',
-            { class: 'memory-main' },
-            el('div', { class: 'memory-text' }, entry.text),
-            el('div', { class: 'memory-meta' }, `第 ${entry.turn} 回合`)
-          ),
-          el(
-            'button',
-            {
-              class: 'memory-forget',
-              title: '从记忆中抹去',
-              onclick: () => handlers.onForgetMemory?.(section.key, entry.id)
-            },
-            '×'
-          )
-        )
-      );
+  const search = el('input', {type:'search',class:'input',placeholder:'搜旧事、地点或知情人','aria-label':'搜索忆海'});
+  const content = el('div');
+  const sections = [...MEMORY_SECTIONS,{key:'archive',label:'旧卷'}];
+  function draw() {
+    const term = search.value.trim().toLowerCase();
+    content.replaceChildren();
+    for (const {key,label} of sections) {
+      const rows = state.memory[key].filter(m=>[m.text,m.location,...(m.witnesses || [])]
+        .some(value=>value?.toLowerCase().includes(term)))
+        .reverse().sort((a,b)=>Number(Boolean(b.pinned))-Number(Boolean(a.pinned)));
+      if (!rows.length) continue;
+      const list = el('div',{class:'memory-list'});
+      for (const m of rows) {
+        const closed = m.closedTurn != null;
+        const meta = ['第 ' + m.turn + ' 回合',m.location,
+          closed ? '第 ' + m.closedTurn + ' 回合已了结' : '',
+          m.witnesses?.length ? '知情：' + m.witnesses.join('、') : ''].filter(Boolean);
+        list.append(el('div',{class:'memory-item memory-' + m.kind + (m.pinned ? ' pinned' : '')},
+          el('div',{class:'memory-main'},
+            el('div',{class:'memory-text'},m.text),
+            el('div',{class:'memory-meta'},meta.join(' · ')),
+            el('div',{class:'memory-tools'},
+              el('button',{class:'ghost small',onclick:()=>handlers.onPinMemory?.(key,m.id)},m.pinned?'取消铭记':'铭记'),
+              !closed && m.kind !== 'event' ? el('button',{class:'ghost small',
+                onclick:()=>handlers.onResolveMemory?.(m)},m.kind === 'promise' ? '已履约':'已揭晓') : null)),
+          el('button',{class:'memory-forget',title:'从记忆中抹去','aria-label':'抹去此条记忆',
+            onclick:()=>handlers.onForgetMemory?.(key,m.id)},'×')));
+      }
+      const archive = key === 'archive';
+      content.append(el(archive?'details':'div',{class:'panel-section memory-section',open:archive && Boolean(term)},
+        el(archive?'summary':'h4',{},label + ' ' + rows.length),list));
     }
-    container.append(
-      el(
-        'div',
-        { class: 'panel-section memory-section' },
-        el('h4', {}, `${section.label} ${entries.length}`),
-        list
-      )
-    );
+    if (!content.children.length) content.append(el('p',{class:'empty-hint'},'未找到相关旧事。'));
   }
+  container.append(search,el('p',{class:'memory-meta'},'最多铭记 ' + PIN_LIMIT + ' 条，优先带入正文。已了结的承诺与伏笔可在旧卷查看。'),content);
+  search.addEventListener('input',draw);
+  draw();
 }
 
 function infoRow(label, value) {

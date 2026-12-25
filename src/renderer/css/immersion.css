@@ -597,3 +597,40 @@
   .skillgen-actions button { flex:1 1 40%; min-height:42px; }
   .dao-actions button { flex:1 1 auto; padding-inline:9px; }
 }
+
+.dao-inheritance {
+  border:1px solid var(--border-2);
+  padding:12px;
+  border-radius:9px;
+  background:linear-gradient(115deg,#c9a96a0d,#79b8a108);
+}
+.dao-inheritance summary { cursor:pointer; color:var(--gold-strong); font-family:var(--font-serif,serif); }
+.dao-inheritance[open] summary { margin-bottom:10px; }
+.dao-inheritance .input { min-width:0; width:100%; }
+.dao-inheritance .dao-summary { margin-top:8px; color:var(--muted); }
+.battle-arena.domain-active .battle-sky {
+  box-shadow:inset 0 0 32px #79b8a177, inset 0 -10px 36px #c9a96a3d;
+}
+.battle-arena.domain-active .battle-moon { box-shadow:0 0 0 5px #ffe9a833, 0 0 0 12px #84f5da22, 0 0 40px #8afcdfaa; }
+
+/* 叙事偏好 */
+.prose-options { padding:12px; border:1px solid var(--border-2); border-radius:9px; background:#79b8a109; }
+.prose-options summary { cursor:pointer; color:var(--gold-strong); font-size:15px; }
+.prose-summary { display:block; font-size:12px; margin:5px 0 0 16px; color:var(--jade); }
+.prose-fields { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(145px,100%),1fr)); gap:12px; margin:14px 0; }
+.prose-fields .field, .prose-fields .input { min-width:0; width:100%; }
+.prose-fields .input { min-height:40px; }
+.prose-options .field-hint { display:block; line-height:1.75; }
+.prose-actions { display:flex; flex-wrap:wrap; justify-content:flex-end; gap:8px; margin-top:10px; }
+@media (max-width:560px) {
+  .prose-fields { grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; }
+  .prose-fields .input { padding-inline:6px; }
+}
+
+.memory-tools {display:flex; flex-wrap:wrap; gap:6px; margin-top:6px}
+.memory-tools button.ghost.small {min-height:32px; font-size:12px; padding:4px 9px}
+.memory-item.pinned {background:#c9a96a0e; border-left-color:var(--gold-strong)}
+.memory-item.pinned .memory-tools button:first-child {color:var(--gold-strong)}
+.memory-main .memory-meta {font-size:11px; line-height:1.65; overflow-wrap:anywhere}
+.memory-section summary {cursor:pointer; color:var(--jade); margin-bottom:10px}
+.memory-item .memory-forget {min-width:28px; min-height:30px}
