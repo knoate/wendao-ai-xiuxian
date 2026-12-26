@@ -1108,7 +1108,7 @@ export function openNewGame({
     { class: 'form newgame-form' },
     el(
       'div',
-      { class: 'form-grid' },
+      { class: 'form-grid origin-identity' },
       el('label', { class: 'field' }, el('span', {}, '道号'), nameInput),
       el('label', { class: 'field' }, el('span', {}, '性别'), genderSelect),
       el('div', { class: 'field align-end' }, randomNameBtn)
@@ -1220,7 +1220,7 @@ export function openNewGame({
   const groups=[controls.slice(0,roots),controls.slice(roots,realm),controls.slice(realm,traits),controls.slice(traits),[]];
   const panels=groups.map(nodes=>el('section',{class:'origin-step'},...nodes));
   const chapters=el('nav',{class:'creation-nav origin-nav','aria-label':'建角步骤'},
-    ...names.map((label,i)=>button((i+1)+' '+label,()=>show(i))));
+    ...names.map((label,i)=>button([el('span',{},String(i+1)), label],()=>show(i))));
   const custom=el('div',{class:'origin-row'});
   const modeSelect=el('select',{class:'input',id:'origin-mode'},
     ...Object.entries(modes).map(([id,v])=>el('option',{value:id},v.name)));
@@ -1310,7 +1310,10 @@ export function openNewGame({
     const error=over?'命格超过预算，请在第四步移除命格或调整难度。':'';
     summary.replaceChildren(el('strong',{},(config.name||'未命名')+' · '+f.境界+' · '+f.灵根),
       hint(f.出身+' · '+f.所在+' · '+rules.name),
-      el('div',{class:'origin-numbers'},...['气血 '+p.hp,'灵力 '+p.spirit,'物攻 '+combat.atk,'法攻 '+combat.mAtk,'灵石 '+p.stones,'命格 '+budget].map(x=>el('span',{},x))));
+      el('div',{class:'origin-numbers'},...[
+        ['气血',p.hp], ['灵力',p.spirit], ['物攻',combat.atk],
+        ['法攻',combat.mAtk], ['灵石',p.stones], ['命格',budget]
+      ].map(([label,value])=>el('span',{},label+' ',el('b',{},String(value))))));
     if(error) summary.append(el('div',{class:'origin-warning'},error));
     next.disabled=step===4 && over;
     if(step===4){

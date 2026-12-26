@@ -659,3 +659,102 @@
  .origin-actions.modal-actions button { min-width:0; padding:5px 1px; min-height:42px; font-size:13px; }
  .origin-row button,.origin-check,.origin-tools summary { min-height:40px; }
 }
+
+/* 建角卷轴 */
+.modal-panel:has(.newgame-form) {
+  --panel: #111d1c;
+  --muted: #b5b9aa;
+  --border: #364641;
+  --border-2: #495b52;
+  background: linear-gradient(145deg, #192b28, #111917 65%);
+  border-color: #89734e;
+}
+.modal-panel:has(.newgame-form) :is(.modal-head, .modal-foot) {
+  background: #101a19;
+  border-color: #8d754a66;
+}
+.newgame-form .creation-banner {
+  padding: 22px 30px;
+  border: 1px solid #dabb784f;
+  border-radius: 12px 2px;
+  background: linear-gradient(90deg,#081c1bf5,transparent 68%),
+    url('../assets/moon-temple.svg') 76% center / cover,
+    url('../assets/misty-peaks.svg') 76% center / cover;
+}
+.creation-banner strong {
+  font: 700 30px/1.4 'STKaiti','KaiTi','Noto Serif CJK SC',serif;
+  letter-spacing: .24em;
+  text-shadow: 0 2px 8px #071916;
+}
+.creation-banner span { color: #e1e5d4; letter-spacing: .08em; }
+.newgame-form .origin-nav {
+  border: 0;
+  padding: 4px;
+  gap: 3px;
+  border-radius: 8px;
+  background: #0c1615;
+}
+.origin-nav button.ghost {
+  flex: 1 1 0;
+  min-width: 0;
+  padding: 8px 0;
+  font-size: 14px;
+  color: #b4c6bc;
+  white-space: nowrap;
+}
+.origin-nav button span {
+  display: inline-grid;
+  place-items: center;
+  width: 21px;
+  height: 21px;
+  margin-right: 7px;
+  border-radius: 50%;
+  border: 1px solid #8bbba666;
+  font: 14px Georgia,serif;
+}
+.origin-nav button.ghost[aria-pressed=true] {
+  background: #26463e;
+  color: #ffe1a4;
+  box-shadow: inset 0 0 0 1px #c9a96a77;
+}
+.origin-nav button[aria-pressed=true] span {
+  background: #efd096;
+  color: #17231f;
+}
+.origin-summary {
+  background: linear-gradient(115deg,#243e36,#162724);
+  border-color: #65857499;
+}
+.origin-summary .field-hint { color: #bfd0c2; }
+.origin-numbers { gap: 6px; margin-top: 10px; }
+.origin-numbers span {
+  background: #0c181780;
+  color: #b2cabe;
+  padding: 6px 2px;
+}
+.origin-numbers b { color: #fff0cd; font-variant-numeric: tabular-nums; }
+.newgame-form .input {
+  background-color: #0b1514;
+  border-color: #445c52;
+  min-height: 39px;
+}
+.newgame-form .input:focus, .newgame-form button:focus-visible {
+  outline: 2px solid #9bd5be;
+  outline-offset: 1px;
+}
+.newgame-form .origin-identity {
+  grid-template-columns: minmax(0,2fr) minmax(0,1fr) auto;
+  align-items: end;
+}
+.origin-identity .field { min-width: 0; }
+.origin-identity :is(.input, button.ghost) { width: 100%; min-width: 0; min-height: 39px; }
+.origin-actions button.primary { background: linear-gradient(#f3d79e,#d6ac67); color: #251b0c; }
+@media (max-width: 650px) {
+  .newgame-form .creation-banner { padding: 14px; }
+  .creation-banner strong { font-size: 23px; }
+  .newgame-form .origin-identity { gap: 7px; }
+  .origin-identity :is(button.ghost.small, .input) { padding-inline: 6px; }
+  .origin-nav button.ghost { font-size: 13px; }
+  .origin-nav button span { margin-right: 3px; width: 18px; height: 18px; font-size: 12px; }
+  .origin-numbers { gap: 4px; font-size: 12px; }
+}

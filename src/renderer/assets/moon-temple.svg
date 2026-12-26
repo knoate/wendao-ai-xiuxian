@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 150" preserveAspectRatio="xMidYMid slice">
+ <defs>
+  <g id="floor">
+   <path fill="#10211f" d="M-13 1h26v15h-26zM0-13Q19 2 30-4L25 1Q0 7-25 1L-30-4Q-19 2 0-13"/>
+   <path fill="none" stroke="#d6ad63" stroke-width=".8" d="M-29-4Q-18 1 0-13Q19 1 29-4"/>
+   <path fill="#ffda87" d="M-9 5h3v5h-3zm7 0h4v6h-4zm8 0h3v5H6z"/>
+  </g>
+ </defs>
+ <g transform="translate(721 72)">
+  <path stroke="#11211c" stroke-width="2" d="M0-48V0"/>
+  <use href="#floor" transform="translate(0 -26) scale(.6)"/>
+  <use href="#floor" transform="translate(0 -15) scale(.78)"/>
+  <use href="#floor"/>
+  <path fill="#12221e" d="M-68 33l35-11 9-9h45l10 5 25-6 15 17-82 18Z"/>
+ </g>
+</svg>
