@@ -1,4 +1,4 @@
-import { REALMS, ROOT_ELEMENTS, rootElementKeysOf, SKILLS } from './stats.js';
+import { getItemDef, REALMS, ROOT_ELEMENTS, rootElementKeysOf, SKILLS } from './stats.js';
 import { createSkillDef, defaultSkillDefFromName, extractLearnedSkills, getSkillDef, inferElement, learnedInStory } from './skills.js';
 import { inheritSkill, practiceOf } from './skill-practice.js';
 
@@ -41,6 +41,7 @@ export function storySkill(raw) {
 export function studyBlock(state,row) {
   const p = state.player;
   const needs = [];
+  if (row.requiresManual) needs.push('在储物袋集齐残卷后合卷研习');
   if (row.realm > p.realm) needs.push('境界需达' + REALMS[row.realm]?.name);
   if (row.root && !rootElementKeysOf(p).includes(row.root)) needs.push('需' + ROOT_ELEMENTS[row.root]?.name + '灵根');
   if (row.prerequisite && !p.skills.includes(row.prerequisite)) needs.push('先习「'+row.prerequisite+'」');
@@ -133,6 +134,11 @@ export function reconcileSkills(delta,state,story) {
     if (old?.turn===state.turn) continue;
     const {candidate,...spec} = specs.get(name) || {};
     const row = {...spec,...old,name,turn:state.turn};
+    const fragment = (state.inventory || []).some(i=>{
+      const d = getItemDef(state,i.id);
+      return d?.volume && d.skill.name===name;
+    });
+    if (fragment || story.split(/[。！？；\n]/).some(s=>s.includes(name) && /残卷|上卷|下卷/.test(s))) row.requiresManual=true;
     const relevant = story.split(/[。！？；\n]/).filter(s=>s.includes(name)).join(' ');
     inferRequirements(row,relevant,state);
     if (!old?.parents && /融合|融会|合创/.test(relevant) && row.parents?.length !== 2) continue;
@@ -148,7 +154,9 @@ export function reconcileSkills(delta,state,story) {
     if (def) row.def = def;
     const block = studyBlock(state,row);
     const gain = /闭关|苦练|反复|数日|整夜/.test(line) ? 40 : 25;
-    const progress = success ? 100 : (old?.progress || 0) + gain;
+    const bonus = !success && !block && !delta.insightUsed && (old?.progress || 0)+gain<100 ? p.insightBonus || 0 : 0;
+    if (bonus) delta.insightUsed = bonus;
+    const progress = success ? 100 : (old?.progress || 0) + gain + bonus;
     const incomplete = /尚未|未入门|未掌握|未学成|仍差|还差|未竟/.test(line);
     if (!block && progress>=100 && !incomplete) {
       if (SKILLS[name]) (delta.skills ||= []).push(name);
@@ -166,6 +174,10 @@ export function reconcileSkills(delta,state,story) {
 
 export function applyStudy(state,delta,changes) {
   const p = state.player;
+  if (delta.insightUsed && p.insightBonus) {
+    changes.push('悟道药力化开 · 参悟 +'+delta.insightUsed);
+    delete p.insightBonus;
+  }
   for (const row of delta.studyUpdates || []) {
     if (p.skills.includes(row.name) || p.skillStudy?.[row.name]?.turn === state.turn) continue;
     p.skillStudy = {...p.skillStudy,[row.name]:row};
@@ -178,7 +190,7 @@ export function applyStudy(state,delta,changes) {
     if (before.uses>=30) continue;
     const uses = Math.min(30,before.uses+gain);
     const memory = before.memory || (uses>=6 ? '于'+(state.location || '静室')+'潜修「'+name+'」，悟得变化之机。' : '');
-    p.skillPractice = {...p.skillPractice,[name]:{uses,memory,storyTurn:state.turn}};
+    p.skillPractice = {...p.skillPractice,[name]:{...p.skillPractice?.[name],uses,memory,storyTurn:state.turn}};
     const after = practiceOf(p,name);
     changes.push('「'+name+'」熟练 +'+(uses-before.uses)+(after.stage>before.stage?' · '+after.title:'')+
       (before.stage<2 && after.stage>=2?' · 可在悟法阁推演变异':''));

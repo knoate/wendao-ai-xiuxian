@@ -1,3 +1,6 @@
+import { syncQuests } from './state.js';
+import { chronicle } from './relic-history.js';
+import { nourishRelic } from './heritage.js';
 import { pillFactor, takePill } from './story-items.js';
 import { practicedSkill, recordPractice, settlePractice, openDomain, domainBonus } from './skill-practice.js';
 import { controlChance } from './skill-design.js';
@@ -354,6 +357,7 @@ export function battleTools(state, battle, target) {
       effect = [p.min + '–' + p.max + ' 伤害', p.reaction || p.mark].filter(Boolean).join(' · ');
     } else if (tool.ward) effect = '护盾 +' + value;
     else if (tool.heal) effect = '气血 +' + Math.min(value, battle.playerMaxHp - battle.playerHp);
+    if (tool.awake && !battle.spiritAssists?.[tool.id]) effect += ' · 器灵护主';
     return { ...tool, key, blocked, effect, skill, value };
   });
 }
@@ -374,8 +378,17 @@ function useTool(state, battle, tool, target, rng, events, plans, spread) {
     if (battle.path === 'rune') battle.playerSpirit = Math.min(battle.playerMaxSpirit, battle.playerSpirit + 4);
   } else {
     battle.playerSpirit -= tool.cost;
-    battle.relicReady[tool.slot] = battle.turn + 4;
+    battle.relicReady[tool.slot] = battle.turn + (tool.awake ? 3 : 4);
+    if (tool.bonded && !battle.testMode && !battle.equalTurns) (battle.bondsUsed ||= {})[tool.id] = true;
     if (tool.slot === 'natal' && !battle.testMode) battle.natalUsed = tool.id;
+    if (tool.awake && !battle.spiritAssists?.[tool.id]) {
+      (battle.spiritAssists ||= {})[tool.id] = true;
+      const amount = Math.max(1,Math.round(battle.playerMaxHp * (tool.resonating ? 0.12 : 0.08)));
+      if (tool.ward) tool.value += amount;
+      else grantWard(battle,events,tool.spiritName+'护主',amount,2);
+      events.push({kind:'good',reaction:'器灵护主',text:tool.spiritName+'现身，'+
+        (tool.resonating?'传承共鸣，':'')+'为你凝出 '+amount+' 点护盾。'});
+    }
   }
   if (tool.ward) grantWard(battle, events, tool.name, tool.value, 3);
   else if (tool.heal) {
@@ -1650,6 +1663,11 @@ function settleBattle(state, battle, choice) {
   battle.enemySkillCooldowns = [];
 
   if (battle.winner === 'player') {
+    if(!['spar','ordeal'].includes(battle.mode)) {
+      for(const target of targets.filter(t=>t.hp<=0)){
+        syncQuests(state,{type:'kill',names:[target.name],beast:/妖兽|妖狼|妖物|鳞蟒|岩熊|魂蛛|山猫|野猪|妖禽|妖虎|妖蟒/.test(target.name)});
+      }
+    }
     const extra = settleChoice(state, battle, choice);
     const bond = extra && choice === 'bond';
     const challenge = TRIALS[battle.mode];
@@ -1686,6 +1704,14 @@ function settleBattle(state, battle, choice) {
           dropName ? `、${dropName}×1` : ''
         }。`;
     const practice = settlePractice(state, battle);
+    for (const id of Object.keys(battle.bondsUsed || {})) {
+      const note = nourishRelic(state,id);
+      if (note) {
+        chronicle(state,id,'实战温养',0,note);
+        practice.push(note);
+      }
+    }
+    battle.bondsUsed = {};
     let masteryNote = practice.join('');
     if (masteryNote) {
       events.push(...practice);

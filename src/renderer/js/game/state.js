@@ -1,5 +1,11 @@
+import { creationRules, setupOpening } from './opening.js';
+import { sagaOffers, sagaChoices, checkStage, closeSaga, tickFronts, openFront, sagaRewards } from './quest-sagas.js';
+import { prepareCommission } from './quest-director.js';
+import { measure, pending, tracked, questDay, deliveryIssue } from './quest-progress.js';
+import { storyDestination, excludeTravelCharge, mapZone, prepareRegion, planTrip, revealAround, MODES } from './journey.js';
+import { chronicle } from './relic-history.js';
 import { applyStudy } from './story-study.js';
-import { boundItem, pillFactor, takePill } from './story-items.js';
+import { storyItem, boundItem, pillFactor, takePill } from './story-items.js';
 import {
   REALMS,
   ROOTS,
@@ -9,7 +15,7 @@ import {
   TRAITS,
   ROOT_ELEMENT_KEYS,
   backgroundOf,
-  getItemDef,
+  createItemDef, equipmentQuality, getItemDef,
   itemKindOf,
   equipmentScore,
   equipmentCost,
@@ -92,13 +98,14 @@ import {
 } from './quests.js';
 import { LEGACY_BOONS } from './achievements.js';
 import { cleanStoryNarrative } from './protocol.js';
-import { addDays, formatDate, travelDays } from './time.js';
+import { addDays, formatDate } from './time.js';
 import {
   advanceWeather,
   initialWeather,
   normalizeWeather,
   weatherOf
 } from './weather.js';
+import { period, newsSummary } from './regional-events.js';
 import { rollTravelEvent } from './travel-events.js';
 
 export function createGameState({
@@ -117,6 +124,7 @@ export function createGameState({
   startCombat,
   startSceneId,
   startScene: providedScene,
+  creation,
   lifePath
 }) {
   const root = ROOTS.find((item) => item.id === rootId) || ROOTS[2];
@@ -310,7 +318,7 @@ export function createGameState({
   const startRealm = startRealmById(startRealmId) || startRealmById('r0-0');
   applyStartRealm(state, startRealm);
   // 开局属性先在「上一层～下一层」之间随机，再由玩家加点，结果覆盖基准值
-  if (startCombat && typeof startCombat === 'object') {
+  if (!player.mortal && startCombat && typeof startCombat === 'object') {
     const merged = { ...(player.combat || baselineCombat(player.realm, player.stage)) };
     for (const [key, value] of Object.entries(startCombat)) {
       if (!Number.isFinite(Number(value))) continue;
@@ -371,6 +379,7 @@ export function createGameState({
       text: path.summary
     });
   }
+  if(creation) setupOpening(state,creationRules(creation),traits);
   return ensureStateDefaults(state);
 }
 
@@ -438,7 +447,7 @@ function mergeDefaultMapNodes(state) {
 /** 修正旧版世界开局存档“全图已探明”的问题：只保留出生点与直连地点。 */
 function trimWorldStartDiscovery(state) {
   const map = state?.map;
-  if (!map?.worldStart || !Array.isArray(map.nodes) || !map.nodes.length) return;
+  if (map?.surveyed || !map?.worldStart || !Array.isArray(map.nodes) || !map.nodes.length) return;
   if (!map.nodes.every((node) => node.discovered !== false)) return;
   const visited = Array.isArray(state.visited) ? state.visited : [];
   if (visited.length > 1) return;
@@ -619,7 +628,9 @@ export function ensureStateDefaults(state) {
   if (typeof state.flags.autoEquip !== 'boolean') state.flags.autoEquip = false;
   const opening = state.opening && typeof state.opening === 'object' ? state.opening : {};
   state.opening = {};
+  if(opening.rules) state.opening.rules=creationRules(opening.rules);
   for (const key of [
+    'legacyBoonName','lifeTalentName','source',
     'backgroundId',
     'backgroundName',
     'traitId',
@@ -629,7 +640,7 @@ export function ensureStateDefaults(state) {
     'startSceneName',
     'startRealm'
   ]) {
-    if (typeof opening[key] === 'string') state.opening[key] = opening[key].slice(0, 60);
+    if (typeof opening[key] === 'string') state.opening[key] = opening[key].slice(0, key==='traitName'?500:60);
   }
   state.time = {
     year: Math.max(1, clampInt(state.time?.year, 1, 99999)),
@@ -648,6 +659,7 @@ export function ensureStateDefaults(state) {
     }
   } else {
     state.map.nodes = state.map.nodes.filter((node) => node && node.id && node.name);
+    if (!state.map.nodes.length) state.map=createInitialMap();
     for (const node of state.map.nodes) {
       if (!Array.isArray(node.links)) node.links = [];
       if (typeof node.discovered !== 'boolean') node.discovered = true;
@@ -668,6 +680,7 @@ export function ensureStateDefaults(state) {
   }
   trimWorldStartDiscovery(state);
   mergeDefaultMapNodes(state);
+  prepareRegion(state.map);
   for (const node of state.map.nodes) normalizeMapPlaces(node);
   collapseSubordinateMapNodes(state);
   const currentNode = currentMapNode(state.map);
@@ -680,6 +693,9 @@ export function ensureStateDefaults(state) {
   if (!state.customSkills || typeof state.customSkills !== 'object' || Array.isArray(state.customSkills)) {
     state.customSkills = {};
   }
+  state.relicRecords = Array.isArray(state.relicRecords) ? state.relicRecords.filter(r=>r?.name && r?.action).slice(-180) : [];
+  if (state.relicWitnesses) state.relicWitnesses = Array.isArray(state.relicWitnesses)
+    ? state.relicWitnesses.filter(r=>r?.id && r?.npc).slice(-100) : [];
   if (!Array.isArray(state.skillHistory)) state.skillHistory = [];
   state.skillHistory = state.skillHistory
     .filter((entry) => entry && typeof entry.name === 'string')
@@ -703,18 +719,12 @@ export function ensureStateDefaults(state) {
     .filter((quest) => quest && typeof quest.title === 'string' && quest.title.trim())
     .slice(-80)
     .map((quest) => {
-      const rewards = {};
-      for (const [key, max] of [
-        ['exp', 5000],
-        ['stones', 5000],
-        ['contribution', 500],
-        ['reputation', 300]
-      ]) {
-        const value = Math.max(0, Math.min(max, Math.round(Number(quest.rewards?.[key]) || 0)));
-        if (value) rewards[key] = value;
-      }
+      const rewards=sanitizeQuest(quest).rewards || {};
       return {
         id: quest.id || uid('quest'),
+        ...(Array.isArray(quest.arc?.steps)?{arc:quest.arc}:{}),
+        feedback:String(quest.feedback||'').slice(0,160),eventKey:quest.eventKey || '',
+        npc:quest.npc || '', destination:quest.destination || '', deadline:Number(quest.deadline)||null,
         title: quest.title.trim().slice(0, 30),
         desc: typeof quest.desc === 'string' ? quest.desc.slice(0, 180) : '',
         kind: QUEST_KINDS[quest.kind] ? quest.kind : 'side',
@@ -724,7 +734,8 @@ export function ensureStateDefaults(state) {
           ? quest.objectives
               .filter((item) => item && typeof item.text === 'string' && item.text.trim())
               .slice(0, 6)
-              .map((item) => ({ text: item.text.trim().slice(0, 60), done: Boolean(item.done) }))
+              .map(item=>({...sanitizeQuest({title:quest.title,objectives:[item]}).objectives[0],
+                progress:Math.max(0,Number(item.progress)||0),done:Boolean(item.done)}))
           : [],
         rewards,
         note: typeof quest.note === 'string' ? quest.note.slice(0, 160) : '',
@@ -835,9 +846,7 @@ export function ensureStateDefaults(state) {
   }
 
   if (!Array.isArray(state.visited)) state.visited = [];
-  state.visited = [...new Set(state.visited.filter((id) => typeof id === 'string' && id.trim()))].slice(
-    -100
-  );
+  state.visited = [...new Set(state.visited.filter(id=>typeof id==='string' && id.trim()))];
   if (!state.visited.length && state.map?.currentId) state.visited.push(state.map.currentId);
 
   if (state.dungeon && typeof state.dungeon === 'object' && Array.isArray(state.dungeon.floors)) {
@@ -933,6 +942,8 @@ export function ensureStateDefaults(state) {
   // 旧存档：正文已写到更高境界而数值没跟上时，按最近一段正文对齐一次
   const lastAssistant = [...state.history].reverse().find((message) => message?.role === 'assistant');
   if (lastAssistant?.content) syncRealmFromNarration(state, lastAssistant.content);
+  openFront(state);
+  syncQuests(state);
   return state;
 }
 
@@ -985,19 +996,23 @@ function mergeInventoryByName(state) {
   state.inventory = kept;
 }
 
-export function addItem(state, id, qty = 1) {
+export function addItem(state, id, qty = 1, action = '获得', location = state.location) {
   const amount = Math.max(1, Math.round(Number(qty) || 1));
   const found = state.inventory.find((item) => item.id === id);
   if (found) found.qty += amount;
   else state.inventory.push({ id, qty: amount });
+  chronicle(state,id,action,amount,'',location);
+  syncQuests(state);
 }
 
-export function removeItem(state, id, qty = 1) {
+export function removeItem(state, id, qty = 1, action = '消耗', detail = '') {
   const amount = Math.max(1, Math.round(Number(qty) || 1));
   const found = state.inventory.find((item) => item.id === id);
   if (!found || found.qty < amount) return false;
   found.qty -= amount;
+  chronicle(state,id,action,-amount,detail);
   if (found.qty <= 0) state.inventory = state.inventory.filter((item) => item.id !== id);
+  if(action!=='任务交付') syncQuests(state);
   return true;
 }
 
@@ -1072,6 +1087,35 @@ function addSectContribution(state, amount) {
   return { actual, before, after: sect.contribution, rank, rankChanged };
 }
 
+function grantCommissionGift(state,quest,events){
+  const gift=quest.rewards?.gift;
+  if(!gift) return;
+  const quality=['common','fine','superior','exquisite'][Math.min(3,state.player.realm)];
+  const def=storyItem({...gift,quality,source:'委托 · '+quest.title},createItemDef,equipmentQuality);
+  if(!def || Object.keys(state.customItems).length>=400 ||
+    Object.values({...ITEMS,...state.customItems}).some(i=>i.name===gift.name) || state.customItems[def.id]){
+    state.player.stones+=20;
+    events.push('谢礼重名或图鉴已满，折为灵石 +20');
+    return;
+  }
+  state.customItems[def.id]={...boundItem(def,state),acquired:{turn:state.turn,location:state.location}};
+  addItem(state,def.id,1,'任务谢礼');
+  recordCodexItem(state,def.id,state.turn);
+  events.push('获得「'+def.name+'」');
+}
+
+function commissionResponse(state,quest,events){
+  const npc=quest.npc && state.npcs?.find(n=>n.name===quest.npc);
+  if(!npc) return;
+  const before=npcAffinity(npc);
+  npc.affinity=normalizeAffinity(before+Math.min(5,1+quest.objectives.length));
+  npc.relationship=relationForAffinity(npc.affinity,npc.relationship);
+  npc.updatedTurn=state.turn;
+  const reply=before<0?'收下交付，神色稍缓。':before>=40?'笑道：“此番又承你相助，来日但有所托，尽管开口。”':'拱手道：“此事能成，多亏道友相助。”';
+  quest.feedback=npc.name+reply+'（好感 +'+(npc.affinity-before)+'）';
+  events.push(quest.feedback);
+}
+
 function grantQuestRewards(state, quest) {
   const rewards = quest.rewards || {};
   const events = [];
@@ -1100,21 +1144,153 @@ function grantQuestRewards(state, quest) {
     }
     events.push(`声望 ${signed(rewards.reputation)}`);
   }
+  grantCommissionGift(state,quest,events);
+  commissionResponse(state,quest,events);
   return events;
 }
 
-export function upsertQuest(state, raw) {
+const syncing=new WeakSet();
+const notices=new WeakMap();
+export function takeQuestNotices(state){
+  const list=notices.get(state)||[];
+  notices.delete(state);
+  return list;
+}
+function notifyQuest(state,text){
+  notices.set(state,[...(notices.get(state)||[]),text].slice(-6));
+}
+function settleQuest(state,q,status,note=''){
+  return updateQuest(state,{id:q.id,title:q.title,status,note},true);
+}
+
+export function syncQuests(state,event=null){
+  if(!state?.quests?.length || !state.time || syncing.has(state) || state.flags?.dead || state.flags?.ascended) return;
+  syncing.add(state);
+  try {
+    for(const q of state.quests){
+      if(!pending(q)) continue;
+      if(q.deadline && questDay(state)>=q.deadline){
+        settleQuest(state,q,'failed','期限已过');
+        continue;
+      }
+      if(q.arc){ checkStage(state,q); continue; }
+      if(!q.objectives?.length){
+        if(q.npc || q.destination) q.status='ready';
+        continue;
+      }
+      measure(state,q,event);
+      if(!q.objectives.every(o=>o.done)){
+        q.status='active';
+        continue;
+      }
+      if(q.npc || q.destination || q.objectives.some(o=>o.type==='deliver')){
+        if(q.status!=='ready') notifyQuest(state,'待交付 · '+q.title);
+        q.status='ready';
+      } else settleQuest(state,q,'done');
+    }
+    if(!tracked(state)) state.trackedQuestId=null;
+  } finally { syncing.delete(state); }
+}
+
+export function acceptSaga(state,offer){
+  const a=offer && sagaOffers(state).find(l=>l.eventKey===offer.eventKey && l.key===offer.key && l.zone===offer.zone && l.cycle===offer.cycle && l.title===offer.title);
+  if(!a) return {ok:false,message:'榜上已有变化，请重新查看。'};
+  const rewards=sagaRewards(a);
+  const result=updateQuest(state,{title:a.title,id:uid('quest'),desc:a.desc,days:a.days,
+    kind:a.member?'sect':a.key==='front'?'bounty':'event',faction:a.faction,rewards,objectives:a.steps.map(g=>g.text)},true);
+  if(!result?.created) return {ok:false,message:'任务簿已满。'};
+  const q=result.quest;
+  q.arc={...a,index:0,clears:state.flags.dungeonClears||0};
+  if(a.key==='front') state.map.front.status='player';
+  state.trackedQuestId=q.id;
+  touch(state);
+  return {ok:true,message:'已揭榜 · '+q.title,quest:q};
+}
+
+export function settleSagaFight(state,encounter,winner){
+  if(!encounter.sagaId || winner!=='player') return;
+  syncQuests(state);
+  const q=state.quests.find(q=>q.id===encounter.sagaId && q.arc && pending(q));
+  if(!q || q.arc.index!==encounter.sagaIndex || !sagaChoices(state,q).some(([id])=>id==='fight')) return;
+  q.arc.index++;
+  touch(state);
+  return '「'+q.title+'」战关已破，回任务簿选择结局。';
+}
+
+export function questAction(state,id,action){
+  const fail=message=>({ok:false,message});
+  if(state.flags.dead || state.flags.ascended) return fail('此局已终');
+  syncQuests(state);
+  const q=state.quests.find(item=>item.id===id);
+  if(!q || !pending(q)) return fail('任务已结束');
+  let message;
+  if(action==='track'){
+    state.trackedQuestId=state.trackedQuestId===id?null:id;
+    message=state.trackedQuestId?'已追踪 · '+q.title:'已取消追踪';
+  } else if(action==='abandon' && q.kind!=='main'){
+    settleQuest(state,q,'abandoned','主动放弃');
+    message='已放弃 · '+q.title;
+    addLog(state,'quest',message);
+    addTimeline(state,{kind:'quest',title:message});
+  } else if(q.arc){
+    if(!sagaChoices(state,q).some(([key])=>key===action)) return fail('尚未达到此环条件');
+    if(action==='fight'){
+      if(state.player.hp<=1) return fail('气血不足，请先休整');
+      return {ok:true,encounter:{name:q.arc.enemy,desc:q.desc,tier:Math.min(3,state.player.realm+1),sagaId:id,sagaIndex:q.arc.index}};
+    }
+    if(action==='dig'){
+      q.arc.index++;
+      message='宝匣已开，可在任务簿领取遗宝。';
+    } else {
+      q.arc.choice=action;
+      settleQuest(state,q,'done');
+      message=q.feedback;
+    }
+  } else if(action==='deliver' && q.status==='ready'){
+    const issue=deliveryIssue(state,q);
+    if(issue) return fail(issue);
+    const items=measure(state,q);
+    if(!q.objectives.every(o=>o.done)) return fail('物品不足');
+    for(const [item,qty] of items) removeItem(state,item,qty,'任务交付',q.title);
+    const result=settleQuest(state,q,'done');
+    message='交付成功 · '+q.title+' '+result.events.join('、');
+  } else return fail('当前无法进行此操作');
+  touch(state);
+  return {ok:true,message};
+}
+
+export function upsertQuest(state,raw){
+  const result=updateQuest(state,raw,false);
+  if(result) syncQuests(state);
+  return result;
+}
+function updateQuest(state,raw,internal) {
   const input = sanitizeQuest(raw);
   if (!input) return null;
   if (!Array.isArray(state.quests)) state.quests = [];
-  let quest = state.quests.find(
-    (item) => (input.id && item.id === input.id) || item.title === input.title
-  );
+  const same=state.quests.filter(q=>q.title===input.title);
+  const matches=same.filter(pending);
+  if(!input.id && matches.length>1) return null;
+  let quest=input.id?state.quests.find(q=>q.id===input.id):matches[0]||same.at(-1);
+  if(quest?.arc && !internal) return null;
+  if(quest && !pending(quest)) return {quest,created:false,statusChanged:false,events:[]};
+  if(!quest && input.id && state.archivedQuestIds?.includes(input.id)) return null;
+  if(!internal){
+    if(['ready','abandoned'].includes(input.status)) delete input.status;
+    if(input.status==='done' && quest && (quest.npc || quest.destination)){
+      for(const o of quest.objectives) if(!o.type) o.done=true;
+    }
+    if(input.status==='done' && (quest?.npc || quest?.destination || input.npc || input.destination ||
+      [...(quest?.objectives||[]),...(input.objectives||[])].some(o=>o.type))) delete input.status;
+  }
   let created = false;
   let previousStatus = quest?.status || '';
   if (!quest) {
     quest = {
-      id: uid('quest'),
+      id: input.id || uid('quest'),
+      eventKey:raw.eventKey || '',
+      npc:input.npc || '', destination:input.destination || '',
+      deadline:input.days?questDay(state)+input.days:null,
       title: input.title,
       desc: input.desc || '',
       kind: input.kind || 'side',
@@ -1128,7 +1304,12 @@ export function upsertQuest(state, raw) {
       completedTurn: null
     };
     state.quests.push(quest);
-    if (state.quests.length > 80) state.quests.shift();
+    if (state.quests.length > 80) {
+      const old=state.quests.findIndex(q=>q!==quest && !pending(q));
+      if(old<0){state.quests.pop();return null;}
+      (state.archivedQuestIds??=[]).push(state.quests[old].id);
+      state.quests.splice(old,1);
+    }
     created = true;
     addTimeline(state, {
       kind: 'quest',
@@ -1141,12 +1322,16 @@ export function upsertQuest(state, raw) {
     if (input.kind) quest.kind = input.kind;
     if (input.faction) quest.faction = input.faction;
     if (input.note) quest.note = input.note;
-    if (input.rewards) quest.rewards = { ...(quest.rewards || {}), ...input.rewards };
+    if (input.rewards && !quest.objectives.some(o=>o.type)) {
+      const {gift,...numeric}=input.rewards;
+      quest.rewards={...quest.rewards,...numeric};
+    }
     if (input.objectives) {
+      const structured=quest.objectives.some(o=>o.type);
       for (const item of input.objectives) {
         const found = (quest.objectives || []).find((entry) => entry.text === item.text);
-        if (found) found.done = found.done || item.done;
-        else quest.objectives.push({ ...item });
+        if (found) { if(!found.type) found.done ||= item.done; }
+        else if(!structured && quest.objectives.length<6) quest.objectives.push({ ...item });
       }
     }
     if (input.status) quest.status = input.status;
@@ -1157,10 +1342,12 @@ export function upsertQuest(state, raw) {
     for (const objective of quest.objectives || []) objective.done = true;
   }
   const statusChanged = quest.status !== previousStatus;
+  if(quest.arc && statusChanged && !pending(quest)) closeSaga(state,quest,quest.arc.choice);
   const events = [];
-  if (quest.status === 'done' && statusChanged && !quest.completedTurn) {
+  if (quest.status === 'done' && statusChanged && quest.completedTurn==null) {
     quest.completedTurn = Math.max(0, Number(state.turn) || 0);
     events.push(...grantQuestRewards(state, quest));
+    notifyQuest(state,'完成「'+quest.title+'」 '+events.join('、'));
     const rewardText = events.length ? `：${events.join('、')}` : '';
     addTimeline(state, {
       kind: 'quest',
@@ -1169,6 +1356,7 @@ export function upsertQuest(state, raw) {
     });
     addLog(state, 'quest', `完成任务「${quest.title}」${rewardText}。`);
   } else if (quest.status === 'failed' && statusChanged) {
+    notifyQuest(state,'任务失败 · '+quest.title);
     addTimeline(state, {
       kind: 'quest',
       title: `任务失败「${quest.title}」`,
@@ -1272,6 +1460,7 @@ export function addLog(state, type, text, meta = {}) {
 }
 
 export function touch(state) {
+  syncQuests(state);
   state.updatedAt = new Date().toISOString();
 }
 
@@ -1298,7 +1487,7 @@ export function gainExp(state, amount) {
   const root = ROOTS.find((item) => item.id === player.roots) || ROOTS[2];
   const tired = staminaOf(player) < 20;
   const gained = Math.round(
-    (Number(amount) || 0) * (root.exp || 1) * (tired ? 0.6 : 1)
+    (Number(amount) || 0) * (root.exp || 1) * (tired ? 0.6 : 1) * ((state.opening?.rules?.exp || 100)/100)
   );
   const events = [];
   if (gained <= 0) return events;
@@ -1333,6 +1522,7 @@ export function gainExp(state, amount) {
       break;
     }
   }
+  syncQuests(state);
   return events;
 }
 
@@ -1475,7 +1665,13 @@ export function advanceTime(state, days, { onRoad = false } = {}) {
   if (totalDays <= 0) return [];
   const events = [];
   const player = state.player;
+  const previousPeriod=period(state.time);
   const roll = addDays(state.time, totalDays);
+  tickFronts(state);
+  if (previousPeriod!==period(state.time)) {
+    const news=newsSummary(state);
+    if (news) addLog(state,'world',news);
+  }
   if (state.player.pillToxicity) state.player.pillToxicity = Math.max(0,state.player.pillToxicity - totalDays*5);
   for (const weather of advanceWeather(state, totalDays)) {
     addLog(state, 'world', `天色转${weather.name}。${weather.desc}`);
@@ -1513,6 +1709,7 @@ export function advanceTime(state, days, { onRoad = false } = {}) {
       events.push('寿元已尽');
     }
   }
+  syncQuests(state);
   return events;
 }
 
@@ -1552,6 +1749,12 @@ export function useItem(state, id) {
   const def = getItemDef(state, id);
   if (!def) return { ok: false, message: '此物来历不明，无法使用。' };
   if (countItem(state, id) <= 0) return { ok: false, message: `你身上没有${def.name}。` };
+  if (def.insight) {
+    if (state.player.insightBonus) return {ok:false,message:'上一枚悟道丹药力尚存。'};
+    removeItem(state,id,1);
+    takePill(state.player,def);
+    return {ok:true,message:'灵台澄明，下次有效参悟额外增加 '+state.player.insightBonus+' 点。'};
+  }
   const kind = itemKindOf(def);
   if (kind === 'material') {
     return { ok: false, message: `${def.name}是炼制材料，需在炼丹或炼器中取用。` };
@@ -1613,8 +1816,8 @@ export function equipItem(state, id) {
       )} 点。`
     };
   }
-  if (current) addItem(state, current, 1);
-  removeItem(state, id, 1);
+  if (current) addItem(state, current, 1, '卸下');
+  removeItem(state, id, 1, '装备');
   state.player.equipment[def.slot] = id;
   state.player.hp = Math.min(state.player.hp, maxHp(state.player, state));
   state.player.spirit = Math.min(state.player.spirit, maxSpirit(state.player, state));
@@ -1668,7 +1871,7 @@ export function unequipItem(state, slot) {
   const def = getItemDef(state, id);
   if (!id || !def) return { ok: false, message: '该处并无装备。' };
   state.player.equipment[slot] = null;
-  addItem(state, id, 1);
+  addItem(state, id, 1, '卸下');
   state.player.hp = Math.min(state.player.hp, maxHp(state.player, state));
   state.player.spirit = Math.min(state.player.spirit, maxSpirit(state.player, state));
   return { ok: true, message: `你卸下了${def.name}。` };
@@ -1678,6 +1881,7 @@ export function addSkill(state, name) {
   if (!name || state.player.skills.includes(name)) return false;
   state.player.skills.push(name);
   if (state.player.skillStudy) delete state.player.skillStudy[name];
+  syncQuests(state);
   return true;
 }
 
@@ -1912,13 +2116,13 @@ export function collapseSubordinateMapNodes(state) {
   }
 }
 
-function addMapNodes(state, list) {
+export function addMapNodes(state, list) {
   const changes = [];
   const map = state.map;
   const current = currentMapNode(map);
   for (const item of list || []) {
-    if (!item?.name || findMapNode(map, item.name)) continue;
-    const id = `map_${state.turn}_${map.nodes.length}`;
+    if (!item?.name || storyDestination(state,item.name)) continue;
+    const id = `map_${map.zone}_${state.turn}_${map.nodes.length}`;
     const links = [];
     for (const key of item.links || []) {
       const linked = findMapNode(map, key);
@@ -2066,46 +2270,50 @@ function syncCompanionLocations(state) {
   for (const npc of state.npcs || []) {
     if (npc.companion) npc.location = state.location;
   }
+  for (const b of state.beasts || []) if (b.status==='bonded') b.location=state.location;
 }
 
-function moveMapTo(state, key) {
-  const map = state.map;
-  let node = findMapNode(map, key);
-  let place = null;
+function moveMapTo(state, key, narrative, delta) {
+  const map=state.map;
+  const current=currentMapNode(map);
+  let node=findMapNode(map,key);
+  const destination=storyDestination(state,key);
+  if (!node && destination) {
+    const trip=travelTo(state,destination,delta.travelMode || 'foot',{story:true});
+    return trip.ok ? {ok:true,trip} : trip;
+  }
+  let place=null;
   if (!node) {
-    for (const candidate of map.nodes || []) {
-      const found = (candidate.places || []).find(
-        (item) => item.name === key || `${candidate.name} · ${item.name}` === key
-      );
-      if (!found) continue;
-      node = candidate;
-      place = found;
-      break;
+    const matches=[];
+    for (const host of map.nodes) for (const p of host.places || []) {
+      if (p.name===key || host.name+' · '+p.name===key) matches.push({node:host,place:p});
+    }
+    const match=matches.find(m=>m.node===current) || (matches.length===1 && matches[0]);
+    if (!match) return {ok:false,message:'无法确定「'+key+'」所在位置，未移动。'};
+    ({node,place}=match);
+  }
+  let trip=null;
+  if (node!==current) {
+    const forced = String(narrative).split(/[。！？\n]/).some(s=>s.includes(node.name) &&
+      /被掳|被劫|被传送|被卷入|坠入|跌入|被抛至|被带往/.test(s) && !/未能|险些|差点|并未|若是/.test(s));
+    if (!forced) {
+      const mode=delta.travelMode || 'foot';
+      trip=travelTo(state,node.id,mode,{story:true});
+      if (!trip.ok) return trip;
+    } else {
+      map.currentId=node.id;
+      node.discovered=true;
+      revealAround(map,node,state.turn);
+      if (!state.visited.includes(node.id)) state.visited.push(node.id);
     }
   }
-  if (!node) return null;
-  const from = currentMapNode(map);
-  node.discovered = true;
-  node.changedTurn = state.turn;
-  if (place) place.discovered = true;
-  map.currentId = node.id;
-  map.currentPlaceId = place ? place.id : null;
-  state.location = place ? `${node.name} · ${place.name}` : node.name;
-  if (!Array.isArray(state.visited)) state.visited = [];
-  if (!state.visited.includes(node.id)) state.visited.push(node.id);
-  const distance =
-    from && from !== node
-      ? Math.hypot((Number(from.x) || 0) - (Number(node.x) || 0), (Number(from.y) || 0) - (Number(node.y) || 0))
-      : 0;
-  const staminaCost = Math.min(25, 6 + Math.round(distance / 5));
-  const staminaSpent = spendStamina(state, staminaCost);
+  node.changedTurn=state.turn;
+  if (place) place.discovered=true;
+  map.currentPlaceId=place?.id || null;
+  state.location=place ? node.name+' · '+place.name : node.name;
   syncCompanionLocations(state);
-  addLog(
-    state,
-    'map',
-    `你来到${state.location}${staminaSpent ? `（精力 -${staminaSpent}）` : ''}。`
-  );
-  return { node, from, place, staminaCost: staminaSpent };
+  if (!trip) addLog(state,'map','你来到'+state.location+'。');
+  return {ok:true,trip};
 }
 
 function applyTravelEvent(state, event) {
@@ -2127,50 +2335,46 @@ function applyTravelEvent(state, event) {
   addLog(state, 'map', event.text);
 }
 
-export function travelTo(state, targetId) {
-  const map = state.map;
-  const current = currentMapNode(map);
-  const target = findMapNode(map, targetId);
-  if (!current) return { ok: false, message: '舆图尚未记录你所在之处。' };
-  if (!target) return { ok: false, message: '舆图上没有这处地方。' };
-  if (target.discovered === false) return { ok: false, message: '此地尚未被发现。' };
-  if (!(current.links || []).includes(target.id)) {
-    return { ok: false, message: `从${current.name}无法直接前往${target.name}。` };
+export function travelTo(state, targetId, mode='foot', {story=false}={}) {
+  const plan=planTrip(state,targetId,mode);
+  if (!plan.ok) return plan;
+  const {from,to,map,cross,path,days,stamina,stones,spirit}=plan;
+  if (cross) {
+    const regions=state.regions ||= {};
+    regions[mapZone(state.map)]=state.map;
+    delete regions[mapZone(map)];
+    state.map=map;
+    prepareRegion(map);
+    for (const n of map.nodes) normalizeMapPlaces(n);
   }
-  const baseDays = travelDays(current, target);
-  const weather = weatherOf(state);
-  const days = Math.max(1, Math.min(7, Math.round(baseDays * (weather.travel || 1))));
-  const staminaCost = Math.min(30, 6 + days * 3);
-  if (staminaOf(state.player) <= 0) {
-    return { ok: false, message: '精力耗尽，先打坐调息或住店歇息，再启程。' };
+  const found=[];
+  state.visited ||= [];
+  for (const n of path.slice(1)) {
+    if (!state.visited.includes(n.id)) state.visited.push(n.id);
+    found.push(...revealAround(map,n,state.turn));
   }
-  map.currentId = target.id;
-  map.currentPlaceId = null;
-  state.location = target.name;
-  if (!Array.isArray(state.visited)) state.visited = [];
-  if (!state.visited.includes(target.id)) state.visited.push(target.id);
+  map.currentId=to.id;
+  map.currentPlaceId=null;
+  openFront(state);
+  state.location=to.name;
   syncCompanionLocations(state);
-  const events = advanceTime(state, days, { onRoad: true });
-  spendStamina(state, staminaCost);
-  addLog(
-    state,
-    'map',
-    `你从${current.name}启程，耗时 ${days} 日抵达${target.name}（精力 -${staminaCost}）。`
-  );
-  const travelEvent = rollTravelEvent({ from: current, to: target, weather: weatherOf(state) });
-  if (travelEvent) {
-    applyTravelEvent(state, travelEvent);
-    events.push(travelEvent.text);
+  spendStamina(state,stamina);
+  state.player.stones-=stones;
+  state.player.spirit-=spirit;
+  const departure=weatherOf(state);
+  const events=advanceTime(state,days,{onRoad:true});
+  const cost=[days?days+' 日':'即刻抵达',stamina?'精力 −'+stamina:'',spirit?'灵力 −'+spirit:'',stones?'灵石 −'+stones:''].filter(Boolean);
+  const message='从'+from.name+MODES[mode]+'前往'+to.name+'，'+cost.join('，')+'。'+
+    (found.length?'新发现「'+found.join('、')+'」。':'');
+  addLog(state,'map',message);
+  // 剧情旅行的事件由正文给出，避免重复触发第二场遭遇。
+  const event=story || !days || state.flags.dead ? null : rollTravelEvent({from,to,weather:departure,routeDanger:plan.danger});
+  if (event) {
+    applyTravelEvent(state,event);
+    events.push(event.text);
   }
   touch(state);
-  return {
-    ok: true,
-    message: `你来到${target.name}，路上耗时 ${days} 日，精力 -${staminaCost}。`,
-    days,
-    events,
-    event: travelEvent,
-    node: target
-  };
+  return {ok:true,message,days,events,event,node:to,found,staminaCost:stamina,spirit,stones};
 }
 
 /** 进入当前地点内部的某个小地点，不额外耗时。 */
@@ -2217,10 +2421,28 @@ export function leaveMapPlace(state) {
 /**
  * 应用模型返回的数值增量（已通过 protocol 白名单校验）。
  */
-export function applyStateDelta(state, delta) {
+export function applyStateDelta(state, delta, {narrative='',journey=delta,commissionBatch=null}={}) {
+  excludeTravelCharge(state,delta,journey,narrative);
   const player = state.player;
   const changes = [];
   const events = [];
+  // 同一轮正文可能同时给出完成标记、奖赏与交付扣物，结构化委托由本地结算。
+  if(commissionBatch && delta.quests?.length) commissionBatch.push(...delta.quests);
+  const requested=commissionBatch || delta.quests || [];
+  const gifts=[...(state.quests||[]).filter(q=>pending(q)||q.completedTurn===state.turn),...requested]
+    .map(q=>q.rewards?.gift).filter(Boolean);
+  const promised=new Set(gifts.map(g=>g.name));
+  const manuals=new Set(gifts.filter(g=>g.kind==='jade').map(g=>g.skillName));
+  const reported=requested.filter(q=>q.status==='done').map(raw=>
+    state.quests?.find(q=>raw.id?q.id===raw.id:q.title===raw.title))
+    .filter(q=>q && (q.npc || q.destination || q.objectives?.some(o=>o.type)));
+  if(reported.length){
+    delta={...delta};
+    for(const key of ['stones','exp','reputation']){
+      const expected=reported.reduce((sum,q)=>sum+(q.rewards?.[key]||0),0);
+      if(expected && delta[key]===expected) delete delta[key];
+    }
+  }
 
   if (Number.isFinite(delta.hp) && delta.hp !== 0) {
     const before = player.hp;
@@ -2272,6 +2494,7 @@ export function applyStateDelta(state, delta) {
   }
   const aliasedIds = new Map();
   for (const def of delta.itemDefs || []) {
+    if (promised.has(def?.name)) continue;
     if (!def?.id || !def.name || ITEMS[def.id] || state.customItems[def.id]) continue;
     const known = idByName.get(def.name);
     if (known) {
@@ -2288,10 +2511,10 @@ export function applyStateDelta(state, delta) {
   }
   for (const item of delta.addItems || []) {
     const id = aliasedIds.get(item.id) || item.id;
-    if (!getItemDef(state,id)) continue;
+    if (!getItemDef(state,id) || promised.has(getItemDef(state,id)?.name)) continue;
     const def = state.customItems?.[id];
     if (def && !def.acquired) def.acquired = {turn:state.turn,location:delta.mapMove || state.location};
-    addItem(state, id, item.qty || 1);
+    addItem(state, id, item.qty || 1, '剧情获得',delta.mapMove || state.location);
     changes.push(`获得${getItemDef(state, id)?.name || id}×${item.qty || 1}`);
     recordCodexItem(state, id, state.turn);
   }
@@ -2301,7 +2524,9 @@ export function applyStateDelta(state, delta) {
   }
   for (const item of delta.removeItems || []) {
     const id = aliasedIds.get(item.id) || item.id;
-    if (removeItem(state, id, item.qty || 1)) {
+    if(reported.some(q=>q.objectives?.some(o=>o.type==='deliver' &&
+      (o.target===id || o.target===getItemDef(state,id)?.name) && o.count===(item.qty||1)))) continue;
+    if (removeItem(state, id, item.qty || 1,'剧情支出')) {
       const consumed = (delta.pillsTaken || []).filter(p => p.id === id).reduce((n,p)=> n+p.qty,0);
       if (consumed) takePill(player,getItemDef(state,id),Math.min(item.qty,consumed));
       changes.push(`失去${getItemDef(state, id)?.name || id}×${item.qty || 1}`);
@@ -2313,6 +2538,7 @@ export function applyStateDelta(state, delta) {
   }
   applyStudy(state,delta,changes);
   for (const name of delta.skills || []) {
+    if (manuals.has(name)) continue;
     if (delta.skillDefs?.some(def => def.name === name)) continue;
     state.customSkills = state.customSkills || {};
     if (
@@ -2333,7 +2559,7 @@ export function applyStateDelta(state, delta) {
     }
   }
   for (const def of delta.skillDefs || []) {
-    if (!def?.name) continue;
+    if (!def?.name || manuals.has(def.name)) continue;
     const before = state.customSkills[def.name] || null;
     const isNew = !before;
     if (isNew && Object.keys(state.customSkills).length >= 120) {
@@ -2404,8 +2630,28 @@ export function applyStateDelta(state, delta) {
       state.player.karma = state.player.karma.slice(-20);
     }
   }
-  for (const raw of delta.quests || []) {
-    const result = upsertQuest(state, raw);
+  if (Array.isArray(delta.mapAdd)) {
+    changes.push(...addMapNodes(state, delta.mapAdd));
+  }
+  if (Array.isArray(delta.mapUpdate)) {
+    changes.push(...updateMapNodes(state, delta.mapUpdate));
+  }
+  if (Array.isArray(delta.mapDiscover)) {
+    changes.push(...discoverMapNodes(state, delta.mapDiscover));
+  }
+  if (Array.isArray(delta.placeAdd)) {
+    changes.push(...addMapPlaces(state, delta.placeAdd));
+  }
+  if(delta.mapAdd?.length) collapseSubordinateMapNodes(state);
+  for (const raw of (commissionBatch ? [] : delta.quests || [])) {
+    const checked=prepareCommission(state,raw);
+    if(checked.reason){
+      events.push(checked.reason);
+      addLog(state,'quest',checked.reason);
+      notifyQuest(state,checked.reason);
+      continue;
+    }
+    const result = upsertQuest(state, checked.quest);
     if (!result) continue;
     if (result.created) changes.push(`接取「${result.quest.title}」`);
     if (result.statusChanged && result.quest.status === 'done') {
@@ -2432,36 +2678,38 @@ export function applyStateDelta(state, delta) {
     const entry = addTimeline(state, raw);
     if (entry) changes.push(`纪事「${entry.title}」`);
   }
-  if (Number.isFinite(delta.timeAdvance) && delta.timeAdvance > 0) {
-    events.push(...advanceTime(state, delta.timeAdvance));
-  } else if (Number.isFinite(delta.timeHours) && delta.timeHours > 0) {
-    events.push(...advanceHours(state, delta.timeHours));
-  }
-  if (Array.isArray(delta.mapAdd)) {
-    changes.push(...addMapNodes(state, delta.mapAdd));
-  }
-  if (Array.isArray(delta.mapUpdate)) {
-    changes.push(...updateMapNodes(state, delta.mapUpdate));
-  }
-  if (Array.isArray(delta.mapDiscover)) {
-    changes.push(...discoverMapNodes(state, delta.mapDiscover));
-  }
-  if (Array.isArray(delta.placeAdd)) {
-    changes.push(...addMapPlaces(state, delta.placeAdd));
-  }
+  let trip=null;
   if (typeof delta.mapMove === 'string' && delta.mapMove.trim()) {
-    const moved = moveMapTo(state, delta.mapMove.trim());
-    if (moved) {
-      const label = moved.place ? `${moved.node.name} · ${moved.place.name}` : moved.node.name;
-      changes.push(
-        `抵达「${label}」${moved.staminaCost ? `（精力 -${moved.staminaCost}）` : ''}`
-      );
+    const moved=moveMapTo(state,delta.mapMove.trim(),narrative,delta);
+    if (!moved.ok) {
+      changes.push('未能赶路 · '+moved.message);
+      events.push('未能赶路 · '+moved.message);
+      delete delta.timeAdvance;
+      delete delta.timeHours;
+      delta.journeySettled=true;
     }
+    else {
+      trip=moved.trip;
+      changes.push('抵达「'+state.location+'」');
+      if (trip) {
+        events.push(...trip.events);
+        changes.push(trip.message);
+      }
+    }
+  }
+  if (!trip && delta.timeAdvance>0) events.push(...advanceTime(state,delta.timeAdvance));
+  else if (!trip && delta.timeHours>0) events.push(...advanceHours(state,delta.timeHours));
+  if (trip) {
+    delta.timeAdvance=trip.days;
+    delta.journeyQuote={path:true,stones:trip.stones,spirit:trip.spirit};
+    delete delta.timeHours;
+    delta.journeySettled=true;
   }
   collapseSubordinateMapNodes(state);
   if (typeof delta.summary === 'string' && delta.summary.trim()) {
     state.summary = delta.summary.trim().slice(0, 220);
   }
 
+  syncQuests(state);
   return { changes, events };
 }

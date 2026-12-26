@@ -1,3 +1,5 @@
+import { exploreSite, settleSiteHunt } from './game/exploration.js';
+import { ambush, settleHunt } from './game/relic-history.js';
 import { choiceLimit, cleanChoices, lengthRange } from './game/narration.js';
 import { $, $$, el, clear } from './util/dom.js';
 import { battleReport, followUps, storyMessages, requestBattleStory, storyStillCurrent } from './game/battle-story.js';
@@ -55,7 +57,11 @@ import {
   clearChoices,
   setChoicesBusy
 } from './ui/narrative.js';
-import { renderLeftPanel, renderRightPanel } from './ui/panel.js';
+import { acceptSaga, settleSagaFight, questAction, takeQuestNotices } from './game/state.js';
+import { pending, tracked, nextGoal, questDestination, questNode, questDay } from './game/quest-progress.js';
+import { WORLD_POIS } from './game/worldmap.js';
+import { questBook, renderLeftPanel, renderRightPanel } from './ui/panel.js';
+import { localOpening, openingMessages, parseOpening } from './game/opening.js';
 import { openNewGame } from './ui/newgame.js';
 import { openSettings } from './ui/settings.js';
 import { openSaves } from './ui/saves.js';
@@ -565,9 +571,11 @@ async function startNewGame(config) {
     presetId: resolvePresetId(presets, getActivePresetId())
   });
   syncPresetSelection(state);
-  const opening = scene.text;
-
-  pushHistory(state, 'assistant', opening);
+  const opening=localOpening(state);
+  pushHistory(state,'assistant',opening.text);
+  const first=state.history.at(-1);
+  first.choices=opening.choices;
+  state.opening.source='local';
   addLog(state, 'system', `仙途伊始：${state.name}。`);
   touch(state);
   setActiveSaveId(state.id);
@@ -581,7 +589,42 @@ async function startNewGame(config) {
   } catch (error) {
     toast(`存档写入失败：${error.message}`, 'error');
   }
-  toast('仙途已启，愿道心澄明。', 'success');
+  if(config.aiOpening && settings?.hasKey){
+    void personalizeOpening(state,first);
+  }else toast(config.aiOpening?'未配置 AI，已使用本地开场。':'仙途已启，愿道心澄明。','info');
+}
+
+async function personalizeOpening(state,first){
+  const request=uid('opening');
+  const stamp=state.updatedAt;
+  const valid=()=>getState()===state && !busy && state.updatedAt===stamp && state.turn===0 && state.history.at(-1)===first;
+  toast('正在推演序章。现在行动会保留本地开场。','info');
+  let timer;
+  try{
+    const response=await Promise.race([
+      getApi().llm.chat(request,openingMessages(state),{temperature:0.8,maxTokens:1200}),
+      new Promise(resolve=>{timer=setTimeout(()=>{
+        resolve(null);
+        Promise.resolve(getApi().llm.abort(request)).catch(()=>{});
+      },25000);})
+    ]);
+    if(!valid()) return;
+    const draft=response?.ok && parseOpening(response.text);
+    if(!draft) return toast('序章推演未完成，已保留本地开场。','warn');
+    Object.assign(first,{content:draft.text,choices:draft.choices});
+    const starter=state.quests.find(q=>q.id===state.trackedQuestId);
+    if(starter && starter.status==='active'){
+      if(draft.title) starter.title=draft.title;
+      if(draft.hook) starter.desc=draft.hook+' '+starter.desc;
+    }
+    state.opening.source='ai';
+    touch(state);
+    renderAll();
+    renderNarrativeFromState();
+    await saveNow(state).catch(error=>toast('存档失败：'+error.message,'error'));
+  }catch{
+    if(valid()) toast('序章推演失败，已保留本地开场。','warn');
+  }finally{clearTimeout(timer);}
 }
 
 function renderNarrativeFromState() {
@@ -905,10 +948,11 @@ async function callEvolutionStage(stage, ctx, tracker) {
         customItems: ctx.state.customItems, battlePending: ctx.battlePending
       });
       if (!parsed.errors.length) {
+        if (stage.key==='map') ctx.journey=parsed.delta;
         return () => {
           const notes = reconcileStory(parsed.delta,ctx,stage.key);
           for (const note of [...(parsed.warnings || []),...notes]) addLog(ctx.state,'system',note);
-          const applied = applyStateDelta(ctx.state, parsed.delta);
+          const applied = applyStateDelta(ctx.state, parsed.delta,{narrative:ctx.narrative,journey:ctx.journey,commissionBatch:ctx.commissionBatch});
           Object.assign(ctx.delta, parsed.delta);
           if (stage.key === 'map') ctx.mapReady = true;
           tracker.finish(stage.key, {
@@ -974,6 +1018,7 @@ async function runEvolutionStages(ctx, tracker) {
   );
   const events = [];
   const changes = [];
+  ctx.commissionBatch=[];
   // 请求并行，按角色、地图、物品顺序写入，获得地点与境界不受网络响应先后影响。
   for (const commit of results) {
     if (!commit) continue;
@@ -981,12 +1026,19 @@ async function runEvolutionStages(ctx, tracker) {
     events.push(...applied.events);
     changes.push(...applied.changes);
   }
+  const quests=ctx.commissionBatch;
+  delete ctx.commissionBatch;
+  if(quests.length){
+    const applied=applyStateDelta(ctx.state,{quests});
+    changes.push(...applied.changes);
+    events.push(...applied.events);
+  }
   return { events, changes };
 }
 
 function settleStoryTime({ state, since, narrative, delta, encounter }) {
   if (state.flags?.dead || state.flags?.ascended) return;
-  if (!(delta.timeAdvance > 0 || delta.timeHours > 0) && !hasTimePassage(narrative)) {
+  if (!delta.journeySettled && !(delta.timeAdvance > 0 || delta.timeHours > 0) && !hasTimePassage(narrative)) {
     for (const event of advanceHours(state, 1)) addLog(state, 'story', event);
   }
   if (state.flags?.dead || state.flags?.ascended) return;
@@ -1172,7 +1224,7 @@ async function sendAction(rawText, { extraInstruction = '' } = {}) {
   const ctx = { state, input: text, narrative: body || '', turn: state.turn, battlePending,
     previousBattle, since: { ...state.time }, delta: parsed.delta, mapReady: !staged, encounter };
   if (!staged) parsed.warnings.push(...reconcileStory(parsed.delta,ctx));
-  const applied = applyStateDelta(state, parsed.delta);
+  const applied = applyStateDelta(state, parsed.delta,{narrative:body});
   let autoNpcAdded = 0;
   for (const { name, count } of extractSpeakerNames(body || '')) {
     if (autoNpcAdded >= 2) break;
@@ -1219,7 +1271,14 @@ async function sendAction(rawText, { extraInstruction = '' } = {}) {
   }
   if (ctx.mapReady) settleStoryTime(ctx);
   // 角色与物品演化都落地后再校验，允许使用刚获得的丹药或新学会的术法。
-  const choices = cleanChoices(proposedChoices, settings.gen?.narration, state);
+  if (!encounter && ctx.mapReady) {
+    encounter = ambush(state);
+    if (encounter) {
+      addLog(state,'danger',encounter.desc);
+      appendSystem(encounter.desc,'warn');
+    }
+  }
+  const choices = encounter ? [] : cleanChoices(proposedChoices, settings.gen?.narration, state);
   if (lastMessage && choices.length) lastMessage.choices = choices;
   const realmAfter = realmTitle(state.player);
   if (realmAfter !== realmBefore) {
@@ -1890,7 +1949,7 @@ function runLocationAction(action) {
   if (action.id === 'rest') result = restAtInn(state);
   else if (action.id === 'meditate') result = meditateRest(state);
   else if (action.id === 'gather') result = gatherAtNode(state);
-  else if (action.id === 'ruin') result = searchRuin(state);
+  else if (action.id === 'ruin' || action.id === 'search') result = searchRuin(state);
   if (!result) return;
   toast(result.message, result.ok ? 'success' : 'warn', result.ok ? 3200 : 2600);
   if (!result.ok) return;
@@ -1965,6 +2024,21 @@ function openMapDialog(selectedId) {
   openMap({
     state,
     selectedId,
+    onWorld:()=>showAtlas(state),
+    onExplore: (id) => {
+      if (busy || state!==getState()) return;
+      const result=exploreSite(state,id);
+      if (!result.ok) return toast(result.message,'warn');
+      forceClose();
+      if (result.dungeon) return openDungeonDialog();
+      if (result.message) appendSystem(result.message,'info');
+      renderAll();
+      saveNow(state).catch(error=>toast('存档失败：'+error.message,'error'));
+      if (state.flags.dead || state.flags.ascended) return void maybeTriggerEnding(state);
+      if (result.encounter) return startEncounterBattle(result.encounter);
+      openMapDialog();
+      toast(result.message,'info');
+    },
     onOpenMarket: openMarketDialog,
     onEnterPlace: (node, place) => {
       const result = enterMapPlace(state, place.id);
@@ -1980,25 +2054,31 @@ function openMapDialog(selectedId) {
       saveNow(state).catch((error) => toast(`存档失败：${error.message}`, 'error'));
       return result;
     },
-    onTravel: (node) => {
-      const result = travelTo(state, node.id);
-      if (!result.ok) return result;
-      appendSystem(result.message, 'good');
-      if (result.event) {
-        appendSystem(result.event.text, result.event.encounter ? 'warn' : 'info');
-      }
-      for (const item of evaluateAchievements(state)) {
-        toast(`成就「${item.name}」 +${item.points} 传承点`, 'success', 3600);
-      }
-      renderAll();
-      saveNow(state).catch((error) => toast(`存档失败：${error.message}`, 'error'));
-      if (result.event?.encounter) {
-        window.setTimeout(() => startEncounterBattle(result.event.encounter), 350);
-      }
-      void maybeTriggerEnding(state);
-      return result;
-    }
+    onTravel:(target,mode)=>depart(state,target,mode)
   });
+}
+
+function showAtlas(state,focusName) {
+  if (!state || busy) return toast('请在当前回合结算后查看地图','warn');
+  const node=currentMapNode(state.map);
+  openWorldMap({state,focusName:focusName || node?.name || state.startScene?.name || '',
+    onTravel:(target,mode)=>depart(state,target,mode)});
+}
+
+function depart(state,target,mode) {
+  if (busy || state!==getState()) return {ok:false,message:'当前存档或回合已变化，请重新打开地图。'};
+  const result=travelTo(state,Number.isInteger(target.index)?target:target.id,mode);
+  if (!result.ok) return result;
+  appendSystem(result.message,'good');
+  if (result.event) appendSystem(result.event.text,result.event.encounter?'warn':'info');
+  for (const item of evaluateAchievements(state)) toast('成就「'+item.name+'」 +'+item.points+' 传承点','success',3600);
+  renderAll();
+  saveNow(state).catch(error=>toast('存档失败：'+error.message,'error'));
+  if (result.event?.encounter) window.setTimeout(()=>{
+    if (getState()===state && currentMapNode(state.map)===result.node) startEncounterBattle(result.event.encounter);
+  },350);
+  void maybeTriggerEnding(state);
+  return result;
 }
 
 function openMarketDialog() {
@@ -2111,7 +2191,21 @@ function startEncounterBattle(encounter) {
   openBattle({
     state,
     encounter: enriched,
-    onFinished: (result, battle) => recordBattleOutcome(state, result, battle),
+    onFinished: (result, battle) => {
+      if (result && !battle.testMode) {
+        const bounty=settleSagaFight(state,encounter,result.winner) || settleSiteHunt(state,encounter,result.winner);
+        if (bounty) result.karma=[result.karma,bounty].filter(Boolean).join('。');
+      }
+      if (encounter.huntTurn != null && result && !battle.testMode) {
+        const note = settleHunt(state,encounter.huntTurn,
+          result.winner === 'player' ? '你击退夺宝客' : result.winner === 'enemy' ? '你不敌夺宝客' : '双方脱离交战');
+        if (note) {
+          result.karma = [result.karma,note].filter(Boolean).join('。');
+          addLog(state,'story',note);
+        }
+      }
+      recordBattleOutcome(state,result,battle);
+    },
     onChanged: () => renderAll()
   });
 }
@@ -2403,13 +2497,75 @@ function breakdownRow(label, value, highlight = false) {
   );
 }
 
+function pursueLead(state,lead){
+  if(busy || state!==getState()) return toast('请等待回合结束','warn');
+  forceClose();
+  const o=lead.objectives[0];
+  const action='我打听「'+lead.title+'」的缘由，若条件相符就接下差事：'+o.text+(o.count>1?'×'+o.count:'')+'。';
+  return sendAction(action,{extraInstruction:'按此地已有线索写委托洽谈，交代对象、数量、地点和与境界相称的报酬，不跳过执行过程。若谈妥，沿用下列目标并起一个独有任务名，可约定一件有来历的谢礼。线索资料：'+JSON.stringify(lead)});
+}
+
+function openQuestBook(state){
+  if(!state || getState()!==state || busy) return toast('请等待回合结束','warn');
+  openModal({title:'仙途任务簿',width:'680px',body:questBook(state,{
+    onSaga:offer=>handleQuest(state,offer,'accept',true),
+    onLead:lead=>pursueLead(state,lead),
+    onQuest:(q,action)=>handleQuest(state,q,action,true)
+  })});
+}
+
+async function handleQuest(state,q,action,modal=false){
+  if(busy || getState()!==state) return toast('请等待回合结束','warn');
+  if(action==='route'){
+    const name=questDestination(state,q);
+    const local=questNode(state,name);
+    if(local?.discovered===false) return toast('此处尚未探明，请先探查周边','warn');
+    if(local) return openMapDialog(local.id);
+    if(WORLD_POIS.some(p=>p.name===name)) return showAtlas(state,name);
+    return toast('舆图尚未记载此处，需先打听线索','warn');
+  }
+  if(action==='abandon'){
+    const ok=await confirmDialog({title:'放弃任务',message:'放弃「'+q.title+'」后，本次任务将结束且无法领取奖励。',okText:'放弃',danger:true});
+    if(!ok) return modal && openQuestBook(state);
+    if(getState()!==state || busy) return;
+  }
+  if(['light','dark'].includes(action)){
+    const ok=await confirmDialog({title:'因果抉择',message:'「'+q.title+'」将走向'+(action==='light'?'善缘':'魔因')+'结局，另一条路将关闭。确定吗？',okText:'定下此念'});
+    if(!ok) return modal && openQuestBook(state);
+    if(getState()!==state || busy) return;
+  }
+  const result=action==='accept'?acceptSaga(state,q):questAction(state,q.id,action);
+  if(result.encounter){
+    forceClose();
+    return startEncounterBattle(result.encounter);
+  }
+  if(!result.ok) return toast(result.message,'warn');
+  renderAll();
+  if(action!=='deliver') toast(result.message,'success');
+  if(modal) openQuestBook(state);
+  saveNow(state).catch(error=>toast('存档失败：'+error.message,'error'));
+}
+
+function renderQuestTrack(state){
+  const bar=$('#quest-track');
+  const q=state && tracked(state);
+  bar.hidden=!state;
+  if(!state) return;
+  bar.textContent=q?'◆ '+q.title+' · '+nextGoal(q)+(q.deadline?' · 余'+(q.deadline-questDay(state))+'日':'')
+    :'任务簿 · '+state.quests.filter(pending).length+' 项在途  ›';
+  bar.title=bar.textContent;
+  bar.onclick=()=>openQuestBook(state);
+  const notices=takeQuestNotices(state);
+  if(notices.length) toast(notices.join(' · '),'info',4800);
+}
+
 function rightPanelHandlers(state) {
   return {
+    onLead:lead=>pursueLead(state,lead),
+    onSaga:offer=>handleQuest(state,offer,'accept'),
+    onQuest:(q,action)=>handleQuest(state,q,action),
     onOpenMap: openMapDialog,
-    onOpenWorldMap: () => {
-      const node = currentMapNode(state?.map);
-      openWorldMap({ state, focusName: node?.name || state?.startScene?.name || '' });
-    },
+    onOpenWorldMap: () => showAtlas(state),
     onOpenNpc: openNpcDetailDialog,
     onOpenBeast: openBeastDetailDialog,
     onForgetMemory: forgetMemoryEntry,
@@ -2434,6 +2590,7 @@ function renderAll() {
   });
   renderRightPanel($('#right-body'), state, rightTab, rightPanelHandlers(state));
   renderSceneBar(state);
+  renderQuestTrack(state);
   renderQuickActions();
   updateComposerState();
 

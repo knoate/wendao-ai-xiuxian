@@ -1,3 +1,4 @@
+import { recognize } from './relic-history.js';
 import { addMemory } from './memory.js';
 import { clampInt } from '../util/clamp.js';
 import { getItemDef, stageNeed } from './stats.js';
@@ -56,6 +57,12 @@ function applyAffinity(npc, delta) {
 export function talkToNpc(state, npc) {
   if (!state || !npc) return { ok: false, message: '人物不存在。' };
   if (!canInteract(state, npc, 'talk')) return { ok: false, message: '本回合已与其交谈，且待下回。' };
+  let recognition = '';
+  for (const id of Object.values(state.player.equipment || {})) {
+    if (id) recognition = recognize(state,npc,id);
+    if (recognition) break;
+  }
+  if (recognition) addLog(state,'story',recognition);
   const base = npcRelationKind(npc.relationship) === 'good' ? 3 : 2;
   const aftermath = npc.battleAftermath;
   const gain = aftermath === 'mercy' ? base + 3 : aftermath === 'levy' ? 0 : base;
@@ -65,7 +72,7 @@ export function talkToNpc(state, npc) {
   const diff = applyAffinity(npc, gain);
   markInteraction(state, npc, prefix + '与' + npc.name + '闲谈', 'talk');
   addLog(state, 'story', prefix || `你与${npc.name}交谈片刻，彼此多了几分了解。`);
-  return { ok: true, message: prefix + `与${npc.name}交谈，好感 ${diff >= 0 ? '+' : ''}${diff}。` };
+  return { ok: true, message: recognition + prefix + `与${npc.name}交谈，好感 ${diff >= 0 ? '+' : ''}${diff}。` };
 }
 
 export function giftToNpc(state, npc, itemId) {
@@ -73,7 +80,7 @@ export function giftToNpc(state, npc, itemId) {
   if (!canInteract(state, npc, 'gift')) return { ok: false, message: '本回合已赠过礼，且待下回。' };
   if (!itemId) return { ok: false, message: '请选择要赠出的物品。' };
   const def = getItemDef(state, itemId);
-  if (!removeItem(state, itemId, 1)) return { ok: false, message: '储物袋中没有这件物品。' };
+  if (!removeItem(state, itemId, 1,'赠予',npc.name)) return { ok: false, message: '储物袋中没有这件物品。' };
   const gain = clampInt(2 + Math.round((def?.value || 10) / 12), 2, 9);
   const diff = applyAffinity(npc, gain);
   markInteraction(state, npc, `赠予${npc.name}${def?.name || itemId}`, 'gift');

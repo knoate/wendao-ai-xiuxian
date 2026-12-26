@@ -1,3 +1,4 @@
+import { evolutionJournal } from './relic-history.js';
 import { TYPES, pillFactor } from '../game/story-items.js';
 import { natalLevel } from '../game/battle-paths.js';
 import { el } from '../util/dom.js';
@@ -33,7 +34,9 @@ import {
   maxCraftTimes,
   sellItem
 } from '../game/economy.js';
-import { studyManual } from '../game/learning.js';
+import { getSkillDef } from '../game/skills.js';
+import { manualSet, relicBond, bondText } from '../game/heritage.js';
+import { cultivateRelic, temperSkill, studyManual } from '../game/learning.js';
 import { openModal, forceClose, toast } from './modal.js';
 import { openMarket } from './market.js';
 
@@ -62,6 +65,9 @@ function qualityTag(def) {
 
 function itemDetails(def) {
   const stats = [
+    def.appraisal?.finding,
+    def.legacy && '传承 · '+def.legacy,
+    def.insight && '下次参悟 +'+def.insight,
     def.affix && '词条 · ' + def.affix,
     def.scroll ? (def.scroll.element === 'ice' ? '冰' : '火') + '系威力 ' + def.scroll.power : itemStatText(def),
     def.toxicity && '丹毒 +' + def.toxicity,
@@ -376,6 +382,39 @@ export function openBag({ state, onChanged } = {}) {
   const renderItems = () => {
     const wrap = el('div', { class: 'form' }, renderGear());
     const items = inventoryList(state);
+    const run = result => {
+      toast(result.message,result.ok ? 'success' : 'warn');
+      if (result.ok) changed();
+    };
+    for (const slot of ['treasure','natal']) {
+      const id = state.player.equipment?.[slot];
+      const b = relicBond(state,id);
+      if (!b) continue;
+      wrap.append(el('section',{class:'heritage-panel'},
+        el('strong',{},bondText(b)),
+        el('div',{class:'item-desc'},b.bound
+          ? '实战催动并获胜可温养一层。三层唤醒器灵，调息缩短一回合，每场首次催动额外护体。'+
+            (b.def.legacy ? (b.resonating ? '传承共鸣，耗灵 −2，护主盾由气血上限的 8% 提升到 12%。' : '研习同门传承并唤醒器灵可共鸣。') : '')
+          : '认主后催动「'+b.art+'」，随温养提升威力。'),
+        b.level<5 ? el('button',{class:'ghost small',onclick:()=>run(cultivateRelic(state,id,b.bound?'feed':'bind'))},
+          b.bound?'温养 · 一阶妖丹 ×1':'结契认主') : null));
+    }
+    const actives = state.player.skills.filter(n=>getSkillDef(state,n)?.active);
+    const materials = items.filter(i=>i.kind==='material' && !i.def.subtype && i.id!=='spirit_herb');
+    if (actives.length && materials.length) {
+      const skill = el('select',{'aria-label':'淬炼术法'},...actives.map(n=>el('option',{value:n},n)));
+      const material = el('select',{'aria-label':'淬炼材料'},...materials.map(i=>el('option',{value:i.id},i.name+' ×'+i.qty)));
+      const button = el('button',{class:'ghost small',onclick:()=>run(temperSkill(state,skill.value,material.value))});
+      const update = () => {
+        const level = state.player.skillPractice?.[skill.value]?.tempering || 0;
+        button.disabled = level>=3 || materials.find(i=>i.id===material.value)?.qty<level+1;
+        button.textContent = level>=3?'已淬炼至三重':'淬炼至第 '+(level+1)+' 重 · 消耗 '+(level+1)+' 份';
+      };
+      skill.onchange = material.onchange = update;
+      wrap.append(el('details',{class:'heritage-panel'},el('summary',{},'术法淬炼 · 每重威力 +2'),skill,material,button));
+      update();
+    }
+    if (state.player.insightBonus) wrap.append(el('div',{class:'item-hint'},'悟道药力尚存 · 下次有效参悟 +'+state.player.insightBonus));
     if (state.player.pillToxicity || items.some(i => i.def.toxicity)) {
       wrap.append(el('div',{class:'item-hint'},'丹毒 ' + (state.player.pillToxicity || 0) +
         '/100 · 含丹毒的丹药当前药效 ' + Math.round(100*pillFactor(state.player)) + '% · 每过一日消退 5 点'));
@@ -396,11 +435,12 @@ export function openBag({ state, onChanged } = {}) {
     for (const item of items) {
       const usable =
         item.kind === 'consumable' &&
-        (item.type === 'heal' ||
+        (item.type === 'insight' || item.type === 'heal' ||
           item.type === 'spirit' ||
           Number(item.effect?.heal) > 0 ||
           Number(item.effect?.spirit) > 0);
       const equipable = item.kind === 'equipment';
+      const pieces = manualSet(state,item.def);
       const studyable = item.kind === 'manual' && item.def?.skill;
       const sellable = Number(item.value) > 0;
       const hint = equipable
@@ -420,7 +460,7 @@ export function openBag({ state, onChanged } = {}) {
             return `与当前${current.name}相当`;
           })()
         : item.kind === 'manual'
-          ? '研习后可习得其中功法'
+          ? (pieces?.text || '研习后可习得其中功法')
           : item.kind === 'material'
             ? '炼丹 / 炼器材料'
             : item.type === 'breakthrough' || Number(item.effect?.breakthrough) > 0
@@ -498,7 +538,7 @@ export function openBag({ state, onChanged } = {}) {
                       if (result.ok) changed();
                     }
                   },
-                  '研习'
+                  pieces ? '合卷研习' : '研习'
                 )
               : null,
             sellable
@@ -642,6 +682,7 @@ export function openBag({ state, onChanged } = {}) {
     const body = el('div', { class: 'form' });
     body.append(el('div', { class: 'bag-head' }, el('span', {}, '灵石'), el('b', {}, state.player.stones)));
     if (mode === 'items') body.append(renderItems());
+    else if (mode === 'journal') body.append(evolutionJournal(state,changed));
     else if (mode === 'alchemy') body.append(renderCrafts('alchemy'));
     else if (mode === 'forge') body.append(renderCrafts('forge'));
     else body.append(renderCrafts(mode));
@@ -653,6 +694,7 @@ export function openBag({ state, onChanged } = {}) {
         ? el(
             'div',
             { class: 'bag-tools' },
+            el('button',{class:'ghost small',onclick:()=>{mode='journal';render();}},'演化录'),
             el('button', { class: 'ghost small', onclick: () => { mode = 'alchemy'; render(); } }, '炼丹'),
             el('button', { class: 'ghost small', onclick: () => { mode = 'forge'; render(); } }, '炼器'),
             el('button', { class: 'ghost small', onclick: () => { mode = 'talisman'; render(); } }, '符箓'),
@@ -678,7 +720,7 @@ export function openBag({ state, onChanged } = {}) {
       title:
         mode === 'items'
           ? '储物袋'
-          : mode === 'alchemy'
+          : mode === 'journal' ? '演化录 · 物品与传承' : mode === 'alchemy'
             ? '丹房 · 炼丹'
             : mode === 'forge'
               ? '器坊 · 炼器'

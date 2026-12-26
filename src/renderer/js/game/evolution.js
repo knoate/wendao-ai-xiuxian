@@ -1,9 +1,12 @@
+import { heritageText } from './heritage.js';
 import { STUDY_RULE, studyText } from './story-study.js';
 import { DESIGN_HINT } from './skill-design.js';
 import { ITEM_RULE } from './story-items.js';
 import { MEMORY_RULES, memoryText } from './memory.js';
 import { parseStateDelta } from './protocol.js';
 import { getItemDef, realmTitle, stageNeed, maxHp, maxSpirit } from './stats.js';
+import { commissionContext, commissionRule } from './quest-director.js';
+import { questSnapshot } from './quests.js';
 import { npcAffinity, npcTraitNames } from './npcs.js';
 
 /** 正文之后并行结算的三路演化。 */
@@ -38,14 +41,14 @@ export const EVOLUTION_FIELDS = {
     'summary',
     'flags'
   ],
-  map: ['mapAdd', 'mapUpdate', 'mapDiscover', 'mapMove', 'placeAdd', 'timeAdvance', 'timeHours'],
+  map: ['mapAdd', 'mapUpdate', 'mapDiscover', 'mapMove', 'travelMode', 'placeAdd', 'timeAdvance', 'timeHours'],
   items: ['itemDefs', 'addItems', 'removeItems', 'stones']
 };
 
 const OUTPUT_RULE =
   '只输出一个 JSON 对象，不要正文、解释或 Markdown 代码块；没有变化的字段直接省略，完全无变化时输出 {}。';
 
-function characterSnapshot(state) {
+function characterSnapshot(state,focus) {
   const player = state.player || {};
   const npcs = (state.npcs || [])
     .slice(0, 12)
@@ -56,25 +59,24 @@ function characterSnapshot(state) {
       }）`;
     })
     .join('、');
-  const quests = (state.quests || [])
-    .filter((quest) => quest.status === 'active')
-    .slice(0, 6)
-    .map((quest) => quest.title)
-    .join('、');
+  const quests = questSnapshot(state,focus);
   return [
     `道号${state.name}，${realmTitle(player)}，修为${player.exp}/${stageNeed(player)}`,
     `气血${player.hp}/${maxHp(player, state)}，灵力${player.spirit}/${maxSpirit(player, state)}，精力${player.stamina}`,
     `年龄${player.age}，声望${player.reputation || 0}`,
+    `传承：${heritageText(state)}。残卷由储物袋合卷，不直接授予技能。`,
     `参悟中：${studyText(state)}`,
     `已会功法：${(player.skills || []).join('、') || '无'}`,
     `门派：${player.sect?.name || '无门无派'}${player.sect?.rank ? `（${player.sect.rank}）` : ''}`,
     `在场与相识人物：${npcs || '无'}`,
+    commissionContext(state),
     `进行中任务：${quests || '无'}`
   ].join('\n');
 }
 
 function mapSnapshot(state) {
   const nodes = (state.map?.nodes || [])
+    .filter(node=>node.discovered!==false)
     .slice(0, 40)
     .map((node) => `${node.name}${node.status && node.status !== 'normal' ? `（${node.status}）` : ''}`)
     .join('、');
@@ -88,7 +90,7 @@ function itemSnapshot(state, story) {
     .slice(0, 80)
     .map((entry) => `${getItemDef(state, entry.id)?.name || entry.id}(id=${entry.id}，${entry.qty}件)`)
     .join('、');
-  return `境界：${realmTitle(state.player)}，丹毒：${state.player.pillToxicity || 0}，灵石：${state.player?.stones || 0}\n储物袋：${items || '空'}`;
+  return `法宝与传承：${heritageText(state)}\n境界：${realmTitle(state.player)}，丹毒：${state.player.pillToxicity || 0}，灵石：${state.player?.stones || 0}\n储物袋：${items || '空'}`;
 }
 
 const STAGE_SYSTEM = {
@@ -104,7 +106,7 @@ const STAGE_SYSTEM = {
     '只为主角明确学成的技能写 skills 和 skillDefs。旁观、尝试、失败、获得秘籍和他人施法均不算学会。skillDefs 每项给 name、kind(active/passive/art)、desc、element。主动给 power、cost、mechanic(direct/heal/shield/freeze/burn 等)，功法被动给 passive 如 {"spirit":10}。',
     '"npcs": [{"name":"人物名","realm":"炼气三层","traits":["命格id"],"life":{"origin":"出身","past":"过往","goal":"所求"},"relationship":"关系","affinity":好感增减后的数值,"skills":[{"name":"新习得的术法","type":"attack","power":30}],"note":"一句话"}] 新结识、进境、习得新本领或关系明显变化时给出',
     '人物与主角遵循同一套规则：战力由境界与命格决定，只随其自身境界和经历变化，不因是主角的敌人或朋友而虚高或削弱。',
-    '"quests": [{"title":"任务名","status":"active|done|failed","desc":"…"}] 任务接取、推进或完成时给出',
+    '"quests": [{"title":"任务名","status":"active|done|failed","desc":"…"}] 任务接取、推进或完成时给出，更新须复用原 id。结构化目标可写 objectives:[{text,type,target,count}]，type 为 collect|deliver|visit|learn|kill|realm|craft|explore|resolve，系统验证后结算；勿代扣交付物或重复发奖',
     '"sect": {"name":"门派名","rank":"身份","contribution":0} 门派身份变化时给出',
     '"reputation": 声望增减，"karma": ["因果记录"]，"timelineAdd": [{"title":"大事记","text":"…"}] 按需给出',
     '"flags": {"dead":true} 仅当正文明确写主角死亡；飞升用 {"ascended":true}',
@@ -114,6 +116,7 @@ const STAGE_SYSTEM = {
     '你负责回合结算中的【地图更新】。根据玩家行动与本轮正文，计算地点位移、地点增改与行动耗时。',
     OUTPUT_RULE,
     '可用字段：',
+    '赶路可选 travelMode：foot 徒步、mount 骑乘、sword 御剑、ship 飞舟、gate 传送阵、blink 瞬移。仅按正文使用，默认徒步。系统核验道路和条件并统一扣费，勿重复结算赶路时间或凭空解锁道路。',
     '"mapMove": "地名" 正文写到主角已抵达、返回或进入某处时必须给出；地点与当前一致则省略',
     '"mapAdd": [{"name":"新地名","type":"town|sect|wilds|market|secret|ruin","desc":"一句话","danger":0-5,"links":["相邻地名"],"x":0-100,"y":0-100}]',
     '"mapUpdate": [{"target":"原地名","name":"新名","desc":"…","danger":2,"status":"normal|ruined|occupied|secret|unstable","links":["打通的地点"],"unlink":["阻断的地点"]}]',
@@ -137,7 +140,7 @@ const STAGE_SYSTEM = {
 /** 组装某一路演化的 messages。 */
 export function buildEvolutionMessages(kind, { state, input, narrative, battlePending, previousBattle }) {
   const snapshot =
-    kind === 'map' ? mapSnapshot(state) : kind === 'items' ? itemSnapshot(state,String(input || '') + String(narrative || '')) : characterSnapshot(state);
+    kind === 'map' ? mapSnapshot(state) : kind === 'items' ? itemSnapshot(state,String(input || '') + String(narrative || '')) : characterSnapshot(state,String(input||'')+String(narrative||''));
   const story = String(narrative || '').trim().slice(-3500);
   const pending = kind === 'character' ? memoryText(state,{
     input:String(input || '') + story, pendingOnly:true, promises:6, clues:6
@@ -145,6 +148,9 @@ export function buildEvolutionMessages(kind, { state, input, narrative, battlePe
   return [
     { role: 'system', content: [
       STAGE_SYSTEM[kind] || STAGE_SYSTEM.character,
+      kind==='character' && commissionRule,
+      kind==='items' && '委托中约定的谢礼、报酬与交付物由任务簿结算，不可因提及或承诺而写入物品增减。',
+      '赶路时间、精力、御剑灵力与飞舟或传送的费用均由地图系统计算，勿重复扣除。',
       battlePending && '仅结算交手前已经发生的事，禁止预扣战斗消耗或发放奖励。',
       battlePending && kind === 'character' && '必须提取即将交手的主敌 encounter，格式 {"name":"正文原名","tier":0,"desc":"交手缘由"}，tier 为 0 至 3，同伙另列于 encounter.enemies，最多两名同格式对象。',
       previousBattle && '前战已结算，回顾、清点不得再次增减财物、修为、伤势或关系。前战记录：' + String(previousBattle.facts || '').slice(0,500)

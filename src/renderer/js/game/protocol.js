@@ -51,6 +51,7 @@ const KNOWN_KEYS = new Set([
   'mapUpdate',
   'mapDiscover',
   'mapMove',
+  'travelMode',
   'placeAdd',
   'encounter',
   'quests',
@@ -473,7 +474,7 @@ export function parseStateDelta(raw, options = {}) {
         warnings.push('忽略缺少标题的任务');
         continue;
       }
-      const found = quests.find((item) => item.title === quest.title);
+      const found = quests.find(item=>quest.id?item.id===quest.id:!item.id && item.title===quest.title);
       if (found) Object.assign(found, quest);
       else quests.push(quest);
     }
@@ -581,6 +582,7 @@ export function parseStateDelta(raw, options = {}) {
 
   if (typeof obj.mapMove === 'string' && obj.mapMove.trim()) {
     delta.mapMove = obj.mapMove.trim().slice(0, 40);
+    if (['foot','mount','sword','ship','gate','blink'].includes(obj.travelMode)) delta.travelMode=obj.travelMode;
   }
 
   if (Array.isArray(obj.placeAdd)) {

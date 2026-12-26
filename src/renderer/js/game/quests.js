@@ -1,3 +1,5 @@
+import { questDay, objectiveLabel } from './quest-progress.js';
+
 export const QUEST_KINDS = {
   main: '主线',
   side: '支线',
@@ -8,6 +10,8 @@ export const QUEST_KINDS = {
 
 export const QUEST_STATUS = {
   active: '进行中',
+  ready: '待交付',
+  abandoned: '已放弃',
   done: '已完成',
   failed: '已失败'
 };
@@ -75,6 +79,8 @@ export function sanitizeQuest(raw) {
   const title = typeof raw.title === 'string' ? raw.title.trim().slice(0, 30) : '';
   if (!title) return null;
   const quest = { title };
+  for(const key of ['npc','destination']) if(typeof raw[key]==='string' && raw[key].trim()) quest[key]=raw[key].trim().slice(0,40);
+  if(Number(raw.days)>0) quest.days=bounded(raw.days,1,3600);
   if (typeof raw.id === 'string' && raw.id.trim()) quest.id = raw.id.trim().slice(0, 40);
   if (typeof raw.desc === 'string' && raw.desc.trim()) quest.desc = raw.desc.trim().slice(0, 180);
   if (QUEST_KINDS[raw.kind]) quest.kind = raw.kind;
@@ -90,6 +96,13 @@ export function sanitizeQuest(raw) {
       const text = typeof value === 'string' ? value.trim() : value?.text?.trim?.();
       if (!text) continue;
       const entry = { text: String(text).slice(0, 60), done: Boolean(value?.done) };
+      if(['collect','deliver','kill','visit','realm','craft','explore','learn','resolve'].includes(value?.type) && typeof value.target==='string' && value.target.trim()){
+        entry.type=value.type;
+        entry.target=value.target.trim().slice(0,60);
+        entry.count=['collect','deliver','kill','craft'].includes(entry.type)?bounded(value.count,1,999)||1:1;
+        entry.progress=0;
+        entry.done=false;
+      }
       if (!objectives.some((item) => item.text === entry.text)) objectives.push(entry);
     }
     if (objectives.length) quest.objectives = objectives;
@@ -105,6 +118,11 @@ export function sanitizeQuest(raw) {
     ]) {
       const value = bounded(raw.rewards[key], 0, max);
       if (value !== null && value > 0) rewards[key] = value;
+    }
+    const gift=raw.rewards.gift;
+    if(['artifact','pill','jade'].includes(gift?.kind) && typeof gift.name==='string' && gift.name.trim().length>=2){
+      rewards.gift={kind:gift.kind,name:gift.name.trim().slice(0,16),desc:String(gift.desc||'委托谢礼').slice(0,100)};
+      if(gift.kind==='jade') rewards.gift.skillName=String(gift.skillName||gift.name.replace(/玉简/g,'')).trim().slice(0,16);
     }
     if (Object.keys(rewards).length) quest.rewards = rewards;
   }
@@ -148,6 +166,7 @@ export function sanitizeTimelineEvent(raw) {
 export function questRewardText(rewards) {
   if (!rewards) return '';
   const parts = [];
+  if (rewards.gift) parts.push(({artifact:'法宝',pill:'丹药',jade:'功法玉简'})[rewards.gift.kind]+'「'+rewards.gift.name+'」');
   if (rewards.exp) parts.push(`修为 +${rewards.exp}`);
   if (rewards.stones) parts.push(`灵石 +${rewards.stones}`);
   if (rewards.contribution) parts.push(`贡献 +${rewards.contribution}`);
@@ -155,16 +174,33 @@ export function questRewardText(rewards) {
   return parts.join('，');
 }
 
-export function questSnapshot(state) {
-  const active = (state.quests || []).filter((quest) => quest.status === 'active');
+export function questSnapshot(state,focus='') {
+  const active=(state.quests||[]).filter(q=>['active','ready'].includes(q.status));
+  const turn=Number(state.turn)||0;
+  const score=(q,index)=>
+    (q.id===state.trackedQuestId?100:0)+
+    ([q.title,q.npc,q.destination].some(name=>name&&String(focus).includes(name))?50:0)+
+    (q.deadline && state.time && q.deadline-questDay(state)<=3?25:0)+
+    (q.status==='ready'?10:0)+(q.kind==='main'?5:0)+
+    ((index+turn)%active.length)/active.length;
+  const weights=new Map(active.map((q,i)=>[q,score(q,i)]));
+  active.sort((a,b)=>weights.get(b)-weights.get(a));
   if (!active.length) return '无';
   return active
-    .slice(0, 5)
+    .slice(0, 10)
     .map((quest) => {
       const objective = (quest.objectives || []).find((item) => !item.done);
-      return `${quest.title}${quest.faction ? `（${quest.faction}）` : ''}${
-        objective ? `：${objective.text}` : ''
-      }`;
+      const parts=[
+        quest.title+(quest.id?'['+quest.id+']':''),
+        quest.arc && quest.note,
+        quest.status==='ready' && (quest.arc?'待了结':'待交付'),
+        quest.npc && '委托人'+quest.npc,
+        quest.rewards?.gift && '约定谢礼'+quest.rewards.gift.name,
+        quest.destination && '交付地'+quest.destination,
+        quest.deadline && state.time && '剩余'+(quest.deadline-questDay(state))+'日',
+        quest.faction && '（'+quest.faction+'）'
+      ];
+      return parts.filter(Boolean).join(' ')+(objective?'：'+objectiveLabel(objective):'');
     })
     .join('；');
 }

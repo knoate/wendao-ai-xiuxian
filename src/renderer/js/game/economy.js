@@ -1,3 +1,4 @@
+import { syncQuests } from './state.js';
 import { createRng } from '../util/rng.js';
 import { addItem, addLog, countItem, removeItem, touch } from './state.js';
 import { currentMapNode } from './map.js';
@@ -191,7 +192,7 @@ export const CRAFT_RECIPES = [
   }
 ];
 
-const MARKET_STOCK = [
+export const MARKET_STOCK = [
   { id: 'heal_pill', price: 50 },
   { id: 'qi_pill', price: 45 },
   { id: 'break_pill', price: 180 },
@@ -384,7 +385,7 @@ export function craftItem(state, recipeId, times = 1) {
   const artId = recipeArtId(recipe);
   let bonusCount = 0;
   for (let i = 0; i < count; i += 1) {
-    for (const input of recipe.inputs) removeItem(state, input.id, input.qty);
+    for (const input of recipe.inputs) removeItem(state, input.id, input.qty,'炼制',recipe.name);
     state.player.stones -= recipe.stones;
     if (recipe.fixed) {
       let bonus = 0;
@@ -416,6 +417,7 @@ export function craftItem(state, recipeId, times = 1) {
     }
   }
 
+  for(const item of items) syncQuests(state,{type:'craft',names:[item.id,item.name],qty:item.qty});
   let message;
   if (recipe.kind === 'alchemy') {
     const total = items.reduce((sum, entry) => sum + (entry.qty || 1), 0);
@@ -470,7 +472,7 @@ export function buyItem(state, id) {
     return { ok: false, message: `灵石不足，${def.name}售价 ${entry.price} 枚。` };
   }
   state.player.stones -= entry.price;
-  addItem(state, id, 1);
+  addItem(state, id, 1,'买入');
   const message = `你花 ${entry.price} 枚灵石，买下${def.name}。`;
   addLog(state, 'item', message);
   touch(state);
@@ -480,7 +482,7 @@ export function buyItem(state, id) {
 export function sellItem(state, id) {
   const def = getItemDef(state, id);
   if (!def) return { ok: false, message: '此物无法出售。' };
-  if (!removeItem(state, id, 1)) return { ok: false, message: `你身上没有${def.name}。` };
+  if (!removeItem(state, id, 1,'出售')) return { ok: false, message: `你身上没有${def.name}。` };
   const price = Math.max(1, Math.round(Number(def.value) || 0));
   state.player.stones += price;
   const message = `你将${def.name}卖给坊市，得 ${price} 枚灵石。`;

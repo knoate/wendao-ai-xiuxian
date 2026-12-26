@@ -1,3 +1,4 @@
+import { relicBond } from './heritage.js';
 import { SCROLLS, getItemDef, equipmentQuality, EQUIP_QUALITY_ORDER } from './stats.js';
 import { artPower } from './proficiency.js';
 import { activeSkillEntries } from './skills.js';
@@ -56,12 +57,15 @@ export function relics(state, battle) {
     const name = sample ? (natal ? '演武·本命剑' : '演武·照影镜') : def.name;
     const level = natal && !sample ? natalLevel(state, id) : 0;
     const grade = sample ? 0 : EQUIP_QUALITY_ORDER.indexOf(equipmentQuality(def));
-    const cost = natal ? 8 : 5;
+    const bond = !sample && relicBond(state,id);
+    const boost = bond?.bound ? 1 + bond.level + (bond.resonating ? 2 : 0) : 0;
+    const cost = (natal ? 8 : 5) - (bond?.resonating ? 2 : 0);
     const wait = Math.max(0, (battle.relicReady?.[slot] || 0) - battle.turn);
-    const power = 65 + grade * 12 + level * 6 + (natal ? 15 : 0);
-    const base = { slot, id, name, level, cost, wait, sample };
-    if (/镜|盾|鼎|塔/.test(name)) return [{ ...base, ward: 0.22 + grade * 0.03 + level * 0.01 }];
-    if (/葫芦|宝珠/.test(name)) return [{ ...base, heal: 0.18 + grade * 0.02 + level * 0.01 }];
+    const power = 65 + boost * 4 + grade * 12 + level * 6 + (natal ? 15 : 0);
+    const base = { slot, id, name:boost ? name+'·'+bond.art : name, level, cost, wait, sample,
+      ...(boost ? {bonded:true,awake:bond.awake,spiritName:bond.spirit,resonating:bond.resonating} : {}) };
+    if (/镜|盾|鼎|塔/.test(name)) return [{ ...base, ward: 0.22 + boost * 0.01 + grade * 0.03 + level * 0.01 }];
+    if (/葫芦|宝珠/.test(name)) return [{ ...base, heal: 0.18 + boost * 0.01 + grade * 0.02 + level * 0.01 }];
     const element = /冰|雪|霜/.test(name) ? 'ice' : /雷/.test(name) ? 'thunder' : 'metal';
     return [{ ...base, element, power }];
   });

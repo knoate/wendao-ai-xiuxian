@@ -4,10 +4,13 @@ const BEAST_NAMES = ['一阶妖狼', '赤目山猫', '铁背野猪', '灰羽妖�
 /**
  * 赶路事件：只负责生成事件描述，不直接改状态，便于测试与接入战斗。
  */
-export function rollTravelEvent({ from, to, weather, random = Math.random } = {}) {
-  const danger = Math.max(Number(from?.danger) || 0, Number(to?.danger) || 0);
-  const weatherRisk = weather?.travel || 1;
-  const chance = Math.min(0.65, (0.18 + danger * 0.06) * weatherRisk);
+export function travelRisk(danger,weather) {
+  return Math.min(0.65,(0.18+danger*0.06)*(weather?.travel || 1));
+}
+
+export function rollTravelEvent({ from, to, weather, routeDanger, random = Math.random } = {}) {
+  const danger = routeDanger ?? Math.max(Number(from?.danger) || 0, Number(to?.danger) || 0);
+  const chance = travelRisk(danger,weather);
   if (random() > chance) return null;
 
   const pool = [

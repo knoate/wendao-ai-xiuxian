@@ -15,7 +15,7 @@ import {
   realmTitle,
   isReadyToBreakthrough
 } from './stats.js';
-import { addLog, removeItem } from './state.js';
+import { addLog, removeItem, syncQuests } from './state.js';
 import { formationBreakthroughBonus } from './proficiency.js';
 import { caveBreakthroughBonus } from './cave.js';
 
@@ -109,6 +109,7 @@ export function attemptBreakthrough(state, { useElixir = false } = {}) {
     player.spirit = maxSpirit(player, state);
     messages.unshift(`灵力冲开窍穴，你由${before}踏入${realmTitle(player)}。`);
     addLog(state, 'breakthrough', `突破成功：${before} → ${realmTitle(player)}（掷出 ${roll}，成功率 ${info.chance}%）。`);
+    syncQuests(state);
     return { ...base, success: true, messages };
   }
 

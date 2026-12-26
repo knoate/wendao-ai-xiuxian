@@ -359,7 +359,9 @@ test('动态舆图：道路连通/阻断与剧情位移', () => {
   assert.ok(!gate.links.includes(valley.id));
   assert.ok(!valley.links.includes(gate.id));
 
-  applyStateDelta(state, { mapMove: '古修洞府' });
+  applyStateDelta(state,{mapMove:'古修洞府'});
+  assert.equal(state.map.currentId,gate.id);
+  applyStateDelta(state, { mapMove: '古修洞府' }, {narrative:'你失足坠入古修洞府。'});
   const cave = findMapNode(state.map, '古修洞府');
   assert.equal(state.map.currentId, 'ancient_cave');
   assert.equal(state.location, '古修洞府');

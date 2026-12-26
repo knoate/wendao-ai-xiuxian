@@ -607,6 +607,12 @@ select.input {
   height: 100%;
 }
 
+.map-link.planned {
+  stroke: var(--jade);
+  stroke-width: 2;
+  stroke-dasharray: 6 3;
+}
+
 .map-link {
   stroke: rgba(201, 169, 106, 0.22);
   stroke-width: 0.5;
@@ -776,6 +782,22 @@ select.input {
   background: var(--gold);
 }
 
+.region-news { margin: 0 0 8px; border-bottom: 1px solid var(--border); }
+.region-news summary { padding: 12px 4px; cursor: pointer; font-size: 13px; }
+.region-news button.ghost { display: grid; width: 100%; gap: 4px; text-align: left; white-space: normal; margin-bottom: 6px; }
+.region-news button span { color: var(--muted); font-size: 12px; }
+.field-guide {
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: linear-gradient(120deg,rgba(75,151,123,.12),transparent);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.field-guide .map-desc { margin: 6px 0; line-height: 1.7; }
+.field-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.field-actions button.ghost { flex: 1 1 124px; min-height: 42px; font-size: 12px; white-space: normal; }
+.field-actions button:disabled { opacity: .55; }
 .map-detail {
   display: flex;
   flex-direction: column;
@@ -1978,6 +2000,16 @@ select.input {
   gap: 10px;
 }
 
+.relic-journal { display: grid; gap: 12px; min-width: 0; grid-template-columns: minmax(0, 1fr); }
+.relic-journal .item-desc { margin-top: 6px; line-height: 1.7; }
+.relic-journal summary { cursor: pointer; padding: 5px 0; }
+.journal-log { max-height: 42vh; overflow-y: auto; }
+.journal-entry { display: grid; gap: 3px; padding: 9px 0; border-bottom: 1px solid #b99b6033; font-size: 13px; }
+.journal-entry .muted { font-size: 12px; }
+.heritage-panel { padding: 12px; border: 1px solid #b99b6055; border-radius: 8px; overflow-wrap: anywhere; }
+.heritage-panel summary { cursor: pointer; }
+.heritage-panel select { max-width: 100%; width: 100%; margin-top: 8px; }
+.heritage-panel button { margin-top: 8px; }
 .study-row { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 6px 12px; padding: 10px 0; }
 .study-row progress, .study-row .muted { grid-column: 1 / -1; width: 100%; }
 .study-row progress { height: 6px; accent-color: #b89251; }
@@ -2328,6 +2360,7 @@ select.input {
 
 .bag-tools {
   display: flex;
+  flex-wrap: wrap;
   gap: 6px;
   margin-right: auto;
 }
@@ -6063,6 +6096,28 @@ select.input {
   color: var(--muted);
 }
 
+#quest-track {
+  flex: none; width: 100%; display: block; text-align: left; border-radius: 0;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  background: linear-gradient(100deg,rgba(60,145,125,.15),transparent);
+  padding: 8px 16px; font-size: 13px;
+}
+#quest-track[hidden], .reading-only #quest-track { display: none; }
+.saga-board summary { color:var(--accent); font-weight:600; }
+.saga-board button.ghost { padding:10px; line-height:1.6; }
+.saga-board button.ghost span:last-child { color:var(--accent); }
+.quest-actions [data-quest-action=dark] { color:#c37761; }
+.quest-actions [data-quest-action=light] { color:#529a86; }
+.quest-tabs,.quest-actions { display:flex; flex-wrap:wrap; gap:5px; margin:8px 0; }
+.quest-book button.ghost { min-height:34px; white-space:normal; overflow-wrap:anywhere; }
+.quest-tabs [aria-pressed=true], .quest-actions [data-quest-action=deliver] {
+  background:rgba(64,154,127,.22); border-color:#639a85;
+}
+.quest-book progress { display:block; width:100%; height:7px; margin:10px 0; accent-color:#559c85; }
+.quest-urgent { color:#ca714c; font-size:13px; }
+.quest-book { min-width:0; overflow-wrap:anywhere; }
+@media(max-width:760px){ .quest-book button.ghost { min-height:42px; } }
+
 .quest-list {
   display: flex;
   flex-direction: column;
@@ -6800,6 +6855,19 @@ select.input {
 }
 
 /* ---------- 世界地图层级 ---------- */
+.atlas-layer { position:absolute; inset:0; transform-origin:0 0; user-select:none; }
+.atlas-tools,.route-controls { display:flex; align-items:center; flex-wrap:wrap; gap:6px; }
+.atlas-tools input { flex:1 1 110px; width:0; min-width:88px; }
+.atlas-tools button { padding:6px 9px; min-height:34px; }
+.atlas-matches { display:grid; max-height:150px; overflow:auto; gap:3px; }
+.atlas-matches button { text-align:left; }
+.atlas-search,.route-panel { min-width:0; margin-block:6px; }
+.route-panel { padding:12px; border:1px solid var(--border); border-radius:10px; background:rgba(10,25,25,.22); }
+.route-info { font-size:13px; line-height:1.7; overflow-wrap:anywhere; }
+.route-path { color:#dfc08d; }
+.route-reason { color:#e6a781; }
+.route-controls { margin-top:8px; }
+.route-controls select,.route-controls .map-travel-btn { flex:1 1 110px; width:auto; margin:0; min-width:0; }
 .worldmap-wrap {
   display: flex;
   flex-direction: column;

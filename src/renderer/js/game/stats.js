@@ -1022,6 +1022,8 @@ export const ITEMS = {
   break_pill: { name: '破境丹', desc: '突破时服用，成功率 +18%。', kind: 'consumable', type: 'breakthrough', value: 18 },
   talisman: { name: '护身符', desc: '一次性符箓，战斗中抵挡一次致命伤害。', kind: 'consumable', type: 'battle', value: 60 },
   beast_core: { name: '一阶妖丹', desc: '妖兽内丹，炼丹炼器皆可入材。', kind: 'material', type: 'sell', value: 30 },
+  treasure_chart: { name: '藏宝图', desc: '在舆图的当前地点解图，追踪本区遗藏。', kind: 'material', type: 'sell', value: 5 },
+  map_jade: { name: '地图玉简', desc: '在舆图参阅，揭开本区连通的普通道路。', kind: 'material', type: 'sell', value: 8 },
   spirit_herb: { name: '凝露草', desc: '常见灵草，可入药炼丹。', kind: 'material', type: 'sell', value: 8 },
   iron_sword: {
     name: '青铁剑',

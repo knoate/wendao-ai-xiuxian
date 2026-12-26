@@ -95,29 +95,37 @@ export function startSceneFromWorldStart(start) {
 }
 
 /** 选出以出生点为中心的同一地区地点；过大的区域取距离最近的若干处。 */
-function regionPoisAround(poi) {
-  const picked = [poi];
-  const push = (item) => {
-    if (item && item !== poi && !picked.includes(item)) picked.push(item);
-  };
-  if (poi.sub_region) {
-    for (const item of WORLD_POIS) {
-      if (item.main_region === poi.main_region && item.sub_region === poi.sub_region) push(item);
-    }
-  }
-  if (picked.length < 3 && poi.main_region) {
-    for (const item of WORLD_POIS) {
-      if (item.main_region === poi.main_region) push(item);
-    }
-  }
-  if (picked.length <= MAX_REGION_NODES) return picked;
-  const rest = picked
-    .slice(1)
-    .map((item) => ({ item, distance: (item.x - poi.x) ** 2 + (item.y - poi.y) ** 2 }))
-    .sort((a, b) => a.distance - b.distance)
-    .slice(0, MAX_REGION_NODES - 1)
-    .map((entry) => entry.item);
-  return [poi, ...rest];
+// 超大区域按经度划成固定分区，入口不会改变地图边界。
+const regions = new Map();
+const keys = new Map();
+for (const poi of WORLD_POIS) {
+  const name = [poi.main_region,poi.sub_region].filter(Boolean).join(' · ');
+  if (!regions.has(name)) regions.set(name,[]);
+  regions.get(name).push(poi);
+}
+const zones = new Map();
+for (const [name,points] of regions) {
+  const count = Math.ceil(points.length/MAX_REGION_NODES);
+  if (count>1) points.sort((a,b)=>a.x-b.x || a.y-b.y);
+  points.forEach((p,i)=>{
+    const key = count===1 ? name : name+' · 第'+(1+Math.floor(i*count/points.length))+'区';
+    keys.set(p,key);
+    if (!zones.has(key)) zones.set(key,[]);
+    zones.get(key).push(p);
+  });
+}
+
+export function zoneOf(poi) {
+  return keys.get(poi);
+}
+
+export function ensureFerry(map) {
+  if (map.nodes.length!==1) return;
+  const node = map.nodes[0];
+  const id = 'ferry_'+node.id;
+  node.links=[id];
+  map.nodes.push({id,name:node.name+'渡口',type:'town',desc:'往来行旅在此歇脚，可打开世界地图选择远行目的地。',
+    danger:0,status:'normal',discovered:true,x:75,y:65,links:[node.id],places:[]});
 }
 
 function normalizePositions(pois) {
@@ -194,7 +202,7 @@ export function createWorldBirthMap(scene) {
   if (!scene?.world) return createInitialMap(scene?.id);
   const poi = resolveWorldPoi(scene.world);
   if (!poi) return createInitialMap(scene?.id);
-  const pois = regionPoisAround(poi);
+  const pois = zones.get(zoneOf(poi));
   const positions = normalizePositions(pois);
   const startId = nodeIdOf(poi);
   const nodes = pois.map((item) => {
@@ -213,11 +221,13 @@ export function createWorldBirthMap(scene) {
     };
   });
   linkNodes(nodes);
+  ensureFerry({nodes});
   const startNode = nodes.find((node) => node.id === startId);
   const known = new Set([startId, ...((startNode?.links || []))]);
   for (const node of nodes) node.discovered = known.has(node.id);
   return {
     currentId: startId,
+    zone: zoneOf(poi),
     worldStart: {
       mainRegion: poi.main_region || '',
       subRegion: poi.sub_region || ''

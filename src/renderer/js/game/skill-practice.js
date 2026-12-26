@@ -13,7 +13,8 @@ export function practiceOf(player, name) {
 export function practiceText(player, name) {
   const p = practiceOf(player, name);
   const effects = ['耗灵 −1','威力 +3 · 可推演变异','调息缩短一回合（至少一回合）','威力再 +3','开启本命领域'];
-  return [p.title, p.next ? p.uses + '/' + p.next : '圆满', ...effects.slice(0,p.stage),
+  const tempering = player.skillPractice?.[name]?.tempering || 0;
+  return [p.title,tempering ? '淬炼 '+tempering+'/3 · 威力 +'+tempering*2 : '', p.next ? p.uses + '/' + p.next : '圆满', ...effects.slice(0,p.stage),
     p.next ? '下阶 ' + effects[p.stage] : ''].filter(Boolean).join(' · ');
 }
 
@@ -21,12 +22,13 @@ export function practiceText(player, name) {
 export function practicedSkill(player, name, def) {
   if (!def?.active || def.practiceStage !== undefined || !player.skills?.includes(name)) return def;
   const { stage } = practiceOf(player, name);
-  if (!stage) return def.name ? def : { ...def, name };
+  const tempering = Math.max(0,Math.min(3,Number(player.skillPractice?.[name]?.tempering)||0));
+  if (!stage && !tempering) return def.name ? def : { ...def, name };
   const cooldown = skillCooldown(def);
   return { ...def, name, practiceStage:stage,
     cooldown:stage >= 3 && cooldown > 1 ? cooldown - 1 : cooldown,
-    active:{ cost:Math.max(1, def.active.cost - 1),
-      power:def.active.power + (stage >= 2 ? 3 : 0) + (stage >= 4 ? 3 : 0) }
+    active:{ cost:Math.max(1, def.active.cost - (stage ? 1 : 0)),
+      power:def.active.power + tempering*2 + (stage >= 2 ? 3 : 0) + (stage >= 4 ? 3 : 0) }
   };
 }
 

@@ -1,3 +1,4 @@
+import { activeEvent } from './regional-events.js';
 import { currentMapNode } from './map.js';
 import {
   addItem,
@@ -15,7 +16,7 @@ import { addProficiency, gatherYieldFactor } from './proficiency.js';
 
 const SEASON_GATHER = { 春: 1.2, 夏: 1.05, 秋: 1.1, 冬: 0.75 };
 
-function dayNumber(time) {
+export function dayNumber(time) {
   const year = Math.max(1, Math.round(Number(time?.year) || 1));
   const month = Math.max(1, Math.min(12, Math.round(Number(time?.month) || 1)));
   const day = Math.max(1, Math.min(30, Math.round(Number(time?.day) || 1)));
@@ -83,7 +84,7 @@ export function gatherAtNode(state) {
   if (!gatherable) return { ok: false, message: '此地没有什么可采的灵材。' };
 
   const today = dayNumber(state.time);
-  const last = state.flags?.gather;
+  const last = node.exploration?.gather ?? state.flags?.gather;
   if (last && last.nodeId === node.id && today - last.day < 2) {
     return { ok: false, message: '此地刚被你搜过，过两日再来吧。' };
   }
@@ -96,14 +97,14 @@ export function gatherAtNode(state) {
     weatherGatherFactor(state) *
     (SEASON_GATHER[seasonOf(state.time)] || 1) *
     gatherYieldFactor(state);
-  const herbs = Math.max(1, Math.round((1 + Math.random()) * factor));
+  const herbs = Math.max(1, Math.round((1 + Math.random()) * factor)) + (activeEvent(state,node)?.kind==='bloom'?2:0);
   const stones = mine ? Math.round((4 + Math.random() * 8) * factor) : 0;
   const gotCore = Math.random() < 0.25 + (mine ? 0.15 : 0);
   if (herbs > 0) addItem(state, 'spirit_herb', herbs);
   if (stones > 0) state.player.stones += stones;
   if (gotCore) addItem(state, 'beast_core', 1);
 
-  state.flags.gather = { nodeId: node.id, day: today };
+  (node.exploration ??= {}).gather = { nodeId: node.id, day: today };
   advanceTime(state, 1, { onRoad: true });
   spendStamina(state, 8);
   const planting = addProficiency(state, 'planting', 1);
@@ -127,7 +128,7 @@ export function searchRuin(state) {
     return { ok: false, message: '精力不足，先打坐调息再翻找废墟。' };
   }
   const today = dayNumber(state.time);
-  const last = state.flags?.ruinSearch;
+  const last = node.exploration?.ruinSearch ?? state.flags?.ruinSearch;
   if (last && last.nodeId === node.id && today - last.day < 3) {
     return { ok: false, message: '废墟已被你翻遍，过几日再来碰碰运气吧。' };
   }
@@ -146,7 +147,7 @@ export function searchRuin(state) {
         }
       : null;
 
-  state.flags.ruinSearch = { nodeId: node.id, day: today };
+  (node.exploration ??= {}).ruinSearch = { nodeId: node.id, day: today };
   advanceTime(state, 1, { onRoad: true });
   spendStamina(state, 8);
   const message = `你翻检${node.name}的残垣断壁，得到 ${stones} 枚灵石${

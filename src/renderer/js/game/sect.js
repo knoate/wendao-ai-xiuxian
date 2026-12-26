@@ -302,7 +302,11 @@ export function acceptSectMission(state, boardId) {
     kind: 'sect',
     faction: sect.name,
     status: 'active',
-    objectives: [{ text: mission.desc }],
+    objectives: mission.id==='herb' ? [{text:'向执事交付凝露草',type:'deliver',target:'凝露草',count:30}]
+      : mission.id==='patrol' ? [{text:'击败一只妖兽',type:'kill',target:'妖兽',count:1}]
+      : mission.id==='secret' ? [{text:'交付灵脉残印',type:'deliver',target:'灵脉残印',count:1}]
+      : [{ text: mission.desc }],
+    destination:['herb','secret'].includes(mission.id) && state.map?.nodes?.some(n=>n.name===sect.name)?sect.name:'',
     rewards: {
       contribution: mission.contribution,
       stones: mission.stones,
@@ -310,7 +314,7 @@ export function acceptSectMission(state, boardId) {
       reputation: 2
     }
   });
+  if (!result?.created) return { ok: false, message: '此任务已接取或任务簿已满。' };
   board.missions = (board.missions || []).filter((item) => item.boardId !== boardId);
-  if (!result) return { ok: false, message: '任务接取失败。' };
   return { ok: true, message: `已接取宗门任务「${mission.title}」。`, quest: result.quest };
 }

@@ -1,3 +1,6 @@
+import { sagaOffers, sagaChoices, sagaRewards, frontText } from '../game/quest-sagas.js';
+import { questLeads } from '../game/quest-director.js';
+import { pending, questDay, objectiveLabel, nextGoal, questDestination } from '../game/quest-progress.js';
 import { el, clear } from '../util/dom.js';
 import { renderCharPanel } from './char-panel.js';
 import {
@@ -142,7 +145,7 @@ function renderWorld(container, state) {
     )
   );
 
-  const activeQuests = (state.quests || []).filter((quest) => quest.status === 'active');
+  const activeQuests = (state.quests || []).filter(pending).sort((a,b)=>Number(b.id===state.trackedQuestId)-Number(a.id===state.trackedQuestId));
   if (activeQuests.length) {
     container.append(
       el(
@@ -157,7 +160,7 @@ function renderWorld(container, state) {
             el(
               'div',
               { class: 'quest-brief-goal' },
-              (quest.objectives || []).find((item) => !item.done)?.text || '等待下一步'
+              nextGoal(quest)
             )
           )
         )
@@ -199,22 +202,48 @@ function renderWorld(container, state) {
   );
 }
 
-function renderQuests(container, state, handlers = {}) {
-  const quests = state.quests || [];
-  const active = quests.filter((quest) => quest.status === 'active');
-  const finished = quests
-    .filter((quest) => quest.status !== 'active')
-    .slice()
-    .reverse()
-    .slice(0, 8);
-
-  container.append(el('h4', { class: 'right-title' }, `任务 ${active.length}`));
-  if (!active.length) {
-    container.append(el('div', { class: 'empty-hint' }, '暂无进行中的任务。'));
-  } else {
-    container.append(el('div', { class: 'quest-list' }, ...active.map(renderQuestCard)));
+export function questBook(state,handlers={},initial='all'){
+  const book=el('section',{class:'quest-book'});
+  const tabs=el('div',{class:'quest-tabs'});
+  const list=el('div',{class:'quest-list'});
+  const quests=state.quests || [];
+  const groups={all:'在途',...QUEST_KINDS,ready:'待交付',closed:'已了结'};
+  const select=key=>{
+    for(const btn of tabs.children) btn.setAttribute('aria-pressed',String(btn.dataset.group===key));
+    const shown=quests.filter(q=>key==='closed'?!pending(q):key==='ready'?q.status==='ready':pending(q)&&(key==='all'||key===q.kind));
+    if(key==='closed') shown.reverse();
+    else shown.sort((a,b)=>Number(b.id===state.trackedQuestId)-Number(a.id===state.trackedQuestId));
+    list.replaceChildren(...shown.map(q=>renderQuestCard(q,state,handlers)));
+    if(!shown.length) list.append(el('div',{class:'empty-hint'},'此卷暂无任务'));
+  };
+  for(const [key,label] of Object.entries(groups)){
+    tabs.append(el('button',{class:'ghost small',dataset:{group:key},onclick:()=>select(key)},label));
   }
+  const leads=handlers.onLead && !state.flags.dead && !state.flags.ascended?questLeads(state):[];
+  if(leads.length) book.append(el('details',{class:'region-news quest-leads'},
+    el('summary',{},'寻访委托 · '+leads.length+' 条线索'),
+    el('p',{class:'quest-note'},'点选后将用一个正文回合打听并尝试接取，谈妥后记入任务簿。'),
+    ...leads.map(lead=>el('button',{class:'ghost',onclick:()=>handlers.onLead(lead)},
+      el('b',{},lead.title),el('span',{},lead.reason),
+      el('span',{},lead.objectives[0].text+(lead.objectives[0].count>1?' ×'+lead.objectives[0].count:'')+' · 前往洽谈 ›')))));
+  if(handlers.onSaga){
+    const offers=sagaOffers(state);
+    const saga=el('details',{class:'region-news saga-board'},
+      el('summary',{},'九州榜 · '+offers.length+' 道令 · 本区功绩 '+(state.map.merit||0)),
+      el('p',{class:'quest-note'},frontText(state)),
+      el('p',{class:'quest-note'},'揭榜后自动追踪。守境成败影响道路，完成可得本区功绩 2 点。'),
+      ...offers.map(a=>el('button',{class:'ghost',dataset:{offer:a.key},onclick:()=>handlers.onSaga(a)},
+        el('b',{},a.title+' · '+a.steps.length+' 环'+(a.days?' · 限 '+a.days+' 日':'')),
+        el('span',{},a.desc),el('span',{},questRewardText(sagaRewards(a))+' · 揭榜 ›'))));
+    book.append(saga);
+  }
+  book.append(tabs,list);
+  select(initial);
+  return book;
+}
 
+function renderQuests(container, state, handlers = {}) {
+  container.append(el('h4',{class:'right-title'},'仙途任务簿'),questBook(state,handlers));
   container.append(el('h4', { class: 'right-title' }, '门派'));
   const sect = state.player.sect;
   if (!sect?.name) {
@@ -374,13 +403,16 @@ function renderQuests(container, state, handlers = {}) {
     container.append(list);
   }
 
-  if (finished.length) {
-    container.append(el('h4', { class: 'right-title' }, '已了结'));
-    container.append(el('div', { class: 'quest-list finished' }, ...finished.map(renderQuestCard)));
-  }
 }
 
-function renderQuestCard(quest) {
+function renderQuestCard(quest,state,handlers) {
+  const live=pending(quest);
+  const pinned=quest.id===state.trackedQuestId;
+  const destination=questDestination(state,quest);
+  const days=quest.deadline?quest.deadline-questDay(state):null;
+  const progress=quest.objectives?.length?Math.round(100*quest.objectives.reduce((v,o)=>v+(o.done?1:o.type?(o.progress||0)/o.count:0),0)/quest.objectives.length):null;
+  const button=(label,action)=>el('button',{class:'ghost small',dataset:{questAction:action},onclick:()=>handlers.onQuest?.(quest,action)},label);
+
   const statusKind =
     quest.status === 'done' ? 'done' : quest.status === 'failed' ? 'failed' : 'active';
   const rewards = questRewardText(quest.rewards);
@@ -391,11 +423,14 @@ function renderQuestCard(quest) {
       'div',
       { class: 'quest-head' },
       el('span', { class: `tag mini kind-${quest.kind}` }, QUEST_KINDS[quest.kind] || '任务'),
-      el('span', { class: 'quest-title' }, quest.title),
+      el('span', { class: 'quest-title' }, (pinned?'◆ ':'')+quest.title),
       quest.faction ? el('span', { class: 'tag mini' }, quest.faction) : null,
-      el('span', { class: `tag mini quest-status ${statusKind}` }, QUEST_STATUS[quest.status] || '进行中')
+      el('span', { class: `tag mini quest-status ${statusKind}` }, quest.arc && quest.status==='ready'?'待了结':QUEST_STATUS[quest.status] || '进行中')
     ),
     quest.desc ? el('div', { class: 'quest-desc' }, quest.desc) : null,
+    quest.npc?el('div',{class:'quest-note'},'委托人 · '+quest.npc):null,
+    live && days!==null?el('div',{class:days<=3?'quest-urgent':'quest-note'},'期限 · 余 '+days+' 日'):null,
+    live && progress!==null?el('progress',{max:100,value:progress,'aria-label':'任务进度 '+progress+'%' }):null,
     (quest.objectives || []).length
       ? el(
           'div',
@@ -405,13 +440,20 @@ function renderQuestCard(quest) {
               'div',
               { class: `quest-objective ${objective.done ? 'done' : ''}` },
               el('span', { class: 'quest-check' }, objective.done ? '✓' : '○'),
-              objective.text
+              objectiveLabel(objective)
             )
           )
         )
       : null,
     rewards ? el('div', { class: 'quest-rewards' }, `奖励：${rewards}`) : null,
-    quest.note ? el('div', { class: 'quest-note' }, quest.note) : null
+    quest.feedback?el('div',{class:'quest-note'},quest.feedback):null,
+    quest.note ? el('div', { class: 'quest-note' }, quest.note) : null,
+    live?el('div',{class:'quest-actions'},
+      button(pinned?'取消追踪':'置顶追踪','track'),
+      destination?button('舆图 · '+destination,'route'):null,
+      ...(quest.arc?sagaChoices(state,quest).map(([key,label])=>button(label,key)):[]),
+      !quest.arc && quest.status==='ready'?button('交付任务','deliver'):null,
+      quest.kind!=='main'?button('放弃','abandon'):null):null
   );
 }
 
@@ -572,7 +614,7 @@ function renderNpcs(container, state, handlers = {}) {
             el(
               'div',
               { class: 'npc-name-row' },
-              el('div', { class: 'npc-name' }, npc.name),
+              el('div', { class: 'npc-name' }, npc.name+((state.quests||[]).some(q=>q.npc===npc.name && q.status==='ready')?' · 可交付':(state.quests||[]).some(q=>q.npc===npc.name && pending(q))?' · 委托':'')),
               npc.companion ? el('span', { class: 'npc-companion' }, '同行') : null
             ),
             el(

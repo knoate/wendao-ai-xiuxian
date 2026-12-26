@@ -580,7 +580,7 @@ export function mapSnapshot(state) {
       .filter((item) => item.discovered !== false)
       .map((item) => item.name)
       .join('、') || '无';
-  return `身处：${current?.name || state.location}${place ? ` · ${place.name}` : ''}；内部地点：${inside}；可前往：${
+  return `${map.zone ? '地区 '+map.zone+'；' : ''}身处：${current?.name || state.location}${place ? ` · ${place.name}` : ''}；内部地点：${inside}；可前往：${
     targets.join('、') || '无'
   }；已知地点：${known.join('、') || '无'}`;
 }

@@ -1,3 +1,7 @@
+import { createGameState } from '../game/state.js';
+import { modes, creationRules, traitCost, openingFacts, localOpening } from '../game/opening.js';
+import { startSceneFromWorldStart } from '../game/worldstart.js';
+import { currentCombatOf, baselineCombat } from '../game/stats.js';
 import { el, clear } from '../util/dom.js';
 import {
   ROOTS,
@@ -223,6 +227,7 @@ export function openNewGame({
       ? [preset.traitId]
       : ['keen'];
   let customTraits = loadCustomTraits();
+  traitIds=traitIds.filter(id=>[...TRAITS,...customTraits].some(t=>t.id===id));
   let lifePath = preset?.lifePath || null;
   let lifeStrategy = preset?.lifeStrategy || 'fill';
   let startRealmId = startRealmById(preset?.startRealmId)?.id || 'r0-0';
@@ -266,7 +271,7 @@ export function openNewGame({
 
   const rerollAllocation = () => {
     allocSeed = (allocSeed + 1) >>> 0;
-    startCombat = rollStartCombat(allocRealm().realm, allocRealm().stage, allocSeed);
+    startCombat = allocRealm().mortal?baselineCombat(0,0):rollStartCombat(allocRealm().realm, allocRealm().stage, allocSeed);
     startPoints = START_POINTS;
   };
   if (!startCombat) rerollAllocation();
@@ -796,18 +801,6 @@ export function openNewGame({
     traitModeBox.append(traitMode === 'random' ? renderRandomPanel() : renderManualPanel());
   };
 
-  const drawRandomTraits = (count = 3) => {
-    const pool = traitPool();
-    const picked = new Set();
-    const target = Math.min(count, pool.length);
-    while (picked.size < target) {
-      picked.add(pool[Math.floor(Math.random() * pool.length)].id);
-    }
-    traitIds = [...picked];
-    touched.trait = true;
-    renderTraits();
-  };
-
   const openTraitEditor = (trait = null) => {
     clear(traitEditorBox);
     traitEditorBox.append(
@@ -1028,34 +1021,43 @@ export function openNewGame({
 
   renderLifeSummary();
 
-  const randomAll = () => {
-    touched = { name: true, gender: true, root: true, background: true, trait: true, start: true };
-    clearLifePath();
-    const gender = Math.random() < 0.5 ? '男' : '女';
-    genderSelect.value = gender;
-    name = randomName(gender);
-    nameInput.value = name;
-    const root = pick(ROOTS);
-    rootId = root.id;
-    rootElements = normalizeRootElements(root, []);
-    for (const node of rootWrap.children) {
-      node.classList.toggle('selected', node.dataset.id === rootId);
+  const locks=new Set(preset?.locks||[]);
+  let step=preset?.step||0;
+  const rules=creationRules(preset?.creation);
+  let aiOpening=preset?.aiOpening??true;
+  const eligibleBoon=LEGACY_BOONS.find(b=>b.id===legacyBoonId);
+  if(!eligibleBoon || eligibleBoon.cost>legacyPoints) legacyBoonId='';
+  const randomAll=()=>{
+    const next=snapshot();
+    if(!locks.has('identity')){
+      next.gender=Math.random()<.5?'男':'女';
+      next.name=randomName(next.gender);
     }
-    renderElements();
-    setRootMode('random');
-    backgroundId = pick(BACKGROUNDS).id;
-    for (const node of bgWrap.children) {
-      node.classList.toggle('selected', node.dataset.id === backgroundId);
+    if(!locks.has('root')){
+      const r=pick(ROOTS);
+      const pool=[...(r.allowedElements||ROOT_ELEMENT_KEYS)];
+      const elements=[];
+      while(elements.length<r.elementSlots && pool.length) elements.push(pool.splice(Math.floor(Math.random()*pool.length),1)[0]);
+      Object.assign(next,{rootId:r.id,rootMode:'random',rootElements:normalizeRootElements(r,elements)});
     }
-    startSceneId = startSceneIdsFor(backgroundId)[0] || startSceneId;
-    startSceneCustomName = '';
-    worldStart = null;
-    renderSceneOptions();
-    renderStartHint();
-    drawRandomTraits(2);
+    if(!locks.has('background')) next.backgroundId=pick(BACKGROUNDS).id;
+    if(!locks.has('place')) Object.assign(next,{worldStart:null,startSceneId:pick(startSceneIdsFor(next.backgroundId)),startSceneCustomName:''});
+    if(!locks.has('traits')){
+      let budget=rules.budget||Infinity;
+      const pool=traitPool().slice();
+      next.traitIds=[];
+      while(pool.length && next.traitIds.length<2){
+        const t=pool.splice(Math.floor(Math.random()*pool.length),1)[0];
+        if(traitCost([t])<=budget){next.traitIds.push(t.id);budget-=traitCost([t]);}
+      }
+    }
+    if(!locks.has('combat')) Object.assign(next,{startCombat:null,startPoints:10,allocSeed:Date.now()});
+    if(['identity','root','background','place','traits'].some(key=>!locks.has(key))) next.lifePath=null;
+    reopenWith(next);
   };
 
   const snapshot = () => ({
+    step,creation:{...rules},aiOpening,locks:[...locks],
     name: nameInput.value.trim(),
     gender: genderSelect.value,
     rootId,
@@ -1200,69 +1202,149 @@ export function openNewGame({
     legacyWrap
   );
 
-  const chapters = el('nav', { class: 'creation-nav', 'aria-label': '创建角色分段导航' });
-  const identity = body.firstElementChild;
-  const titles = [...body.querySelectorAll(':scope > .form-title, :scope > .form-title-row > .form-title')];
-  for (const target of [identity, ...titles]) {
-    const label = target === identity ? '道号' : target.textContent;
-    chapters.append(el('button', {
-      type: 'button',
-      onclick: () => target.scrollIntoView({ block: 'start' })
-    }, label));
+  const controls=[...body.children];
+  const button=(label,onclick,cls='ghost small')=>el('button',{type:'button',class:cls,onclick},label);
+  const title=text=>el('h4',{class:'form-title'},text);
+  const row=(...nodes)=>el('div',{class:'origin-row'},...nodes);
+  const hint=text=>el('div',{class:'field-hint'},text);
+  const radio=(text,checked,change)=>{
+    const input=el('input',{type:'checkbox',onchange:e=>change(e.target.checked)});
+    input.checked=checked;
+    return el('label',{class:'origin-check'},input,text);
+  };
+  const names=['身世','资质','修行','命格','定卷'];
+  // 用段落标题定位分界，避免增删单个字段时把控件分到错误步骤。
+  const boundaries=['灵根','初始境界','命格'].map(label=>controls.findIndex(n=>
+    (n.matches('.form-title')?n:n.querySelector('.form-title'))?.textContent===label));
+  const [roots,realm,traits]=boundaries;
+  const groups=[controls.slice(0,roots),controls.slice(roots,realm),controls.slice(realm,traits),controls.slice(traits),[]];
+  const panels=groups.map(nodes=>el('section',{class:'origin-step'},...nodes));
+  const chapters=el('nav',{class:'creation-nav origin-nav','aria-label':'建角步骤'},
+    ...names.map((label,i)=>button((i+1)+' '+label,()=>show(i))));
+  const custom=el('div',{class:'origin-row'});
+  const modeSelect=el('select',{class:'input',id:'origin-mode'},
+    ...Object.entries(modes).map(([id,v])=>el('option',{value:id},v.name)));
+  modeSelect.value=rules.mode;
+  const modeHint=hint('');
+  function refreshMode(){
+    clear(custom);
+    if(rules.mode==='custom'){
+      for(const [key,label,min,max] of [['budget','命格预算（0 不限）',0,200],['stones','初始灵石 %',0,300],['exp','修炼收益 %',25,300]]){
+        const input=el('input',{type:'number',class:'input',value:rules[key],min,max});
+        input.oninput=()=>{rules[key]=Math.min(max,Math.max(min,Math.round(Number(input.value)||0)));};
+        input.onchange=()=>{input.value=rules[key];};
+        custom.append(el('label',{class:'field'},label,input));
+      }
+    }
   }
-  body.prepend(
-    el('div', { class: 'creation-banner' },
-      el('strong', {}, '一念入道'),
-      el('span', {}, '取道号，择灵根，定此生机缘。')
-    ),
-    chapters
-  );
-
-  const footer = el(
-    'div',
-    { class: 'modal-actions' },
-    el('button', { class: 'ghost', onclick: () => forceClose() }, '取消'),
-    el('button', { class: 'ghost', onclick: randomAll }, '随机开局'),
-    el(
-      'button',
-      {
-        class: 'primary',
-        onclick: () => {
-          const finalName = nameInput.value.trim();
-          if (!finalName) {
-            toast('请先取一个道号', 'warn');
-            return;
-          }
-          forceClose();
-          onStart({
-            name: finalName,
-            gender: genderSelect.value,
-            rootId,
-            rootElement: rootElements[0] || '',
-            rootElements: [...rootElements],
-            backgroundId,
-            startSceneId,
-            worldStart,
-            traitIds: [...traitIds],
-            customTraits,
-            legacyBoonId,
-            startRealmId,
-            startCombat: { ...startCombat },
-            startPoints,
-            allocSeed,
-            lifePath,
-            lifeStrategy,
-            lifeTouched: { ...touched }
-          });
-        }
-      },
-      '踏入仙途'
-    )
-  );
-
-  function openForm() {
-    openModal({ title: '初入仙途', body, footer, width: '880px' });
+  modeSelect.onchange=()=>{Object.assign(rules,creationRules({mode:modeSelect.value}));refreshMode();};
+  refreshMode();
+  const locksRow=row(...Object.entries({identity:'道号与性别',root:'灵根',background:'出身',place:'地点',traits:'命格',combat:'属性'})
+    .map(([key,label])=>radio(label,locks.has(key),yes=>yes?locks.add(key):locks.delete(key))));
+  const randomTools=el('details',{class:'origin-tools'},el('summary',{},'随机锁定 · 勾选保留项'),locksRow,
+    hint('随机开局保留境界、难度和传承。变更身世后需重新推演前半生。'));
+  const build=(label,backgroundId,rootId,rootElements,trait)=>button(label,()=>reopenWith({
+    ...snapshot(),backgroundId,rootId,rootElements,rootMode:'manual',traitIds:[trait],
+    lifePath:null,worldStart:null,startSceneCustomName:'',startSceneId:startSceneIdsFor(backgroundId)[0],step:1
+  }));
+  const storageKey='wendao.creation.v1';
+  const slots=el('select',{class:'input',id:'origin-slot'});
+  function refreshSlots(){
+    const selected=slots.value;
+    clear(slots);
+    for(let n=1;n<=3;n++){
+      let item;
+      try{item=JSON.parse(localStorage.getItem(storageKey+n));}catch{}
+      slots.append(el('option',{value:n},'卷 '+n+' · '+(item?.name||'空白')));
+    }
+    slots.value=selected||'1';
   }
-
+  refreshSlots();
+  const templates=row(slots,button('保存模板',()=>{
+    try{
+      if(!nameInput.value.trim()) return toast('请先取道号','warn');
+      const data=snapshot();
+      delete data.customTraits;
+      localStorage.setItem(storageKey+slots.value,JSON.stringify(data));
+      refreshSlots();toast('模板已存于本机','success');
+    }catch{toast('本机存储不可用','warn');}
+  }),button('读取',()=>{
+    try{
+      const data=JSON.parse(localStorage.getItem(storageKey+slots.value));
+      if(!data) return toast('此卷尚为空白','warn');
+      if(data.traitIds.some(id=>!traitPool().some(t=>t.id===id))) toast('已删除的自定义命格将跳过','warn');
+      reopenWith({...data,step:0});
+    }catch{toast('模板读取失败','warn');}
+  }));
+  panels[0].prepend(row(title('开局规则'),modeSelect),custom,modeHint);
+  panels[0].append(title('推荐流派'),row(build('金系剑修','sect','dual',['metal','fire'],'swordheart'),
+    build('木系丹修','herbalist','dual',['wood','fire'],'herb'),build('山野体修','hunter','dual',['earth','metal'],'iron_body')),
+    hint('套用流派会替换灵根、出身、地点和命格，清除旧履历。'),title('本机模板'),templates);
+  const summary=el('div',{class:'origin-summary'});
+  const sheet=el('div',{class:'origin-sheet'});
+  panels[4].append(title('此生命卷'),sheet,radio('优先使用 AI 撰写序章（需已配置密钥，调用一次模型）',aiOpening,x=>aiOpening=x),
+    hint('无密钥、请求失败或先行动时保留本地序章。若有未分配的属性点，开局后不再保留。'));
+  const back=button('上一步',()=>show(step-1));
+  const next=button('下一步',()=>{
+    if(step<4) return show(step+1);
+    if(!nameInput.value.trim()) return toast('请先取道号','warn');
+    if(!preview()) return;
+    const config=snapshot();
+    forceClose();
+    onStart({...config,rootElement:rootElements[0]||''});
+  },'primary');
+  const footer=el('div',{class:'modal-actions origin-actions'},button('取消',forceClose),button('随机开局',randomAll),back,next);
+  body.replaceChildren(el('div',{class:'creation-banner'},el('strong',{},'一念入道'),el('span',{},'择所行之道，定今生机缘。')),
+    chapters,summary,randomTools,...panels);
+  function preview(){
+    const selected=traitPool().filter(t=>traitIds.includes(t.id));
+    const cost=traitCost(selected);
+    const over=rules.budget>0 && cost>rules.budget;
+    const budget=cost+' / '+(rules.budget||'不限');
+    const config=snapshot();
+    const state=createGameState({...config,creation:over?{...rules,mode:'custom',budget:0}:rules,
+      startScene:worldStart?startSceneFromWorldStart(worldStart):null});
+    const f=openingFacts(state),p=state.player;
+    const combat=currentCombatOf(p,state);
+    modeHint.textContent='命格 '+budget+' · 初始灵石 '+rules.stones+'% · 修炼收益 '+rules.exp+'%';
+    const error=over?'命格超过预算，请在第四步移除命格或调整难度。':'';
+    summary.replaceChildren(el('strong',{},(config.name||'未命名')+' · '+f.境界+' · '+f.灵根),
+      hint(f.出身+' · '+f.所在+' · '+rules.name),
+      el('div',{class:'origin-numbers'},...['气血 '+p.hp,'灵力 '+p.spirit,'物攻 '+combat.atk,'法攻 '+combat.mAtk,'灵石 '+p.stones,'命格 '+budget].map(x=>el('span',{},x))));
+    if(error) summary.append(el('div',{class:'origin-warning'},error));
+    next.disabled=step===4 && over;
+    if(step===4){
+      const line=(key,value)=>el('div',{class:'origin-line'},el('b',{},key),el('span',{},value||'无'));
+      sheet.replaceChildren(line('根骨',f.性别+' · '+p.age+' 岁 · 寿元 '+p.lifespan+' 年 · 福缘 '+p.luck+' · 魅力 '+p.charm),
+        line('灵根',f.灵根+' · 灵根与难度合计修炼倍率 '+Number((currentRoot().exp*rules.exp/100).toFixed(3))+' 倍'),
+        line('出身',f.出身+' · '+backgroundRewards(BACKGROUNDS.find(b=>b.id===p.backgroundId))),
+        ...selected.map(t=>line(t.name,traitSummary(t)||t.desc)),
+        line('天赋',f.天赋),line('遗泽',f.传承),
+        line('属性',Object.entries(COMBAT_LABELS).map(([k,n])=>n+' '+combat[k]).join(' · ')),
+        line('功法',p.skills.join('、')),line('行囊',f.行囊.join('、')),line('羁绊',f.相识.map(x=>x[0]).join('、')),
+        line('初始任务',state.quests[0].title+' · '+f.起始任务),
+        line('剩余点数',String(p.mortal?0:startPoints)),
+        el('details',{},el('summary',{},'预读本地序章'),el('p',{},localOpening(state).text)));
+    }
+    return !over;
+  }
+  function show(i){
+    step=Math.min(4,Math.max(0,i));
+    panels.forEach((panel,index)=>{
+      panel.hidden=index!==step;
+      chapters.children[index].setAttribute('aria-pressed',String(index===step));
+    });
+    back.disabled=step===0;
+    next.textContent=step===4?'踏入仙途':'下一步';
+    preview();
+    if(body.parentElement) body.parentElement.scrollTop=0;
+  }
+  for(const event of ['click','input','change']) body.addEventListener(event,e=>{
+    if(body.isConnected && !chapters.contains(e.target)) preview();
+  });
+  function openForm(){
+    openModal({title:'初入仙途',body,footer,width:'880px'});
+    show(step);
+  }
   openForm();
 }

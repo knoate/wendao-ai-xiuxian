@@ -1,3 +1,5 @@
+import { routePanel, mapControls } from './journey.js';
+import { zoneOf, worldStartOfPoi } from '../game/worldstart.js';
 import { el, clear } from '../util/dom.js';
 import {
   MAIN_BY_NAME,
@@ -98,6 +100,7 @@ export function openWorldMap({
   focusName = '',
   focusPoi = null,
   onPick,
+  onTravel,
   onCancel
 } = {}) {
   const isBirth = mode === 'birth';
@@ -133,6 +136,19 @@ export function openWorldMap({
     if (!SUB_BY_KEY.has(`${mainName}::${subName}`)) level = 'main';
   }
 
+  const locate = poi => {
+    if (!poi) return goWorld();
+    goToRegion(poi);
+    poiName=poi.name;
+    render();
+  };
+  function goToRegion(poi) {
+    mainName=poi.main_region || '';
+    subName=poi.sub_region || '';
+    const region=MAIN_BY_NAME.get(mainName);
+    if (region) terrainName=terrainOfRegion(region);
+    level=subName && SUB_BY_KEY.has(mainName+'::'+subName)?'sub':'main';
+  }
   const currentPoi = () => {
     if (!poiName) return null;
     const pool = level === 'sub' ? poisOfSub(mainName, subName) : poisOfMain(mainName);
@@ -604,14 +620,16 @@ export function openWorldMap({
     else if (level === 'main') canvas.append(renderMainCanvas());
     else canvas.append(renderSubCanvas());
 
+    const selected = currentPoi();
     const body = el(
       'div',
       { class: 'worldmap-wrap' },
+      mapControls(canvas,WORLD_POIS.map(p=>({name:p.name,label:zoneOf(p)+' · '+p.name,poi:p})),
+        row=>locate(row.poi),()=>locate(focus)),
       renderBreadcrumb(),
-      el('div', { class: 'worldmap-layout' }, canvas, renderSide())
+      el('div', { class: 'worldmap-layout' }, canvas, renderSide()),
+      !isBirth && selected ? routePanel(state,worldStartOfPoi(selected),onTravel) : null
     );
-
-    const selected = currentPoi();
     const footer = el(
       'div',
       { class: 'modal-actions' },

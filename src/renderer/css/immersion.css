@@ -634,3 +634,28 @@
 .memory-main .memory-meta {font-size:11px; line-height:1.65; overflow-wrap:anywhere}
 .memory-section summary {cursor:pointer; color:var(--jade); margin-bottom:10px}
 .memory-item .memory-forget {min-width:28px; min-height:30px}
+.origin-nav button[aria-pressed=true] { color:var(--gold-strong); background:linear-gradient(transparent,#c9a96a26); box-shadow:inset 0 -2px #c9a96a; }
+.origin-step:not([hidden]),.origin-sheet { display:grid; gap:12px; min-width:0; grid-template-columns:minmax(0,1fr); }
+.origin-step[hidden] { display:none; }
+.origin-summary { border:1px solid #84987866; border-radius:10px; padding:13px 16px; background:linear-gradient(110deg,#38796527,transparent); line-height:1.7; overflow-wrap:anywhere; }
+.origin-summary strong { font-family:serif; font-size:17px; color:var(--gold-strong); }
+.origin-numbers { display:grid; grid-template-columns:repeat(6,1fr); font-size:13px; gap:4px; margin-top:6px; }
+.origin-numbers span { background:#15292444; text-align:center; border-radius:5px; padding:5px 0; }
+.origin-warning { color:#ee9c78; }
+.origin-tools summary,.origin-sheet summary { cursor:pointer; padding:6px 0; font-size:14px; color:var(--gold-strong); }
+.origin-row { display:flex; flex-wrap:wrap; gap:8px; align-items:center; min-width:0; }
+.origin-row:empty { display:none; }
+.origin-row .field { flex:1 1 110px; min-width:0; }
+.origin-row select.input { flex:1 1 115px; min-width:0; width:auto; }
+.origin-check { display:flex; gap:6px; align-items:center; padding:6px; font-size:13px; cursor:pointer; }
+.origin-check input { accent-color:#8cb7a2; width:16px; height:16px; flex:none; }
+.origin-line { display:grid; grid-template-columns:5em 1fr; gap:8px; padding-bottom:9px; border-bottom:1px solid var(--border); font-size:14px; line-height:1.6; overflow-wrap:anywhere; }
+.origin-line b { color:var(--gold-strong); }
+.origin-sheet p { white-space:pre-line; line-height:1.85; }
+@media(max-width:650px){
+ .origin-numbers { grid-template-columns:repeat(3,1fr); }
+ .origin-summary { padding:9px; }
+ .origin-actions.modal-actions { display:grid; width:100%; grid-template-columns:1fr 1.55fr 1.25fr 1.55fr; gap:4px; }
+ .origin-actions.modal-actions button { min-width:0; padding:5px 1px; min-height:42px; font-size:13px; }
+ .origin-row button,.origin-check,.origin-tools summary { min-height:40px; }
+}

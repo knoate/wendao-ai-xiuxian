@@ -1,3 +1,5 @@
+import { relicContext } from './relic-history.js';
+import { heritageText } from './heritage.js';
 import { STUDY_RULE, studyText } from './story-study.js';
 import { narrativeGuide, narrativePrefs, choiceLimit, choiceRules } from './narration.js';
 import { extractSpeakerNames } from '../util/dialogue.js';
@@ -26,6 +28,8 @@ import {
 } from './stats.js';
 import { matchLore, loreText } from './lorebook.js';
 import { buildRecentHistory } from './history.js';
+import { newsSummary } from './regional-events.js';
+import { siteInfo } from './exploration.js';
 import { currentMapNode, mapSnapshot } from './map.js';
 import { memoryText, MEMORY_RULES, npcContext } from './memory.js';
 import { npcAffinity, npcTraitNames } from './npcs.js';
@@ -35,6 +39,7 @@ import { practicedSkill, practiceOf } from './skill-practice.js';
 import { mechanismText } from './skill-design.js';
 import { getSkillDef, skillCooldown, skillRole } from './skills.js';
 import { FALLBACK_PRESET, presetEntries } from './presets.js';
+import { commissionContext, commissionRule } from './quest-director.js';
 import { questSnapshot, sectSnapshot, factionSnapshot } from './quests.js';
 import { proficiencySnapshot } from './proficiency.js';
 import { codexSnapshot } from './codex.js';
@@ -67,7 +72,7 @@ const MAP_RULES = [
   '"mapAdd":[{"name":"新地名","type":"town|sect|wilds|market|secret|ruin","desc":"一句话描述","danger":0-5,"links":["相邻地名"],"x":0-100,"y":0-100}]',
   '"mapUpdate":[{"target":"原地名","name":"新名（可选）","desc":"…","danger":2,"status":"normal|ruined|occupied|secret|unstable","links":["新打通的地点"],"unlink":["被阻断的地点"]}]',
   '"mapDiscover":["地名"]',
-  '"mapMove":"地名"',
+  '"mapMove":"地名"，按实际方式选 travelMode：foot 徒步、mount 骑乘、sword 御剑、ship 飞舟、gate 传送阵、blink 瞬移。普通赶路由系统扣除时间和资源，禁止重复结算。',
   '"placeAdd":[{"node":"已在地图上的地点","places":[{"name":"内部小地点","type":"library|training|alchemy|forge|hall|courtyard|shop|garden|cave|wild|pavilion","desc":"一句话描述"}]}]',
   '进入宗门、城镇、坊市、秘境等有内部区域的地点时，可按剧情补充藏经阁、演武堂、丹房、任务堂等小地点；每回合最多补充一处地点的两至三个小地点，已有同名不要重复。',
   '宗门辖下的山峰、洞府、药园、别院等从属地点，应通过 placeAdd 记在该宗门名下，不要用 mapAdd 另立为顶层地点；玩家可在舆图中进入宗门后查看这些内部地点。',
@@ -187,9 +192,10 @@ const BATTLE_RULES = [
 ].join('\n');
 
 const QUEST_RULES = [
+  commissionRule,
   '【任务与势力协议】当剧情出现明确目标、委托、门派差事或长期追求时，在 <state> 中加入（无变化则省略）：',
   '"quests":[{"title":"不超过30字","desc":"一句说明","kind":"main|side|sect|bounty|event","faction":"所属势力","status":"active|done|failed","objectives":["目标一","目标二"],"rewards":{"exp":30,"stones":20,"contribution":10,"reputation":2}}]',
-  '任务目标达成时用同名任务输出并将 status 设为 done，失败设 failed；已完成的任务不要重复输出。',
+  '更新已有任务须复用摘要中的 id 和原名，不为同一任务生成新 id。纯剧情目标达成时可设 done，失败设 failed；已完成任务不重复输出。新任务可给 days（限期天数）、npc（已知委托人）、destination（交付地点），目标可用 {text,type,target,count}，type 为 collect 持有、deliver 交付扣物、kill 击败、visit 到达、realm 境界、craft 炼制、explore 探查、learn 学会、resolve 平息本旬事件。target 用准确名称，count 为数量。结构化进度与交付均由系统验证，不得代扣物品、代发奖励或提前完成。',
   '门派贡献用 "sect":{"name":"七玄门","contribution":10,"rank":"外门弟子","note":"近况"}，contribution 为本次增量，只在对门派有贡献或过失时输出。',
   '势力声望用 "factions":[{"name":"黄枫谷","type":"sect|clan|guild|court|demon|other","reputation":5,"note":"近况"}]，reputation 为本次增减量。',
   '值得载入时间线的大事可另加 "timelineAdd":[{"kind":"event|world|quest|sect|faction","title":"不超过20字","text":"一句描述"}]，每回合最多两条。'
@@ -357,7 +363,8 @@ function compactWorldPulse(state) {
     .join('；');
 }
 
-export function buildSnapshot(state) {
+export function buildSnapshot(state,focus='') {
+  const relics = relicContext(state);
   const player = state.player;
   const inventory = compactInventory(state);
   const equipment =
@@ -430,6 +437,8 @@ export function buildSnapshot(state) {
     `灵石：${player.stones}　声望：${player.reputation}`,
     `功法：${arts.join('、') || '无'}`,
     `百艺：${proficiencySnapshot(state)}`,
+    relics ? '宝物因果（仅知情者可提及，旧闻不得重复发奖）'+relics : '',
+    `法宝与传承：${heritageText(state)}。残卷须在储物袋合卷研习。认主、器灵苏醒、淬炼和共鸣以系统记录为准，不得重复消耗材料。`,
     `参悟中：${studyText(state)}。门槛未满足不得写成学会，主角亲自研习时写明招式名、收获与是否入门。`,
     `主动技能：${actives.join('、') || '无'}`,
     `被动技能：${passives.join('、') || '无'}`,
@@ -448,10 +457,11 @@ export function buildSnapshot(state) {
     `灵兽与傀儡：${beasts}`,
     `世界动态：${compactWorldPulse(state)}（异地消息须经传闻、书信或见证人传达，不得让主角凭空知晓。）`,
     `因果：${(player.karma || []).join('；') || '无'}`,
-    `任务：${questSnapshot(state)}`,
+    `任务：${questSnapshot(state,focus)}`,
+    commissionContext(state),
     `门派：${sectSnapshot(state)}`,
     `势力：${factionSnapshot(state)}`,
-    `舆图：${mapSnapshot(state)}`
+    `舆图：${mapSnapshot(state)}。当地：${siteInfo(state)}。${newsSummary(state)}普通赶路须沿已探明道路，系统自动计时扣费。不得凭空发现目的地、绕过封锁或重复结算。跨区可用世界地图。传送阵限已到访的城镇、坊市和宗门。`
   ].join('\n');
 }
 
@@ -589,7 +599,7 @@ export function buildMessages({
   const lore = loreText(loreMatches);
   if (lore) messages.push({ role: 'system', content: `【世界设定】\n${lore}` });
 
-  messages.push({ role: 'system', content: `【当前状态】\n${buildSnapshot(state)}` });
+  messages.push({ role: 'system', content: `【当前状态】\n${buildSnapshot(state,userInput)}` });
 
   if (state.summary) {
     messages.push({ role: 'system', content: `【前情提要】${state.summary}` });

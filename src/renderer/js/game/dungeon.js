@@ -1,3 +1,4 @@
+import { syncQuests } from './state.js';
 import { createRng } from '../util/rng.js';
 import { uid } from '../util/id.js';
 import { clamp } from '../util/clamp.js';
@@ -91,6 +92,7 @@ export function createDungeon(state, entry = {}) {
   const name = String(entry.name || '无名秘境').trim().slice(0, 30) || '无名秘境';
   state.dungeon = {
     id: uid('dungeon'),
+    site:state.map?.nodes?.find(n=>n.id===state.map.currentId)?.name,
     name,
     danger,
     floor: 0,
@@ -308,6 +310,8 @@ export function finishDungeon(state, success) {
   addDungeonLog(dungeon, `秘境核心灵光散尽，你额外得灵石 ${stones}、修为 ${exp}。`);
 
   state.flags.dungeonClears = (Number(state.flags.dungeonClears) || 0) + 1;
+  state.flags.lastDungeonSite=dungeon.site;
+  syncQuests(state);
   addLog(state, 'battle', `通关秘境「${dungeon.name}」，得灵石 ${stones}、修为 ${exp}。`);
   addTimeline(state, {
     kind: 'battle',

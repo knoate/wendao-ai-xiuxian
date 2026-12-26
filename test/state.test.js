@@ -137,7 +137,7 @@ test('mapMove 可定位宗门内部的小地点', () => {
   );
 
   applyStateDelta(state, { mapMove: '青牛镇' });
-  const applied = applyStateDelta(state, { mapMove: place.name });
+  const applied = applyStateDelta(state, { mapDiscover:[host.name], mapMove: place.name });
   assert.equal(state.map.currentId, host.id);
   assert.equal(state.map.currentPlaceId, place.id);
   assert.equal(state.location, `${host.name} · ${place.name}`);

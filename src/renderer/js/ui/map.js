@@ -1,3 +1,8 @@
+import { pending, questDestination, questNode } from '../game/quest-progress.js';
+import { bulletin } from '../game/regional-events.js';
+import { siteInfo, fieldOptions } from '../game/exploration.js';
+import { roadRoute } from '../game/journey.js';
+import { weatherOf } from '../game/weather.js';
 import { el, clear } from '../util/dom.js';
 import {
   MAP_TYPES,
@@ -12,7 +17,8 @@ import {
   mapTypeLabel,
   travelTargets
 } from '../game/map.js';
-import { travelDays } from '../game/time.js';
+import { routePanel, mapControls } from './journey.js';
+import { mapZone } from '../game/journey.js';
 import { openModal, forceClose, toast } from './modal.js';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
@@ -32,7 +38,12 @@ function npcsAtNode(npcs, node) {
   });
 }
 
-function buildCanvas(map, { selectedId, onSelect, compact = false, turn = null, npcs = [] } = {}) {
+function missionMarkers(state){
+  const names=new Set(state.quests?.filter(pending).map(q=>questDestination(state,q)).filter(Boolean));
+  return new Set([...names].map(name=>questNode(state,name)?.id).filter(Boolean));
+}
+
+function buildCanvas(map, { markers, route = [], selectedId, onSelect, compact = false, turn = null, npcs = [] } = {}) {
   const wrapper = el('div', { class: `map-canvas ${compact ? 'compact' : ''}` });
   const svg = svgEl('svg', {
     viewBox: '0 0 100 100',
@@ -46,6 +57,7 @@ function buildCanvas(map, { selectedId, onSelect, compact = false, turn = null, 
   const posOf = (node) =>
     layout.get(node?.id) || { x: Number(node?.x) || 50, y: Number(node?.y) || 50 };
   const drawn = new Set();
+  const pathway = new Set(route.slice(1).map((n,i)=>[route[i].id,n.id].sort().join('|')));
 
   for (const node of visible) {
     for (const linkId of node.links || []) {
@@ -63,7 +75,7 @@ function buildCanvas(map, { selectedId, onSelect, compact = false, turn = null, 
           y1: from.y,
           x2: to.x,
           y2: to.y,
-          class: 'map-link'
+          class: pathway.has(key) ? 'map-link planned' : 'map-link'
         })
       );
     }
@@ -95,7 +107,7 @@ function buildCanvas(map, { selectedId, onSelect, compact = false, turn = null, 
           onclick: () => onSelect?.(node)
         },
         el('span', { class: 'map-dot' }),
-        el('span', { class: 'map-node-name' }, node.name),
+        el('span', { class: 'map-node-name' }, (markers?.has(node.id)?'◇ 任务 · ':'')+(map.treasureId===node.id?'◆ 藏 · ':'')+node.name),
         locals.length
           ? el(
               'span',
@@ -194,15 +206,9 @@ function detailPanel(state, selected, ctx) {
     selected && selectedPlaceId && (selected.id === current?.id || selected.id === insideNodeId)
       ? findMapPlace(selected, selectedPlaceId)
       : null;
-  const travelable =
-    selected &&
-    current &&
-    selected.id !== current.id &&
-    selected.discovered !== false &&
-    (current.links || []).includes(selected.id);
   const targets = travelTargets(map);
   const locals = npcsAtNode(state.npcs, selected);
-  const days = travelable ? travelDays(current, selected) : 0;
+
 
   const body = el('div', { class: 'map-detail' });
   if (!selected) {
@@ -210,6 +216,28 @@ function detailPanel(state, selected, ctx) {
     return body;
   }
 
+  const field = () => {
+    const local=selected.id===current?.id;
+    const options=local && ctx.onExplore ? fieldOptions(state) : [];
+    const work=a=>['ally','ward','post'].includes(a.id);
+    const controls=items=>el('div',{class:'field-actions'},...items.map(a=>
+      el('button',{class:'ghost',disabled:a.disabled,dataset:{field:a.id},onclick:()=>ctx.onExplore(a.id)},a.label)));
+    const fog=(selected.links || []).filter(id=>findMapNode(map,id)?.discovered===false).length;
+    return el('section',{class:'field-guide'},
+      el('b',{},'山川志 · '+(selected.exploration?.scanned?'已探查':'尚未探查')+(fog?' · 迷雾 '+fog+' 处':'')),
+      el('p',{class:'map-desc'},siteInfo(state,selected)),
+      ...(state.quests||[]).filter(q=>pending(q) && questNode(state,questDestination(state,q))?.id===selected.id)
+        .map(q=>el('p',{class:'map-desc'},'◇ '+q.title+(q.status==='ready'?' · 待交付':''))),
+      map.treasureId && selected.id!==map.treasureId && findMapNode(map,map.treasureId)
+        ? el('button',{class:'ghost',onclick:()=>ctx.onSelect(findMapNode(map,map.treasureId))},'查看藏宝路线') : null,
+      options.length ? controls(options.filter(a=>!work(a))) : null,
+      options.some(work) ? el('details',{class:'region-news local-works'},
+        el('summary',{},'地方营建 · '+(map.merit || 0)+' 功绩'),
+        el('p',{class:'map-desc'},'除妖得 1 功绩，解药荒或平兽潮得 2 功绩。可在宗门约定协守，每旬可换一次。协守声望随功绩增长，达到 10 后每项少付 4 灵石。'),
+        el('p',{class:'map-desc'},'巡道阵降低此地两级危险。灵驿让从此地出发的旅途少耗 4 精力，至少消耗 1 点。'),
+        controls(options.filter(work))) : null
+    );
+  };
   if (selectedPlace) {
     const isCurrentPlace = herePlace?.id === selectedPlace.id && selected.id === current?.id;
     const atNode = selected.id === current?.id;
@@ -225,6 +253,7 @@ function detailPanel(state, selected, ctx) {
         isCurrentPlace ? el('span', { class: 'tag status-normal' }, '当前所在') : null
       ),
       el('p', { class: 'map-desc' }, selectedPlace.desc || '此处尚无更多记载。'),
+      isCurrentPlace ? field() : null,
       el(
         'div',
         { class: 'map-info' },
@@ -350,30 +379,10 @@ function detailPanel(state, selected, ctx) {
         )
       )
     ),
-    el(
-      'button',
-      {
-        class: 'primary map-travel-btn',
-        disabled: !travelable,
-        onclick: () => {
-          if (!travelable || !onTravel) return;
-          const result = onTravel(selected);
-          if (result?.ok) {
-            forceClose();
-            toast(result.message || `你来到${selected.name}。`, 'success');
-          } else if (result?.message) {
-            toast(result.message, 'warn');
-          }
-        }
-      },
-      travelable
-        ? `前往${selected.name}（耗时 ${days} 日）`
-        : selected.id === current?.id
-          ? herePlace
-            ? `你正在${selected.name} · ${herePlace.name}`
-            : '你正在此处'
-          : '无法直达'
-    ),
+    selected.id === current?.id
+      ? el('div',{class:'map-hint'},herePlace ? '当前所在 · '+herePlace.name : '你正在此处')
+      : routePanel(state,selected,onTravel),
+    field(),
     selected.type === 'market' && selected.id === current?.id
       ? el(
           'button',
@@ -446,10 +455,11 @@ export function openMap({
   selectedId,
   selectedPlaceId = null,
   insideNodeId = null,
+  onWorld,
   onTravel,
   onOpenMarket,
   onEnterPlace,
-  onLeavePlace
+  onLeavePlace, onExplore
 } = {}) {
   if (!state?.map) return;
   const map = state.map;
@@ -473,10 +483,11 @@ export function openMap({
       selectedId: nextSelectedId,
       selectedPlaceId: nextPlaceId,
       insideNodeId: nextInsideId,
+      onWorld,
       onTravel,
       onOpenMarket,
       onEnterPlace,
-      onLeavePlace
+      onLeavePlace, onExplore
     });
   const discoveredCount = map.nodes.filter((node) => node.discovered !== false).length;
   const recentNames = map.nodes
@@ -506,11 +517,20 @@ export function openMap({
         onSelectPlace: (place) => reopen(inside.id, place.id, inside.id)
       })
     : buildCanvas(map, {
+        route: roadRoute(map,selected,weatherOf(state))?.path || [],
         selectedId: selected?.id,
         turn: state.turn,
+        markers:missionMarkers(state),
         npcs: state.npcs,
         onSelect: (node) => reopen(node.id, null, null)
       });
+  const built=inside?[]:map.nodes.filter(n=>n.discovered!==false && (n.exploration?.ward || n.exploration?.post));
+  const reports=inside?[]:bulletin(state);
+  const news=reports.length ? el('details',{class:'region-news'},
+    el('summary',{},'九州风闻 · 本区 '+reports.length+' 则 · 距换旬 '+reports[0].event.remaining+' 日'),
+    ...reports.map(({node,event})=>el('button',{class:'ghost',onclick:()=>reopen(node.id,null,null)},
+      el('b',{},event.title+' · '+node.name),el('span',{},event.effect)))
+  ):null;
   const breadcrumb = inside
     ? el(
         'div',
@@ -539,6 +559,13 @@ export function openMap({
       'div',
       { class: 'map-main' },
       breadcrumb,
+      news,
+      built.length ? el('details',{class:'region-news'},
+        el('summary',{},'本区营建 · '+built.length+' 处'),
+        ...built.map(n=>el('button',{class:'ghost',onclick:()=>reopen(n.id,null,null)},
+          n.name+' · '+[n.exploration.ward && '巡道阵',n.exploration.post && '灵驿',n.status==='ruined' && '失效'].filter(Boolean).join('、')))) : null,
+      inside ? null : mapControls(canvasView,map.nodes.filter(n=>n.discovered!==false).map(n=>({...n,label:n.name})),
+        n=>reopen(n.id,null,null),()=>reopen(current.id,null,null)),
       canvasView,
       el(
         'div',
@@ -552,7 +579,7 @@ export function openMap({
         : null,
       legend
     ),
-    detailPanel(state, selected, {
+    detailPanel(state, selected, { onExplore,
       onTravel,
       onOpenMarket,
       onEnterPlace,
@@ -567,11 +594,12 @@ export function openMap({
   );
 
   openModal({
-    title: '舆图',
+    title: '舆图 · '+mapZone(map),
     body,
     footer: el(
       'div',
       { class: 'modal-actions' },
+      onWorld ? el('button',{class:'ghost',onclick:onWorld},'世界远行') : null,
       el('button', { class: 'ghost', onclick: () => forceClose() }, '关闭')
     ),
     width: '920px'
@@ -608,6 +636,7 @@ export function renderMapTab(container, state, { onOpen, onOpenWorld } = {}) {
       ? el('div', { class: 'map-recent compact' }, `近变：${recentNames.join('、')}`)
       : '',
     buildCanvas(map, {
+      markers:missionMarkers(state),
       selectedId: current?.id,
       compact: true,
       turn: state.turn,
