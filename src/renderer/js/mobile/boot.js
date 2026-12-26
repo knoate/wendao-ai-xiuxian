@@ -1,10 +1,10 @@
 import { installMobileApi } from './api.js';
 
 const VIEWS = [
-  { id: 'body', label: '正文', icon: '卷' },
-  { id: 'char', label: '角色', icon: '身' },
-  { id: 'world', label: '世界', icon: '界' },
-  { id: 'menu', label: '更多', icon: '⋯' }
+  { id: 'body', label: '正文', icon: 'M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14M5 9l4 1m6 0 4-1' },
+  { id: 'char', label: '角色', icon: 'M8 8a4 4 0 1 1 8 0 4 4 0 1 1-8 0M3 21q1-8 9-8t9 8M8 14l5 7m3-7-5 7' },
+  { id: 'world', label: '世界', icon: 'M2 19 9 6l4 7 3-5 6 11ZM9 19l4-6M15 4h.5' },
+  { id: 'menu', label: '更多', icon: 'M3 4h7v6H3zM14 4h7v6h-7zM3 14h7v6H3zM14 14h7v6h-7z' }
 ];
 
 const MENU_GROUPS = [
@@ -48,7 +48,7 @@ function buildNav() {
   for (const view of VIEWS) {
     const button = document.createElement('button');
     button.dataset.view = view.id;
-    button.innerHTML = `<span class="nav-icon">${view.icon}</span><span class="nav-label">${view.label}</span>`;
+    button.innerHTML = `<svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="${view.icon}"/></svg><span class="nav-label">${view.label}</span>`;
     button.addEventListener('click', () => {
       if (view.id === 'menu') openSheet();
       else setView(view.id);

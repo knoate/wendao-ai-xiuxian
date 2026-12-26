@@ -1,7 +1,7 @@
 {
   "name": "wendao-ai-xiuxian",
   "productName": "问道·AI修仙",
-  "version": "1.0.64",
+  "version": "1.0.65",
   "description": "仿 SillyTavern 的 AI 修仙文字游戏桌面客户端",
   "type": "module",
   "main": "src/main/main.js",
