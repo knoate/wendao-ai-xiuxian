@@ -334,13 +334,28 @@ export function applyFrameTraits(data, options = {}) {
         data[index + 2] = trail[index + 2];
         data[index + 3] = ghost;
       }
-      trail[index] = data[index];
-      trail[index + 1] = data[index + 1];
-      trail[index + 2] = data[index + 2];
-      trail[index + 3] = data[index + 3];
     }
+    trail.set(data);
   }
   return data;
+}
+
+// 比较最终 RGBA（包括星芒和拖尾），移动、消失的像素也会进入更新范围。
+export function uploadChanges(layer) {
+  const { pixels, previous, image, ctx } = layer;
+  const { width, height } = image;
+  let left = width, right = -1, top = height, bottom = -1;
+  for (let y = 0, i = 0; y < height; y++) {
+    for (let x = 0; x < width; x++, i++) {
+      if (pixels[i] === previous[i]) continue;
+      previous[i] = pixels[i];
+      if (x < left) left = x;
+      if (x > right) right = x;
+      if (y < top) top = y;
+      bottom = y;
+    }
+  }
+  if (right >= 0) ctx.putImageData(image, 0, 0, left, top, right - left + 1, bottom - top + 1);
 }
 
 /**
@@ -369,6 +384,11 @@ export function playSkillPixelFx(arena, options = {}) {
   // pixelfx 模块自带 back/front 两层：地面光晕在后，飞行物与斩击在前
   const cached = layerCache.get(arena);
   const reuse = cached && cached.width === width && cached.height === height && cached.back.canvas.isConnected && cached.front.canvas.isConnected;
+  if (cached && !reuse) {
+    cached.back.canvas.remove();
+    cached.front.canvas.remove();
+    layerCache.delete(arena);
+  }
   const makeLayer = (side) => {
     const canvas = document.createElement('canvas');
     canvas.className = `pixel-fx-layer ${side}`;
@@ -380,11 +400,14 @@ export function playSkillPixelFx(arena, options = {}) {
       canvas.remove();
       return null;
     }
+    const image = layerCtx.createImageData(width, height);
     return {
       canvas,
       ctx: layerCtx,
       frame: createFrame(width, height),
-      image: layerCtx.createImageData(width, height)
+      image,
+      pixels: new Uint32Array(image.data.buffer),
+      previous: new Uint32Array(width * height)
     };
   };
   // 复用上一次的画布与贴图缓冲，避免每次施法都重建对象触发 GC
@@ -442,7 +465,8 @@ export function playSkillPixelFx(arena, options = {}) {
         hit: options.hit !== false
       });
     }
-    layer.ctx.putImageData(layer.image, 0, 0);
+    if (isMobile) uploadChanges(layer);
+    else layer.ctx.putImageData(layer.image, 0, 0);
   };
 
   const meta = mapping.mod.meta || {};
@@ -463,12 +487,13 @@ export function playSkillPixelFx(arena, options = {}) {
 
   let raf = 0;
   let elapsed = 0;
-  let last = performance.now();
+  const startTime = performance.now();
+  let last = startTime;
   let lastPaint = 0;
   let stopped = false;
   // 手机端按实测绘制耗时自适应帧率，画面表现不变，只在吃紧时降帧
   const isMobile = document.documentElement.classList.contains('native-app');
-  let frameBudget = 0;
+  let frameBudget = isMobile ? 1000 / 30 : 0;
   let paintCost = 0;
   let paintFrames = 0;
 
@@ -479,6 +504,8 @@ export function playSkillPixelFx(arena, options = {}) {
     // 保留画布以便下次施法复用，只清空画面
     back.ctx.clearRect(0, 0, width, height);
     front.ctx.clearRect(0, 0, width, height);
+    back.previous.fill(0);
+    front.previous.fill(0);
     back.canvas.style.opacity = '0';
     front.canvas.style.opacity = '0';
     if (arena.__pixelFxCancel === cleanup) delete arena.__pixelFxCancel;
@@ -491,14 +518,14 @@ export function playSkillPixelFx(arena, options = {}) {
       cleanup();
       return;
     }
-    if (frameBudget && now - lastPaint < frameBudget) {
+    if (lastPaint && frameBudget && now - lastPaint < frameBudget - 1) {
       raf = requestAnimationFrame(tick);
       return;
     }
     lastPaint = now;
     const dt = Math.min(0.05, Math.max(0, (now - last) / 1000));
     last = now;
-    elapsed += dt;
+    elapsed = isMobile ? Math.max(0, now - startTime) / 1000 : elapsed + dt;
 
     if (travel) {
       const progress = easeOutCubic(elapsed / travel.span);
@@ -520,7 +547,7 @@ export function playSkillPixelFx(arena, options = {}) {
       // 单帧绘制超预算说明主线程吃紧，降帧换取稳定，画面内容不变
       if (paintCost > 14) frameBudget = 1000 / 24;
       else if (paintCost > 7) frameBudget = 1000 / 30;
-      else frameBudget = 0;
+      else frameBudget = 1000 / 60;
     }
 
     if (elapsed >= duration) {

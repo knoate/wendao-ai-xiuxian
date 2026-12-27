@@ -105,13 +105,42 @@ function storyCandidate(name,description) {
   return storySkill({name,desc:description || '剧情中参悟所得。'});
 }
 
+// 事件记忆必须明示主角本人已学成，不把旁人的经历、计划或物品当成技能。
+export function eventSkills(text,hero){
+  const names=[];
+  for(const sentence of String(text||'').split(/[。！？；，,\n]/)){
+    const line=sentence.trim();
+    const actor=[hero,'主角','你','我'].find(a=>a && line.startsWith(a));
+    if(!actor || /未能|未曾|尚未|并未|无法|未入门|失败|还差|仍差|只差|准备|打算|计划|尝试|如果|有望|即将|差点|看见|旁观|目睹|见证|听说|指点|传授给|教会|他人|弟子|师父|说道|声称|[：:]/.test(line)) continue;
+    const body=line.slice(actor.length);
+    const learned=body.match(/^(?:在[^，。；]{1,16}?(?:内|中|里|后|时)|于[^，。；]{1,12}?(?:内|中|后)|经过.{1,14}?后)?(?:已然|已经|已|初步|终于|成功|正式|顺利|独自|初次|首次|彻底|初窥){0,4}(?:参悟并入门|参悟并掌握|参悟成功|学会|习得|领悟|掌握|悟得|修成|练成|入门|学成|悟出|创出|自创)(?:了|出|并入门)?(?:这门|一门|一招|新|杀伐|攻击|辅助|防御|雷系|雷属性|主动|被动|术法|技能|功法|法术|秘术|神通|剑招){0,5}\s*[「《【“]([\u3400-\u9fff·]{2,16})[」》】”](?!的|秘籍|玉简|残卷)/);
+    if(learned) names.push(learned[1]);
+  }
+  return names;
+}
+
+function contradicts(story,name,hero){
+  const mentions=story.split(/[。！？；\n]/).filter(line=>line.includes(name));
+  return mentions.length>0 && mentions.some(raw=>{
+    const line=raw.trim();
+    if(/尚未|未能|未曾|没能|未入门|未掌握|未学成|未练成|还没|没有学会|毫无进展|并未|并非|失败|未学会|还差|仍差|无法|若能|打算|准备|计划|试图|目睹|旁观|看到|看见|听说|观摩|买下|购得|秘籍|玉简|仅得|传授给|指点他|[：:]「/.test(line)) return true;
+    const own=[hero,'你','我','主角'].some(a=>a && line.includes(a));
+    return !own && /学会|习得|领悟|掌握|入门|练成|施展|使出|修成/.test(line);
+  });
+}
+
 // 只生成待写入的变化，重试或审计不能在同一回合重复修习。
-export function reconcileSkills(delta,state,story) {
+export function reconcileSkills(delta,state,story,{completedOnly=false}={}) {
+  const declared=new Set(delta.skills||[]);
+  const memories=(delta.memoryAdd||[]).filter(m=>m.kind==='event');
+  const fromEvents=new Set(memories.flatMap(m=>eventSkills(m.text,state.name)));
+  const confirmed=[...new Set([...extractLearnedSkills(story,state.name),...eventSkills(story,state.name)])];
+  if(completedOnly && !confirmed.length) return;
   const p = state.player;
   const pending = p.skillStudy || {};
   const specs = new Map((delta.study || []).map(s=>[s.name,s]));
   const defs = new Map((delta.skillDefs || []).map(d=>[d.name,d]));
-  const names = new Set([...(delta.skills || []),...defs.keys(),...specs.keys(),...extractLearnedSkills(story,state.name)]);
+  const names = new Set([...(delta.skills || []),...defs.keys(),...specs.keys(),...confirmed,...fromEvents]);
   for (const m of story.matchAll(/[《「【]([^《》「」【】\n]{2,16})[》」】]/g)) {
     if (/(术|诀|法|功|步|神通|经|典|掌|剑|印)$/.test(m[1])) names.add(m[1]);
   }
@@ -120,6 +149,7 @@ export function reconcileSkills(delta,state,story) {
   delete delta.skillDefs;
   delete delta.study;
   for (const name of names) {
+    if (completedOnly && (!confirmed.includes(name) || p.skills.includes(name))) continue;
     if (!studySpec({name})) continue;
     const line = evidence(story,state.name,name);
     if (p.skills.includes(name)) {
@@ -128,10 +158,12 @@ export function reconcileSkills(delta,state,story) {
       (delta.storyPractice ||= []).push({name,gain});
       continue;
     }
-    const success = learnedInStory(story,name,state.name);
+    const corroborated=fromEvents.has(name) || (declared.has(name) && defs.has(name));
+    const success = confirmed.includes(name) || learnedInStory(story,name,state.name) ||
+      (corroborated && !contradicts(story,name,state.name));
     if (!success && !line) continue;
     const old = pending[name];
-    if (old?.turn===state.turn) continue;
+    if (old?.turn===state.turn && !success) continue;
     const {candidate,...spec} = specs.get(name) || {};
     const row = {...spec,...old,name,turn:state.turn};
     const fragment = (state.inventory || []).some(i=>{
@@ -139,7 +171,7 @@ export function reconcileSkills(delta,state,story) {
       return d?.volume && d.skill.name===name;
     });
     if (fragment || story.split(/[。！？；\n]/).some(s=>s.includes(name) && /残卷|上卷|下卷/.test(s))) row.requiresManual=true;
-    const relevant = story.split(/[。！？；\n]/).filter(s=>s.includes(name)).join(' ');
+    const relevant = [story,...memories.map(m=>m.text)].join('。').split(/[。！？；\n]/).filter(s=>s.includes(name)).join(' ');
     inferRequirements(row,relevant,state);
     if (!old?.parents && /融合|融会|合创/.test(relevant) && row.parents?.length !== 2) continue;
     if (!row.parents && /推演|变异/.test(relevant) && success) continue;
@@ -148,7 +180,7 @@ export function reconcileSkills(delta,state,story) {
     if (!old?.realm && row.realm && !story.includes(REALMS[row.realm].name)) delete row.realm;
     if (!old?.root && row.root && !story.includes(ROOT_ELEMENTS[row.root].name+'灵根')) delete row.root;
     if (!old?.prerequisite && row.prerequisite && !story.includes(row.prerequisite)) delete row.prerequisite;
-    const def = defs.get(name) || candidate || old?.def || (row.parents ? storySkill({name}) : storyCandidate(name));
+    const def = defs.get(name) || candidate || old?.def || state.customSkills?.[name] || (row.parents ? storySkill({name}) : storyCandidate(name));
     if (row.parents && (!def?.active || SKILLS[name] || new Set(row.parents).size !== row.parents.length)) continue;
     if (!def && !SKILLS[name]) continue;
     if (def) row.def = def;
@@ -157,7 +189,7 @@ export function reconcileSkills(delta,state,story) {
     const bonus = !success && !block && !delta.insightUsed && (old?.progress || 0)+gain<100 ? p.insightBonus || 0 : 0;
     if (bonus) delta.insightUsed = bonus;
     const progress = success ? 100 : (old?.progress || 0) + gain + bonus;
-    const incomplete = /尚未|未入门|未掌握|未学成|仍差|还差|未竟/.test(line);
+    const incomplete = !success && /尚未|未入门|未掌握|未学成|仍差|还差|未竟/.test(line);
     if (!block && progress>=100 && !incomplete) {
       if (SKILLS[name]) (delta.skills ||= []).push(name);
       else {

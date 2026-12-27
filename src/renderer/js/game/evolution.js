@@ -1,3 +1,5 @@
+import { worldNewsPrompt } from './world-news.js';
+import { episodePrompt } from './npc-episode.js';
 import { heritageText } from './heritage.js';
 import { STUDY_RULE, studyText } from './story-study.js';
 import { DESIGN_HINT } from './skill-design.js';
@@ -30,6 +32,7 @@ export const EVOLUTION_FIELDS = {
     'study',
     'karma',
     'npcs',
+    'npcEpisode',
     'beasts',
     'quests',
     'factions',
@@ -41,7 +44,7 @@ export const EVOLUTION_FIELDS = {
     'summary',
     'flags'
   ],
-  map: ['mapAdd', 'mapUpdate', 'mapDiscover', 'mapMove', 'travelMode', 'placeAdd', 'timeAdvance', 'timeHours'],
+  map: ['worldNews', 'mapAdd', 'mapUpdate', 'mapDiscover', 'mapMove', 'travelMode', 'placeAdd', 'timeAdvance', 'timeHours'],
   items: ['itemDefs', 'addItems', 'removeItems', 'stones']
 };
 
@@ -104,7 +107,7 @@ const STAGE_SYSTEM = {
     '年岁由日历结算，禁止自行增龄',
     STUDY_RULE, DESIGN_HINT,
     '只为主角明确学成的技能写 skills 和 skillDefs。旁观、尝试、失败、获得秘籍和他人施法均不算学会。skillDefs 每项给 name、kind(active/passive/art)、desc、element。主动给 power、cost、mechanic(direct/heal/shield/freeze/burn 等)，功法被动给 passive 如 {"spirit":10}。',
-    '"npcs": [{"name":"人物名","realm":"炼气三层","traits":["命格id"],"life":{"origin":"出身","past":"过往","goal":"所求"},"relationship":"关系","affinity":好感增减后的数值,"skills":[{"name":"新习得的术法","type":"attack","power":30}],"note":"一句话"}] 新结识、进境、习得新本领或关系明显变化时给出',
+    '"npcs": [{"name":"人物名","realm":"炼气三层","traits":["命格id"],"life":{"origin":"出身","past":"过往","goal":"所求"},"relationship":"关系","affinity":好感增减后的数值,"skills":[{"name":"新习得的术法","type":"attack","power":30}],"note":"一句话"}] 新结识、习得新本领或关系明显变化时给出，已有明确境界者由本地日历修行，禁止改写其境界及年龄',
     '人物与主角遵循同一套规则：战力由境界与命格决定，只随其自身境界和经历变化，不因是主角的敌人或朋友而虚高或削弱。',
     '"quests": [{"title":"任务名","status":"active|done|failed","desc":"…"}] 任务接取、推进或完成时给出，更新须复用原 id。结构化目标可写 objectives:[{text,type,target,count}]，type 为 collect|deliver|visit|learn|kill|realm|craft|explore|resolve，系统验证后结算；勿代扣交付物或重复发奖',
     '"sect": {"name":"门派名","rank":"身份","contribution":0} 门派身份变化时给出',
@@ -149,6 +152,8 @@ export function buildEvolutionMessages(kind, { state, input, narrative, battlePe
     { role: 'system', content: [
       STAGE_SYSTEM[kind] || STAGE_SYSTEM.character,
       kind==='character' && commissionRule,
+      kind==='character' && episodePrompt(state),
+      kind==='map' && worldNewsPrompt(state),
       kind==='items' && '委托中约定的谢礼、报酬与交付物由任务簿结算，不可因提及或承诺而写入物品增减。',
       '赶路时间、精力、御剑灵力与飞舟或传送的费用均由地图系统计算，勿重复扣除。',
       battlePending && '仅结算交手前已经发生的事，禁止预扣战斗消耗或发放奖励。',

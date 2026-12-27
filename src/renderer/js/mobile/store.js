@@ -49,7 +49,47 @@ export function createStore({ fs, cipher } = {}) {
     }
   };
 
+  // 先保留上一份完整数据，再写新版本。备份不进入存档列表。
+  let writes=Promise.resolve();
+  function serial(job){
+    const next=writes.then(job);
+    writes=next.catch(()=>{});
+    return next;
+  }
+  function parsed(text){
+    try {return text ? JSON.parse(text) : null;} catch {return null;}
+  }
+  function valid(path,data){
+    if(!data || typeof data!=='object' || Array.isArray(data)) return false;
+    return path==='legacy.json' ? Number.isFinite(Number(data.points)) : !!data.id && !!data.player;
+  }
+  async function protectedRead(path){
+    const raw=await fs.readText(path);
+    const data=parsed(raw);
+    if(valid(path,data)) return data;
+    const backup=await fs.readText(path+'.bak');
+    const recovered=parsed(backup);
+    if(valid(path,recovered)){
+      if(path!=='legacy.json') Object.defineProperty(recovered,'fromBackup',{value:true});
+      return recovered;
+    }
+    if(path==='legacy.json' && (raw!=null || backup!=null || await fs.exists(path)))
+      throw new Error('传承记录无法读取，已停止写入');
+    return null;
+  }
+  async function protectedWrite(path,text){
+    const old=await fs.readText(path);
+    if(valid(path,parsed(old))) await fs.writeText(path+'.bak',old);
+    else if(path==='legacy.json' && old==null && !await fs.exists(path+'.bak')){
+      await fs.writeText(path+'.bak','{"points":0}');
+    }
+    await fs.writeText(path,text);
+    // 成功入账后同步回执，避免主文件损坏时丢失最近一次结算。
+    if(path==='legacy.json') await fs.writeText(path+'.bak',text).catch(()=>{});
+  }
+
   async function readJson(relative, fallback = null) {
+    if(relative.startsWith('saves/') || relative==='legacy.json') return await protectedRead(relative) ?? fallback;
     const text = await fs.readText(relative);
     if (!text) return fallback;
     try {
@@ -64,7 +104,8 @@ export function createStore({ fs, cipher } = {}) {
   }
 
   async function listJson(kind) {
-    const names = await fs.list(kind);
+    const entries = await fs.list(kind);
+    const names = kind==='saves' ? new Set(entries.map(n=>n.replace(/\.json\.bak$/,'.json'))) : entries;
     const result = [];
     for (const name of names) {
       if (!name.endsWith('.json')) continue;
@@ -509,12 +550,14 @@ export function createStore({ fs, cipher } = {}) {
 
   async function putSave(state) {
     if (!state?.id) throw new Error('存档缺少 id');
-    await writeJson(fileIn('saves', state.id), state);
+    const path=fileIn('saves',state.id), text=JSON.stringify(state);
+    await serial(()=>protectedWrite(path,text));
     return true;
   }
 
   async function deleteSave(id) {
-    await fs.remove(fileIn('saves', id));
+    const path=fileIn('saves',id);
+    await serial(async()=>{await fs.remove(path+'.bak'); await fs.remove(path);});
     return true;
   }
 
@@ -524,7 +567,7 @@ export function createStore({ fs, cipher } = {}) {
     }
     const next = { ...data };
     if (!next.updatedAt) next.updatedAt = new Date().toISOString();
-    await writeJson(fileIn('saves', next.id), next);
+    await putSave(next);
     return next;
   }
 
@@ -550,9 +593,10 @@ export function createStore({ fs, cipher } = {}) {
     const raw = (await readJson('legacy.json', {})) || {};
     return {
       points: Math.max(0, Math.round(Number(raw.points) || 0)),
+      settled: Array.isArray(raw.settled) ? raw.settled : [],
       runs: Math.max(0, Math.round(Number(raw.runs) || 0)),
       unlocked: Array.isArray(raw.unlocked)
-        ? [...new Set(raw.unlocked.filter((id) => typeof id === 'string'))].slice(0, 100)
+        ? [...new Set(raw.unlocked.filter((id) => typeof id === 'string'))].slice(0, 200)
         : [],
       bestRealm: Math.max(0, Math.round(Number(raw.bestRealm) || 0)),
       updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : ''
@@ -561,7 +605,11 @@ export function createStore({ fs, cipher } = {}) {
 
   async function awardLegacy(payload = {}) {
     const legacy = await readLegacy();
-    const gained = Math.max(0, Math.min(500, Math.round(Number(payload.points) || 0)));
+    if(typeof payload.runId==='string' && payload.runId){
+      if(legacy.settled.includes(payload.runId)) return {ok:true,gained:0,...legacy};
+      legacy.settled.push(payload.runId);
+    }
+    const gained = Math.max(0, Math.min(2500, Math.round(Number(payload.points) || 0)));
     legacy.points += gained;
     legacy.runs += 1;
     legacy.bestRealm = Math.max(
@@ -571,10 +619,10 @@ export function createStore({ fs, cipher } = {}) {
     if (Array.isArray(payload.unlocked)) {
       legacy.unlocked = [
         ...new Set([...legacy.unlocked, ...payload.unlocked.filter((id) => typeof id === 'string')])
-      ].slice(0, 100);
+      ].slice(0, 200);
     }
     legacy.updatedAt = new Date().toISOString();
-    await writeJson('legacy.json', legacy);
+    await protectedWrite('legacy.json',JSON.stringify(legacy));
     return { ok: true, gained, ...legacy };
   }
 
@@ -584,7 +632,7 @@ export function createStore({ fs, cipher } = {}) {
     if (legacy.points < amount) return { ok: false, error: '传承点不足', ...legacy };
     legacy.points -= amount;
     legacy.updatedAt = new Date().toISOString();
-    await writeJson('legacy.json', legacy);
+    await protectedWrite('legacy.json',JSON.stringify(legacy));
     return { ok: true, spent: amount, ...legacy };
   }
 
@@ -674,8 +722,8 @@ export function createStore({ fs, cipher } = {}) {
     saveKind,
     deleteKind,
     getLegacy: readLegacy,
-    awardLegacy,
-    spendLegacy,
+    awardLegacy:payload=>serial(()=>awardLegacy(payload)),
+    spendLegacy:cost=>serial(()=>spendLegacy(cost)),
     listLoreBooks,
     listActiveLore,
     saveLoreBook,

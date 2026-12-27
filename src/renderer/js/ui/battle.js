@@ -1,3 +1,6 @@
+import { arrayPlan } from '../game/runes.js';
+import { setLiteEffects } from './battle-quality.js';
+import { finisher, follows, FLOW_MAX } from '../game/battle-flow.js';
 import { practicedSkill, practiceOf, domainBonus } from '../game/skill-practice.js';
 import { playSequence } from './skill-sequence.js';
 import { mechanismText } from '../game/skill-design.js';
@@ -121,6 +124,7 @@ function logLine(entry, latest) {
 
 // 只追加新增的战斗记录，不重画历史
 function appendLog(list, entries, from) {
+  if(from>=entries.length) return;
   const prev = list.lastElementChild;
   if (prev) prev.classList.remove('latest');
   for (let index = from; index < entries.length; index += 1) {
@@ -161,6 +165,37 @@ function battleTerrain(location) {
   return 'forest';
 }
 
+function flowPanel(state,battle,target,entries,release,pick) {
+  const form=finisher(battle);
+  const current=battle.flow || 0;
+  const afterSpell=follows(battle,'skill');
+  const afterRelic=follows(battle,'relic');
+  const tips=afterSpell ? '本回合催动法宝少耗 2 灵，合鸣可积 2 势。' :
+    afterRelic ? '本回合攻击术法威力 +20%，接术法合鸣可积 2 势。' :
+    '首次有效行动积 1 势，换招再积 1 势。术法与法宝相接积 2 势。';
+  const preview=form.skill ? forecastText(previewStrike(state,battle,target,form.skill)) :
+    '气血 +'+Math.min(battle.playerMaxHp-battle.playerHp,Math.ceil(battle.playerMaxHp*form.heal));
+  const panel=el('div',{class:'flow-panel'},
+    el('div',{class:'flow-head'},el('strong',{},'万法争锋 · '+form.name),
+      el('span',{'aria-label':'斗势 '+current+' / '+FLOW_MAX},
+        ...Array.from({length:FLOW_MAX},(_,i)=>el('i',{class:i<current?'lit':''})))),
+    el('p',{},form.desc),
+    el('button',{class:'flow-release',disabled:Boolean(form.blocked),onclick:release},
+      el('b',{},form.blocked || '施展绝式'), el('span',{},(form.all?'群攻 · ':'')+preview)),
+    el('small',{},tips)
+  );
+  const links=[];
+  for (const {name,def} of entries) {
+    if (cooldownRemaining(battle,name) || battleCost(state.player,def)>battle.playerSpirit) continue;
+    const next=previewStrike(state,battle,target,def);
+    if (!next.reaction && !next.chain) continue;
+    links.push(el('button',{class:'flow-link',onclick:()=>pick(name)},
+      '选用'+name+' · '+forecastText(next)+' ›'));
+  }
+  if (links.length) panel.append(el('small',{},'可接招 · 点击选中，回到出招页施放'),...links);
+  return panel;
+}
+
 function tacticsPanel(state, battle, target, skill, cooldown) {
   const intent = enemyIntent(battle, target);
   const attack = previewStrike(state, battle, target);
@@ -177,7 +212,7 @@ function tacticsPanel(state, battle, target, skill, cooldown) {
     stunned ? el('div', { class: 'forecast' }, '眩晕中，本回合无法行动。') :
       el('div', { class: 'forecast' },
         el('span', {}, '普攻 ' + forecastText(attack)),
-        spell ? el('span', {}, [element + '术 ' + forecastText(spell), cost + ' 灵', mechanismText(skill), disabled].filter(Boolean).join(' · ')) : null
+        spell ? el('span', {}, [follows(battle,'relic') && spell.min!==undefined ? '合鸣 +20%' : '',element + '术 ' + forecastText(spell), cost + ' 灵', mechanismText(skill), disabled].filter(Boolean).join(' · ')) : null
       )
   );
 }
@@ -207,6 +242,7 @@ function preparation(state, battle, pathsList, redraw) {
   return el('div', { class: 'battle-prep' },
     el('label', {}, '流派', pathSelect),
     el('label', {}, '协战', unitSelect),
+    el('div', {}, '绝式 · '+finisher(battle).name+'：'+finisher(battle).desc),
     el('div', {}, path.desc, unit ? ' ' + unit.name + ' · ' + assist + '，每' +
       (path.id === 'beast' ? '两' : '三') + '回合一次。' + (wait ? '还需 ' + wait + ' 回合。' : '') : ''),
     el('small', {}, battle.turn ? '本场已定，下一场可重新选择。' : '首次行动前可以更换，选择不消耗回合。')
@@ -217,7 +253,7 @@ function toolsPanel(state, battle, target, use) {
   const tools = battleTools(state, battle, target);
   const panel = el('div', { class: 'battle-tools' });
   for (const tool of tools) {
-    const resource = tool.scroll ? (battle.testMode ? '试用' : '×' + tool.qty) : tool.cost + ' 灵';
+    const resource = tool.scroll ? (battle.testMode ? '试用' : '×' + tool.qty) : tool.cost + ' 灵'+(follows(battle,'skill')?' · 合鸣':'');
     const level = tool.slot === 'natal' ? ' · 温养 ' + tool.level + '/10' : '';
     const detail = tool.blocked || tool.effect;
     panel.append(el('button', {
@@ -548,6 +584,8 @@ export function openBattle({
     bannerRound = roundNow;
 
     const chips = [];
+    const formation = !battle.arrayUsed && arrayPlan(state);
+    if (formation) chips.push([formation.name+(formation.ready?' · 待发':' · 缺符'),formation.ready?'ally':'test']);
     if (battle.domain?.end >= battle.turn) {
       chips.push([battle.domain.title + ' · ' + (battle.domain.end - battle.turn + 1) + ' 回合' +
         (domainBonus(battle, skill) > 1 ? ' · 增幅 15%' : ''), 'ally']);
@@ -583,10 +621,11 @@ export function openBattle({
           ? '气机渐定'
           : '气机流转';
 
+    const reuseBattle = Boolean(mounted && mounted.battle === battle && mounted.body.isConnected);
     let logList = el(
       'div',
       { class: 'battle-log' },
-      ...battle.log.map((entry, index) => logLine(entry, index === battle.log.length - 1))
+      ...(reuseBattle ? [] : battle.log.map((entry, index) => logLine(entry, index === battle.log.length - 1)))
     );
 
     const arenaClass = [
@@ -754,15 +793,21 @@ export function openBattle({
         goal, battle.enemy.dungeonNode === 'boss' ? el('b', {}, ' · 败退或关闭即陨落') : null));
       const list = paths(state, testMode);
       const path = list.find(p => p.id === battle.path);
-      const pathLabel = path.name + (path.id === 'sword' ? ' · 剑意 ' + battle.swordIntent + '/2' : '');
-      const tabs = [['action', '出招'], ['tools', '法宝符箓'], ['path', '流派 · ' + pathLabel]];
+      const pathLabel = path.id === 'sword' ? '剑意 '+battle.swordIntent+'/2' : '流派·'+path.name;
+      const tabs = [['action', '出招'], ['tools', '法宝符箓'], ['path', pathLabel], ['flow', '绝式 '+(battle.flow || 0)+'/'+FLOW_MAX]];
       commands.append(el('nav', { class: 'battle-command-tabs', 'aria-label': '斗法指令' },
         tabs.map(([key, label]) => el('button', {
-          type: 'button', 'aria-pressed': String(commandTab === key),
+          type: 'button', class: key==='flow' && battle.flow===FLOW_MAX?'flow-ready':'', 'aria-pressed': String(commandTab === key),
           onclick: () => { commandTab = key; renderBattle(); }
         }, label))
       ));
-      if (commandTab === 'path') commands.append(preparation(state, battle, list, () => renderBattle()));
+      if (commandTab === 'flow' && !stunned) {
+        commands.append(flowPanel(state,battle,enemy,skillEntries,()=>doAction('finisher'),name=>{
+          selectedSkillName=name;
+          commandTab='action';
+          renderBattle();
+        }));
+      } else if (commandTab === 'path') commands.append(preparation(state, battle, list, () => renderBattle()));
       else {
         if (picker && !stunned && commandTab === 'action') commands.append(picker);
         commands.append(tacticsPanel(state, battle, enemy, commandTab === 'action' ? skill : null, skillCooldownLeft));
@@ -871,9 +916,19 @@ export function openBattle({
         { class: 'battle-topbar' },
           el('span', { class: 'battle-round' }, roundText),
           el('button', { class: 'ghost small battle-speed', onclick: () => {
+            clearCast(arena);
             fxMode = (fxMode + 1) % modes.length;
             renderBattle();
           } }, modes[fxMode]),
+          el('button',{class:'ghost small battle-quality',title:'切换斗法画质',
+            'aria-pressed':String(document.body.classList.contains('fx-lite')),
+            onclick:event=>{
+              const lite=!document.body.classList.contains('fx-lite');
+              setLiteEffects(lite);
+              event.currentTarget.textContent=lite?'流畅':'精致';
+              event.currentTarget.setAttribute('aria-pressed',String(lite));
+              clearCast(arena);
+            }},document.body.classList.contains('fx-lite')?'流畅':'精致'),
           el('span', { class: 'battle-status' }, statusText),
           chips.length
             ? el(
@@ -995,6 +1050,8 @@ export function openBattle({
           { class: 'battle-log-wrap' },
           el('details', { class: 'battle-guide' },
             el('summary', {}, '斗法纪事 · 查看相克与连招'),
+            el('p', {}, '万法争锋：换招攒满 3 点斗势，可花一回合施展本流派绝式。攻击绝式必中，消耗蓄势，照常计算护盾、境界压制和试炼限制。重复同招、落空、眩晕、逃跑不积势。'),
+            el('p', {}, '相邻回合术法接法宝，法宝少耗 2 灵；法宝接攻击术法，威力提高 20%。成功衔接可积 2 势，战符不算作法宝。'),
             el('p', {}, '金克木，木克土，土克水，水克火，火克金。雷属火、冰属水、风属木。契合灵根的术法威力 +15%，耗灵九折取整。'),
             el('p', {}, '水→雷触发雷暴，五成几率震慑。水→冰冻结，普攻碎冰。金→普攻破甲追击。木→火焚藤，毒→火毒爆，火→风蔓延灼烧。需穿透护盾才附加状态。')
           ),
@@ -1034,8 +1091,7 @@ export function openBattle({
     claimSlot(builtBody.querySelector('.battle-hint'), 'hint');
 
     // 同一场斗法逐回合更新：复用战场与纪事列表，只替换变化的小块
-    const reusable = Boolean(mounted && mounted.battle === battle && mounted.body.isConnected);
-    if (reusable) {
+    if (reuseBattle) {
       const host = mounted.body;
       const oldArena = mounted.arena;
       const oldLog = mounted.logList;
@@ -1098,6 +1154,7 @@ export function openBattle({
         ),
         width: '960px',
         onClose: () => {
+          clearCast(mounted?.arena);
           mounted = null;
           if (testMode) {
             state.player.hp = originalVitals.hp;
@@ -1159,6 +1216,7 @@ export function openBattle({
     if (!battle || battle.over) return;
     const actionSound = {
       attack: 'swing',
+      finisher: 'cast',
       skill: null,
       charge: 'cast',
       defend: 'guard',
@@ -1179,13 +1237,14 @@ export function openBattle({
       action,
       action === 'skill' ? selectedSkillName : undefined,
       itemId,
-      ['attack', 'skill', 'interrupt', 'tool'].includes(action) ? activeTarget?.name : undefined
+      ['attack', 'skill', 'interrupt', 'tool', 'finisher'].includes(action) ? activeTarget?.name : undefined
     );
+    clearCast(mounted?.arena);
     commandTab = 'action';
     const fx = collectFx(result.events);
     scheduleCombatSounds(fx, battle);
     if (battle.over && !testMode && !victoryOptions(state, battle).length) completeBattle();
-    if (!testMode) onChanged?.();
+    // 弹窗覆盖主界面。回合内只更新战场，结算或离开时再刷新角色和世界。
     renderBattle(before, fx);
   };
 
@@ -1612,12 +1671,65 @@ function appendSignature(layer, signature, variant = signature, formation = '') 
   }
 }
 
+function clearCast(arena){
+  if(!arena) return;
+  arena.__castGeneration=(arena.__castGeneration||0)+1;
+  arena.__pixelFxCancel?.();
+  for(const node of arena.querySelectorAll('.lite-cast,.skill-fx,.skill-vignette,.fx-residue,.arena-element-tint,.reaction-seal')) node.remove();
+}
+
+// 位置只在起手时读取一次。移动与淡出由浏览器合成，不逐帧读写像素。
+function liteCast(arena,name,effect,fromEnemy,self,hit,profile){
+  arena.querySelectorAll(".lite-cast").forEach(node=>node.remove());
+  const source=arena.querySelector(fromEnemy?'.enemy .combatant-avatar':'.player .combatant-avatar');
+  const target=self?source:arena.querySelector(fromEnemy?'.player .combatant-avatar':'.enemy .combatant-avatar');
+  if(!source || !target) return;
+  const box=arena.getBoundingClientRect();
+  const point=node=>{
+    const r=node.getBoundingClientRect();
+    return [r.left+r.width/2-box.left,r.top+r.height/2-box.top];
+  };
+  const [x,y]=point(source),[tx,ty]=point(target);
+  const layer=el('div',{class:'lite-cast','aria-hidden':'true'});
+  layer.style.color=effect.color;
+  const label=el('span',{},name);
+  const bolt=el('i'),ring=el('b');
+  layer.append(label,bolt,ring);
+  arena.append(layer);
+  const ms=Math.round(profile.delay*1000);
+  const angle=Math.atan2(ty-y,tx-x);
+  const move=(a,b)=>'translate3d('+a+'px,'+b+'px,0) rotate('+angle+'rad)';
+  label.animate([{opacity:0},{opacity:1,offset:0.18},{opacity:1,offset:0.72},{opacity:0}],{duration:ms+260,fill:'both'});
+  if(!self) bolt.animate([
+    {transform:move(x,y)+' scaleX(.2)',opacity:0},
+    {opacity:1,offset:.25},
+    {transform:move(tx,hit?ty:ty-28)+' scaleX(1)',opacity:0.85}
+  ],{duration:ms,easing:'ease-in'});
+  if(hit) ring.animate([
+    {transform:move(tx,ty)+' scale(.3)',opacity:1},
+    {transform:move(tx,ty)+' scale(1.5)',opacity:0}
+  ],{duration:320,delay:ms,easing:'ease-out'});
+  setTimeout(()=>layer.remove(),ms+350);
+}
+
 export function animateSkill(arena, skillName, hit, state, extraDef = null, options = {}) {
   const effect = effectForSkill(state, skillName, extraDef?.name === skillName ? extraDef : null);
   const def = extraDef?.name === skillName ? extraDef : getSkillDef(state, skillName);
   const sequence = options.from !== 'enemy' && def?.choreography;
   const signature = skillSignature(skillName, effect);
   const variant = skillVariant(skillName, effect);
+  if(document.body.classList.contains('fx-lite')){
+    const profile=skillImpactProfile({visual:effect.visual,preset:effect.preset,signature:variant,hit});
+    if(!document.body.classList.contains('reduce-motion')){
+      liteCast(arena,skillName,effect,options.from==='enemy',options.selfCast || effect.preset==='shield',hit,profile);
+    }
+    if(!options.silent) playSkillVisual(effect.visual,effect.element,{delay:profile.delay});
+    return {...profile,shake:0};
+  }
+  if (document.documentElement.classList.contains('native-app')) {
+    arena.querySelectorAll('.skill-fx,.skill-vignette,.fx-residue,.arena-element-tint').forEach(node=>node.remove());
+    arena.__pixelFxCancel?.();
+  }
   const formation = signature === 'sword' ? swordFormation(skillName) : '';
   const fromEnemy = options.from === 'enemy';
   const layer = el('div', {
@@ -1703,7 +1815,8 @@ export function animateSkill(arena, skillName, hit, state, extraDef = null, opti
   arena.style.setProperty('--fx-color', effect.color);
   arena.style.setProperty('--fx-glow', hexToRgba(effect.color, 0.55));
   arena.classList.add('skill-casting');
-  setTimeout(() => arena.classList.remove('skill-casting'), 1500);
+  clearTimeout(arena.__castingTimer);
+  arena.__castingTimer = setTimeout(() => arena.classList.remove('skill-casting'), 1500);
 
   const vignette = el('div', { class: 'skill-vignette' });
   arena.append(vignette);
@@ -1753,7 +1866,7 @@ export function animateSkill(arena, skillName, hit, state, extraDef = null, opti
 }
 
 function spawnFloat(target, text, kind, color = null) {
-  if (!target) return;
+  if (!target?.isConnected) return;
   const node = el('span', { class: `damage-float ${kind}` }, text);
   if (color) node.style.color = color;
   target.append(node);
@@ -1765,6 +1878,9 @@ function animateFx(arena, fx, state, extraDef = null, opts = {}) {
   const player = arena.querySelector('.combatant.player');
   if (!enemy || !player) return;
 
+  const generation=arena.__castGeneration;
+  const current=()=>arena.isConnected && arena.__castGeneration===generation;
+  const lite=document.body.classList.contains('fx-lite');
   const groupHits = fx.groupHits || [];
   const ownHit = opts.targetName
     ? groupHits.find((hit) => hit.name === opts.targetName)
@@ -1811,7 +1927,7 @@ function animateFx(arena, fx, state, extraDef = null, opts = {}) {
 
   // 先按选定特效算出命中时刻与震屏档位，再让飘字与受击表现使用同一时刻
   const profile = fx.skill
-    ? animateSkill(arena, fx.skill, fx.selfCast || !missEnemy, state, skillDef, { crit: fx.crit })
+    ? animateSkill(arena, fx.skill, fx.selfCast || !missEnemy, state, skillDef, { crit: fx.crit, selfCast:fx.selfCast })
     : null;
   const skillDelay = profile ? Math.round(profile.delay * 1000) : 0;
   const impactShake = fx.selfCast ? 0 : profile ? profile.shake : 0;
@@ -1848,7 +1964,9 @@ function animateFx(arena, fx, state, extraDef = null, opts = {}) {
     enemy.classList.add('casting');
     setTimeout(() => enemy.classList.remove('casting'), 900);
     setTimeout(() => {
+      if(!current()) return;
       animateSkill(arena, fx.enemySkill, true, state, enemySkillDef, { from: 'enemy' });
+      if(lite) return;
       if (enemySkillProfile?.shake >= 2) {
         arena.classList.add('shake');
         setTimeout(() => arena.classList.remove('shake'), 420);
@@ -1860,6 +1978,7 @@ function animateFx(arena, fx, state, extraDef = null, opts = {}) {
   }
 
   const enemyImpact = () => {
+    if(!current()) return;
     if (enemyDamage) {
       enemy.classList.add('hit');
       if (skillSig) enemy.classList.add(`hit-${skillSig}`);
@@ -1883,7 +2002,7 @@ function animateFx(arena, fx, state, extraDef = null, opts = {}) {
         enemy.classList.remove('hit');
         if (skillSig) enemy.classList.remove(`hit-${skillSig}`);
       }, skillSig ? 900 : 520);
-      if (fx.charged) {
+      if (!lite && fx.charged) {
         arena.classList.add('shake');
         setTimeout(() => arena.classList.remove('shake'), 520);
       }
@@ -1892,7 +2011,7 @@ function animateFx(arena, fx, state, extraDef = null, opts = {}) {
     }
 
     // 震屏强度由模块打击表与暴击决定，群攻只保底轻震
-    if (missEnemy || fx.selfCast) return;
+    if (lite || missEnemy || fx.selfCast) return;
     if (fx.crit || impactShake >= 2) {
       arena.classList.add('shake');
       if (fx.crit) arena.classList.add('crit-flash');
@@ -1927,23 +2046,24 @@ function animateFx(arena, fx, state, extraDef = null, opts = {}) {
 
 function animateBars(scope) {
   const bars = scope.querySelectorAll('.bar-fill[data-from], .bar-ghost[data-from]');
-  const native = document.body.classList.contains('native-app');
-  for (const fill of bars) {
-    const from = Math.max(0, Math.min(100, Number(fill.getAttribute('data-from')) || 0));
-    const to = Math.max(0, Math.min(100, Number(fill.getAttribute('data-to')) || 0));
-    if (native) {
-      // 手机上用 transform 缩放代替宽度过渡，避免每帧重排
+  const native=document.documentElement.classList.contains('native-app');
+  const updates=[];
+  for(const fill of bars){
+    const from=Math.max(0,Math.min(100,Number(fill.dataset.from)||0));
+    const to=Math.max(0,Math.min(100,Number(fill.dataset.to)||0));
+    if(native){
       fill.classList.add('bar-scale');
-      fill.style.width = '100%';
-      fill.style.transform = `scaleX(${from / 100})`;
-      void fill.getBoundingClientRect();
-      fill.style.transform = `scaleX(${to / 100})`;
-      continue;
+      fill.style.width='100%';
     }
-    fill.style.width = `${from}%`;
-    void fill.getBoundingClientRect();
-    fill.style.width = `${to}%`;
+    const key=native?'transform':'width';
+    const value=n=>native?'scaleX('+n/100+')':n+'%';
+    fill.style[key]=value(from);
+    updates.push([fill,key,value(to)]);
   }
+  if(!updates.length) return;
+  // 批量提交起始值，所有血条和灵力条共用一次布局。
+  void updates[0][0].offsetWidth;
+  for(const [fill,key,to] of updates) fill.style[key]=to;
 }
 
 function buildResult(battle, lastResult) {

@@ -1,3 +1,4 @@
+import { plant } from './causality.js';
 import { bulletin } from './regional-events.js';
 import { weatherOf } from './weather.js';
 import { currentMapNode } from './map.js';
@@ -209,6 +210,7 @@ export function closeSaga(s,q,choice){
       if(dark || a.key==='enemy') npc.relationship=relationForAffinity(npc.affinity,'陌生');
     }
     q.feedback=sagaChoices(s,q).find(([id])=>id===choice)[1];
+    plant(s,choice,q.title+' · '+q.feedback.split(' · ')[0]);
     s.player.karma.push(q.title+' · '+q.feedback);
   } else q.feedback='功成 · '+q.title;
   if(a.poster){

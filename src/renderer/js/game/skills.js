@@ -286,21 +286,55 @@ function isSpellName(name) {
   return true;
 }
 
-/** 从剧情中提取“主角已练成”的有名术法，用于 AI 漏写 skillDefs 时补学。 */
-export function learnedInStory(text,name,hero='') {
+// 仅以正文的完成陈述为准。先剔除对话，再允许引号包裹单个招式名。
+function learningText(text) {
+  return String(text||'').replace(/\*\*/g,'').replace(/[ \t]*([《》【】])[ \t]*/g,'$1')
+    .replace(/(?:^|\n)[ \t]*【(?:技能|功法|术法)[：:]\s*([\u3400-\u9fff·]{2,16})\s*[·（(：: ](?:已习得|已学会|入门)[）)]?】/g,'。你习得技能《$1》。')
+    .replace(/(?:^|\n)[^。！？\n：:]{1,16}[：:]\s*[「“][^」”\n]*[」”]/g,'\n')
+    .replace(/[“「]([^”」\n]+)[”」]/g,(_,v)=>/^[\u3400-\u9fff·]{2,16}$/.test(v)?'《'+v+'》':'')
+    .replace(/[【\[]\s*(?:恭喜你|你)?(?:已|成功)?(?:习得|学会|领悟|掌握|解锁|获得)(?:了)?(?:新)?(?:技能|功法|术法|神通)[：:\s]+[《]?([\u3400-\u9fff·]{2,16})[》]?\s*[】\]]/g,'。你习得技能《$1》。');
+}
+
+const skillEnding=/(?:术|诀|法|功|步|神通|经|典|掌|剑|印|斩|指|拳|刀|枪|阵|遁|咒|劲|式|诀要|真解|篇|心诀|身法|雷|盾|手|诀录|篇·[上下中]卷)$/;
+const completed=/^(?:已经|终于|已然|已|成功|当场|也|由此|就此|彻底|初步|总算|意外|竟|又|正式|一举|从此|顺利|真正|如今|完全|便|才|最终|渐渐|随即|这才|在此刻|现已|算是|勉强|算|终于能){0,5}(?:学会|习得|掌握|领悟|练成|修成|悟出|学成|自创|创出|悟得|参悟出|领会|解锁|学得|学到了|领悟到)(?:了|出|到)?(?:这门|一门|这招|一招|一式|这式|一套)?(?:新技能|技能|功法|术法|神通|秘术|剑招)?[：:\s]*/;
+function confirmations(story,hero,expected){
+  const names=new Set();
+  const actor=new RegExp('^(?:你|我|主角'+(hero?'|'+escapeRegExp(hero):'')+')');
+  for(const sentence of story.split(/[。！？；\n]/)){
+    if(/(?:若是|如果|假如|倘若|只要|一旦|待你|等你|是否|能否|尚未|未能|并未|并没有|没能|并非|还没|失败|未遂|才有可能)/.test(sentence)) continue;
+    const parts=sentence.split(/[，,]/).map(v=>v.trim());
+    for(const [i,part] of parts.entries()){
+      const own=actor.test(part);
+      if(!own && i && !actor.test(parts[0]) && !/^(?:经过|历经|数日|片刻|一番|再三|闭关)/.test(parts[0])) continue;
+      if(!own && i && /(?:旁观|看到|目睹|看着|听说|听闻|指点|教导|传授给)/.test(parts[0])) continue;
+      const line=part.replace(actor,'').trim();
+      const verb=line.match(completed);
+      if(!verb || /(?:打算|准备|计划|试图|想要|希望|将要|能否|若能)/.test(parts[0])) continue;
+      const rest=line.slice(verb[0].length).trim();
+      for(const word of rest.split(/、|(?<=[》】])(?:以及|与|和|及)(?=[《【])/)){
+        if(/^(?:[《【][^》】]+[》】])?(?:的)?(?:修炼方法|施展方法|口诀而已)/.test(word)) continue;
+        const match=word.match(/^[《【]([\u3400-\u9fff·]{2,16})[》】](?!的(?:方法|条件|诀窍|途径|秘诀))/);
+        const name=match?.[1] || word.match(/^([\u3400-\u9fff·]{2,16}?)(?=$|[（(]|第一[层式]|的第)/)?.[1];
+        if(name && !SPELL_NAME_STOP.has(name) && !/^(?:如何|怎样|使用|施展|释放|运用|催动)|的|尚未|还没/.test(name) &&
+           (name===expected||skillEnding.test(name)||match&&/学会|习得|练成|修成|学成|技能|术法|神通|功法|剑招/.test(verb[0]))) names.add(name);
+      }
+    }
+  }
+  return names;
+}
+
+/** 从剧情中提取主角已练成的术法，角色演化缺失时也可独立结算。 */
+export function learnedInStory(text,name,hero='',confirmed=null) {
   if (!name) return false;
-  const story = String(text || '').replace(/“[^”]*”|「[^」]*」道/g,'');
+  const story = confirmed ? text : learningText(text);
+  if((confirmed||confirmations(story,hero,name)).has(name)) return true;
   const player = hero ? '你|我|主角|' + escapeRegExp(hero) : '你|我|主角';
   const skill = escapeRegExp(name);
-  const result = new RegExp('^(?:'+player+')?(?:终于|已然|已|成功|当场|也|由此|就此|彻底|初步|总算|意外|竟|又|正式|一举|从此|顺利|真正|如今|完全|便|才|最终|渐渐|随即|这才|在此刻){0,4}(?:学会|习得|掌握|领悟|练成|修成|悟出|学成|自创|创出|悟得|参悟出|领会|解锁)(?:了|出|这门|一门|了这门|新招)?[《「【“]?' + skill);
   const cast = new RegExp('(?:' + player + ')(?:经过|反复|多次|不断|再三|终于|首次|第一次|成功|练习|尝试|修炼|后|才|、|，){1,10}(?:施展|施放|使出)(?:了|出)?[《「【]?' + skill);
-  const mastery = new RegExp('^(?:'+player+')?(?:已|终于|成功|将|把|的|已将)*[《「【]?' + skill + '[》」】]?(?:已|终于|正式|初步|成功|就此|已然)*(?:入门|练成|修成|大成|小成)');
-  const expanded = story.replace(/([》」】])(?:与|和|、|及|以及)(?=[《「【])/g,'$1、');
-  for (const clause of expanded.split(/[。！？；，,\n]/)) {
-    const line = clause.trim();
-    if (!line.includes(name) || /未能|没能|尚未|不曾|失败|未成|未遂|没学会|若能|才能|并未|还需|无法|不能|是否|未曾|并没|并非/.test(line)) continue;
-    const list = line.replace(/(?:[《「【][^》」】]{2,16}[》」】]、)+/g,'');
-    if (result.test(line) || result.test(list) || mastery.test(line)) return true;
+  const mastery = new RegExp('^(?:'+player+')?(?:已经|已|终于|成功|将|把|的|已将)*[《「【]?' + skill + '[》」】]?(?:已经|已|终于|正式|初步|成功|就此|已然|修炼至|修至|练至|练到|修炼到|达到|略有|算是|境界提升至)*(?:入门|练成|修成|大成|小成)');
+  for (const sentence of story.split(/[。！？；\n]/)) {
+    if(!sentence.includes(name)||/未能|没能|尚未|不曾|失败|未成|未遂|没学会|若能|才能|并未|还需|无法|不能|是否|未曾|并没|并非|如果|一旦|目睹|旁观/.test(sentence)) continue;
+    if(mastery.test(sentence.trim()) && !/入门(?:条件|要求|方法|篇|门槛)/.test(sentence)) return true;
   }
   if (SPELL_LEARN_CONTEXT.test(story) && cast.test(story) && !/未能|没能|失败|尚未|无法|旁观|目睹/.test(story)) return true;
   return story.split(name).length > 2 && SPELL_LEARN_CONTEXT.test(story) &&
@@ -309,14 +343,14 @@ export function learnedInStory(text,name,hero='') {
 }
 
 export function extractLearnedSkills(text,hero='') {
-  const source = String(text || '');
-  const found = new Set();
+  const source = learningText(text);
+  const found = confirmations(source,hero);
   for (const match of source.matchAll(SPELL_NAME_PATTERN)) {
     const name = cleanSpellName(match[1]+match[2]);
-    if (isSpellName(name) && learnedInStory(source,name,hero)) found.add(name);
+    if (!found.has(name) && isSpellName(name) && learnedInStory(source,name,hero,found)) found.add(name);
   }
   for (const m of source.matchAll(/[《「【]([^《》「」【】\n]{2,16})[》」】]/g)) {
-    if (/(术|诀|法|功|步|神通|经|典|掌|剑|印)$/.test(m[1]) && learnedInStory(source,m[1],hero)) found.add(m[1]);
+    if (!found.has(m[1]) && skillEnding.test(m[1]) && learnedInStory(source,m[1],hero,found)) found.add(m[1]);
   }
   return [...found].slice(0, 6);
 }

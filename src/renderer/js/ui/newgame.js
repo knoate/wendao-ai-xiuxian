@@ -190,7 +190,7 @@ function randomName(gender = '男') {
 }
 
 export function openNewGame({
-  legacy = null,
+  legacy = null, quiet=false,
   initial = null,
   onStart
 }) {
@@ -199,6 +199,7 @@ export function openNewGame({
   let name =
     (preset?.name && String(preset.name).trim()) || randomName(initialGender);
   const legacyPoints = Math.max(0, Math.round(Number(legacy?.points) || 0));
+  let daoQuiet=preset?.daoQuiet??quiet;
   let legacyBoonId = preset?.legacyBoonId || '';
   const initialRoot = ROOTS.find((root) => root.id === preset?.rootId) || null;
   let rootId = initialRoot?.id || 'dual';
@@ -1072,7 +1073,7 @@ export function openNewGame({
     worldStart: worldStart ? { ...worldStart } : null,
     traitIds: [...traitIds],
     customTraits,
-    legacyBoonId,
+    legacyBoonId, daoQuiet,
     startRealmId,
     lifePath,
     lifeStrategy,
@@ -1081,7 +1082,7 @@ export function openNewGame({
 
   const reopenWith = (next) => {
     openNewGame({
-      legacy,
+      legacy, quiet:daoQuiet,
       initial: next,
       onStart
     });
@@ -1284,6 +1285,8 @@ export function openNewGame({
   const sheet=el('div',{class:'origin-sheet'});
   panels[4].append(title('此生命卷'),sheet,radio('优先使用 AI 撰写序章（需已配置密钥，调用一次模型）',aiOpening,x=>aiOpening=x),
     hint('无密钥、请求失败或先行动时保留本地序章。若有未分配的属性点，开局后不再保留。'));
+  panels[4].append(radio('成就只记录，不领奖励',daoQuiet,x=>daoQuiet=x),
+    hint('开启后，新成就和里程碑不发奖励，日后不补发。可在世界 · 道途更改。'));
   const back=button('上一步',()=>show(step-1));
   const next=button('下一步',()=>{
     if(step<4) return show(step+1);

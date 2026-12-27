@@ -88,3 +88,28 @@ test('状态增量写入并勾销记忆', () => {
   assert.equal(memoryCount(state), 0);
   assert.ok(resolved.changes.some((text) => text.includes('了却')));
 });
+
+import { npcContext,pastLifeContext } from '../src/renderer/js/game/memory.js';
+test('已结清的约定只作回顾，切题旧事只给实际知情人',()=>{
+  const s=makeState();
+  s.npcs=[{name:'青山',companion:true}];
+  addMemory(s,{kind:'promise',text:'修补玄冰古剑',witnesses:['青山']});
+  resolveMemory(s,'玄冰古剑');
+  for(let i=1;i<=6;i++){
+    s.turn=i;
+    addMemory(s,{kind:'event',text:'第'+i+'日种植药草',witnesses:['青山']});
+  }
+  addMemory(s,{kind:'event',text:'玄冰古剑下藏有密信',witnesses:['白云']});
+  const text=npcContext(s,'青山可记得玄冰古剑');
+  assert.match(text,/修补玄冰古剑/);
+  assert.doesNotMatch(text,/藏有密信/);
+  assert.doesNotMatch(memoryText(s,{input:'玄冰古剑'}),/可呼应的旧线索/);
+});
+test('前世隐私仅提最近一世和当前询问的人物',()=>{
+  const s=makeState();
+  assert.equal(pastLifeContext(s),'');
+  s.lineage={history:['陆一','韩二','李三'].map((name,i)=>({name,life:3-i,realm:'筑基',ending:'寿终'}))};
+  const text=pastLifeContext(s,'追忆韩二');
+  assert.match(text,/陆一.*韩二/);
+  assert.doesNotMatch(text,/李三/);
+});

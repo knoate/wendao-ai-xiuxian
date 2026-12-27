@@ -1,3 +1,5 @@
+import { readWorldNews } from './world-news.js';
+import { readEpisode } from './npc-episode.js';
 import { storyItem } from './story-items.js';
 import { ITEMS, createItemDef, equipmentQuality } from './stats.js';
 import {
@@ -43,6 +45,7 @@ const KNOWN_KEYS = new Set([
   'codexAdd',
   'flags',
   'npcs',
+  'worldNews', 'npcEpisode',
   'memoryAdd',
   'memoryResolve',
   'karma',
@@ -368,6 +371,10 @@ export function parseStateDelta(raw, options = {}) {
     if (Object.keys(flags).length) delta.flags = flags;
   }
 
+  const news=readWorldNews(obj.worldNews);
+  if (news) delta.worldNews=news;
+  const episode=readEpisode(obj.npcEpisode);
+  if (episode) delta.npcEpisode=episode;
   if (Array.isArray(obj.npcs)) {
     const npcs = [];
     const textField = (value, max) => (typeof value === 'string' ? value.trim().slice(0, max) : '');

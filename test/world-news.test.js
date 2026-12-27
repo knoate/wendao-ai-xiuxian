@@ -1,0 +1,31 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createGameState, ensureStateDefaults } from '../src/renderer/js/game/state.js';
+import { advanceWorldPulse, PULSE_LIMIT } from '../src/renderer/js/game/world-pulse.js';
+import {buildEvolutionMessages,parseEvolutionDelta} from '../src/renderer/js/game/evolution.js';
+import {writeWorldNews} from '../src/renderer/js/game/world-news.js';
+import {buildSnapshot} from '../src/renderer/js/game/prompt.js';
+
+test('地图演化承接正文并保留消息来源和前情',()=>{
+  const s=createGameState({name:'观澜',gender:'男',rootId:'dual',backgroundId:'rogue',startSceneId:'caixia_wilds'});
+  s.turn=3;
+  const news={title:'渡船停航',text:'守渡人发现河面浮起碎冰，已将渡船系回岸边。',kind:'world',source:'渡口告示',location:s.location,clue:'去渡口询问守渡人',exp:800};
+  const raw=JSON.stringify({worldNews:news});
+  const messages=JSON.stringify(buildEvolutionMessages('map',{state:s,input:'',narrative:'河面结冰'}));
+  assert.match(messages,/worldNews/);
+  assert.match(messages,/河面结冰/);
+  assert.equal(parseEvolutionDelta('character',raw).delta.worldNews,undefined);
+  const {worldNews}=parseEvolutionDelta('map',raw).delta;
+  assert.equal(worldNews.exp,undefined);
+  assert.equal(writeWorldNews(s,{...news,location:'不存在的地方'}),null);
+  const [first]=advanceWorldPulse(s,{worldNews});
+  assert.ok(first.ai);
+  const next={...news,title:'临时改道',text:'船家请来向导，带着滞留的商队沿山路绕行。',parentId:first.id};
+  assert.equal(writeWorldNews(s,next),null);
+  s.turn++;
+  assert.equal(writeWorldNews(s,news),null);
+  assert.ok(writeWorldNews(s,next));
+  ensureStateDefaults(s);
+  assert.equal(s.worldPulse.at(-1).parentId,first.id);
+  assert.match(buildSnapshot(s),/渡口告示/);
+});

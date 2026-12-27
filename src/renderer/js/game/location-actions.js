@@ -161,17 +161,19 @@ export function searchRuin(state) {
 export function meditateRest(state) {
   const player = state?.player;
   if (!player) return { ok: false, message: '尚未开局。' };
-  if (staminaOf(player) >= STAMINA_MAX) {
+  if (staminaOf(player) >= STAMINA_MAX && !player.pillToxicity) {
     return { ok: false, message: '精力已满，无需再调息。' };
   }
   const events = advanceHours(state, 4);
+  const purged = Math.min(8,player.pillToxicity || 0);
+  if (purged) player.pillToxicity -= purged;
   const gained = restoreStamina(state, 25);
   player.hp = Math.min(
     maxHp(player, state),
     player.hp + Math.round(maxHp(player, state) * 0.05)
   );
   touch(state);
-  const message = `你就地盘膝调息四个时辰，精力恢复 ${gained}。`;
+  const message = `你就地盘膝调息四个时辰，精力恢复 ${gained}。${purged ? "消解丹毒 "+purged+" 点。" : ""}`;
   addLog(state, 'system', message);
   return { ok: true, message, events };
 }

@@ -1,3 +1,4 @@
+import { liteEffects,setLiteEffects } from './battle-quality.js';
 import { narrationSettings } from './narration-settings.js';
 import { el, clear } from '../util/dom.js';
 import { uid } from '../util/id.js';
@@ -222,12 +223,11 @@ export async function openSettings({ onSaved } = {}) {
   const readingMotion = el('input', { type: 'checkbox', id: 'settings-reading-motion' });
   readingMotion.checked = Boolean(readingCfg.reduceMotion);
   const fxLite = el('input', { type: 'checkbox', id: 'settings-fx-lite' });
-  fxLite.checked = localStorage.getItem('wendao:fx-lite') === '1';
+  fxLite.checked = liteEffects();
   fxLite.addEventListener('change', () => {
-    localStorage.setItem('wendao:fx-lite', fxLite.checked ? '1' : '0');
-    document.body.classList.toggle('fx-lite', fxLite.checked);
+    setLiteEffects(fxLite.checked);
     status.textContent = fxLite.checked
-      ? '已切换为流畅特效：术法演出保留，仅关闭像素光效层。'
+      ? '已切换为流畅特效：保留招式、命中和伤害提示，简化粒子与震屏。'
       : '已切回完整特效。';
   });
   const fpsMeter = el('input', { type: 'checkbox', id: 'settings-fps-meter' });
@@ -1695,7 +1695,7 @@ export async function openSettings({ onSaved } = {}) {
     el(
       'p',
       { class: 'field-hint' },
-      '术法与画面演出保留，仅关闭叠在战场上的像素光效层；切换后立即生效，适合特效播放时掉帧的设备。开启帧率后，左下角会显示当前帧率、单帧最差耗时、卡顿次数与长任务数，方便反馈卡顿情况。'
+      '手机默认开启流畅优先，保留招式名、元素光轨和伤害提示，减少粒子、震屏和像素绘制。斗法顶部也可切换。开启帧率后，左下角会显示当前帧率、单帧最差耗时、卡顿次数与长任务数，方便反馈卡顿情况。'
     ),
     el('h4', { class: 'form-title' }, '摘要模型（可选）'),
     el(

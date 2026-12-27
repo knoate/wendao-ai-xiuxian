@@ -1,3 +1,5 @@
+import { tempestEntry } from './tempest.js';
+import { lifePlan } from '../game/npc-destiny.js';
 import { sagaOffers, sagaChoices, sagaRewards, frontText } from '../game/quest-sagas.js';
 import { questLeads } from '../game/quest-director.js';
 import { pending, questDay, objectiveLabel, nextGoal, questDestination } from '../game/quest-progress.js';
@@ -43,7 +45,7 @@ import {
   nextSectRank,
   questRewardText
 } from '../game/quests.js';
-import { ACHIEVEMENTS } from '../game/achievements.js';
+import { daoPanel } from './dao.js';
 import { SECT_EXCHANGE, sectRankIndex } from '../game/sect.js';
 import { caveSummary } from '../game/cave.js';
 import { PULSE_KINDS } from '../game/world-pulse.js';
@@ -125,13 +127,19 @@ export function renderRightPanel(container, state, tab, handlers = {}) {
     return;
   }
   if (tab === 'pulse') {
-    renderPulse(container, state);
+    container.append(tempestEntry(state,handlers.onTempest));
+    renderPulse(container, state, handlers);
     return;
   }
   renderWorld(container, state, handlers);
 }
 
-function renderWorld(container, state) {
+function renderWorld(container, state, handlers) {
+  container.append(tempestEntry(state,handlers.onTempest));
+  const ready=(state.threads || []).filter(r=>r.status==='ready').length;
+  const active=(state.threads || []).filter(r=>r.status!=='done').length;
+  container.append(el('button',{class:'karma-entry',onclick:handlers.onLedger},
+    el('strong',{},'因果簿'), el('span',{},ready?ready+' 封待回复 ›':active+' 桩未了 ›')));
   const player = state.player;
   container.append(
     el(
@@ -182,7 +190,7 @@ function renderWorld(container, state) {
     el(
       'div',
       { class: 'panel-section' },
-      el('h4', {}, '因果'),
+      el('h4', {}, '往昔因果'),
       karma.length
         ? el('div', { class: 'tag-list' }, ...karma.map((entry) => el('span', { class: 'tag karma' }, entry)))
         : el('p', { class: 'muted' }, '尚无因果缠身。')
@@ -458,23 +466,6 @@ function renderQuestCard(quest,state,handlers) {
 }
 
 function renderAchievements(container, state, handlers = {}) {
-  const unlocked = new Map((state.achievements || []).map((item) => [item.id, item]));
-  const points = [...unlocked.values()].reduce((total, item) => total + (Number(item.points) || 0), 0);
-
-  container.append(
-    el('h4', { class: 'right-title' }, `道途成就 ${unlocked.size} / ${ACHIEVEMENTS.length}`)
-  );
-  container.append(
-    el(
-      'div',
-      { class: 'panel-section achievement-stats' },
-      infoRow('成就点', `${points}`),
-      infoRow('斗法胜场', `${Number(state.flags?.battlesWon) || 0}`),
-      infoRow('秘境通关', `${Number(state.flags?.dungeonClears) || 0}`),
-      infoRow('任务完成', `${(state.quests || []).filter((quest) => quest.status === 'done').length}`)
-    )
-  );
-
   if (state.ending) {
     container.append(
       el(
@@ -495,29 +486,10 @@ function renderAchievements(container, state, handlers = {}) {
     );
   }
 
-  const list = el('div', { class: 'achievement-list' });
-  for (const item of ACHIEVEMENTS) {
-    const record = unlocked.get(item.id);
-    list.append(
-      el(
-        'div',
-        { class: `achievement-item ${record ? 'unlocked' : ''}` },
-        el('span', { class: 'achievement-mark' }, record ? '成' : '未'),
-        el(
-          'div',
-          { class: 'achievement-main' },
-          el(
-            'div',
-            { class: 'achievement-name' },
-            item.name,
-            record ? el('span', { class: 'mini-tag' }, `+${item.points}`) : null
-          ),
-          el('div', { class: 'quest-note' }, item.desc)
-        )
-      )
-    );
+  if(!state.ending && (state.flags?.dead||state.flags?.ascended)){
+    container.append(el('button',{class:'primary',onclick:handlers.onRetryEnding},'重试终章与传承结算'));
   }
-  container.append(list);
+  container.append(daoPanel(state,handlers));
 }
 
 function renderTimeline(container, state) {
@@ -550,9 +522,18 @@ function renderTimeline(container, state) {
   container.append(list);
 }
 
-function renderPulse(container, state) {
+function renderPulse(container, state, handlers) {
   const entries = (state.worldPulse || []).slice().reverse();
-  container.append(el('h4', { class: 'right-title' }, `世界动态 ${entries.length}`));
+  const done=entries.some(e=>e.ai && e.turn===state.turn);
+  const button=el('button',{class:'ghost small',onclick:async()=>{
+    button.disabled=true;
+    button.textContent='推演中…';
+    try { await handlers.onWorldNews(); }
+    finally { button.disabled=false; button.textContent='推演风云'; }
+  }},'推演风云');
+  container.append(el('div',{class:'news-heading'},
+    el('h4',{class:'right-title'},`世界动态 ${entries.length}`),
+    done ? el('small',{},'本回合已推演') : handlers.onWorldNews ? button : null));
   if (!entries.length) {
     container.append(
       el('div', { class: 'empty-hint' }, '四海尚静。你行走修行之际，远方的消息会陆续传来。')
@@ -561,10 +542,11 @@ function renderPulse(container, state) {
   }
   const list = el('div', { class: 'timeline-list' });
   for (const entry of entries) {
+    const prior=entry.parentId && entries.find(e=>e.id===entry.parentId);
     list.append(
       el(
         'div',
-        { class: `timeline-item kind-${entry.kind || 'world'}` },
+        { class: `timeline-item ${entry.ai?'news-story ':''}kind-${entry.kind || 'world'}` },
         el(
           'div',
           { class: 'timeline-head' },
@@ -572,7 +554,11 @@ function renderPulse(container, state) {
           entry.location ? el('span', { class: 'timeline-time' }, entry.location) : null,
           el('span', { class: 'timeline-time' }, `第 ${entry.turn} 回合`)
         ),
-        el('div', { class: 'timeline-text' }, entry.text)
+        entry.ai ? el('strong',{},entry.title) : null,
+        el('div', { class: 'timeline-text' }, entry.text),
+        entry.ai ? el('small',{},'AI 推演 · '+entry.source) : null,
+        entry.clue ? el('div',{class:'news-clue'},'可追查 · '+entry.clue) : null,
+        prior ? el('details',{},el('summary',{},'前情 · 第'+prior.turn+'回合'),prior.text) : null
       )
     );
   }
@@ -625,6 +611,7 @@ function renderNpcs(container, state, handlers = {}) {
           ),
           el('span', { class: `tag mini rel-${kind}` }, relation)
         ),
+        el('div',{class:'npc-plan'},lifePlan(npc,state.time)),
         npc.note ? el('div', { class: 'npc-note' }, npc.note) : null
       )
     );

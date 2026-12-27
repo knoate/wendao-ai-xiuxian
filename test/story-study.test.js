@@ -129,3 +129,90 @@ test('不替他人修炼，缺少来源时不凭空授予融合技',()=>{
   turn(s,'你融合《火弹术》和《霜河术》，领悟《寒焰术》。');
   assert.deepEqual(getSkillDef(s,'寒焰术').lineage.parents,['火弹术','霜河术']);
 });
+
+import {confirmedSkillDelta} from '../src/renderer/js/game/state.js';
+
+test('无结构化增量时按正文动态习得并入库，普通与分阶段一致',()=>{
+  for(const staged of [false,true]){
+    const s=start();
+    turn(s,'你已经掌握了“青冥剑诀”。青岚学会了碎玉指。你将《御风诀》修炼至入门。你终于领悟了《九天惊雷斩》。【习得技能：御雷真解】',{},staged);
+    for(const name of ['青冥剑诀','碎玉指','御风诀','九天惊雷斩','御雷真解']){
+      assert.ok(s.player.skills.includes(name),name);
+      assert.ok(getSkillDef(s,name));
+    }
+    assert.equal(s.player.skills.length,5);
+    assert.ok(getSkillDef(s,'九天惊雷斩').active);
+  }
+});
+
+test('角色演化失败只恢复明确学成项，重试不重复，门槛不绕过',()=>{
+  const s=start();
+  const story='你习得了《踏雪无痕》。你反复修炼《霜河术》。你学会了《天雷术》，此法须筑基。';
+  applyStateDelta(s,confirmedSkillDelta(s,story));
+  assert.deepEqual(s.player.skills,['踏雪无痕']);
+  assert.equal(s.player.skillStudy['霜河术'],undefined);
+  assert.match(studyText(s),/筑基/);
+  turn(s,story);
+  assert.deepEqual(s.player.skills,['踏雪无痕']);
+  assert.equal(s.player.skillStudy['霜河术'].progress,40);
+});
+
+test('旧版已迁移存档能补回超过三门，不重放用户意图和旁人行为',()=>{
+  const s=start();
+  delete s.flags.storySkills75;
+  s.flags.autoSkillsMigrated=true;
+  s.history=[{role:'user',content:'我学会了《魔影步》。'},
+    {role:'assistant',content:'沈衡凝神片刻，终于学会了《青木术》。师尊说：“我学会了《剑心诀》。”你尚未掌握《冰心术》。'},
+    {role:'assistant',content:'你学会了《赤火拳》。你习得《流云刀》。你学会了碎玉指。你学会了《青冥剑诀》。'}];
+  ensureStateDefaults(s);
+  ensureStateDefaults(s);
+  assert.deepEqual(s.player.skills,['赤火拳','流云刀','碎玉指','青冥剑诀']);
+  assert.equal(s.skillHistory.length,4);
+});
+
+const thunderReceipt={
+  exp:8,spirit:-20,skills:['裂空雷指'],
+  skillDefs:[{name:'裂空雷指',kind:'active',element:'thunder',power:35,cost:18,mechanic:'sunder',hits:1,
+    choreography:{circle:'rune',path:'straight',residue:'embers',accent:'#B8A6FF'}}],
+  memoryAdd:[{kind:'event',text:'韩照野在洞府内成功参悟并入门杀伐术法「裂空雷指」，且手少阴心经经雷力淬炼更加坚韧。'}]
+};
+test('角色演化明确给出新招，正文只写效果也应完整入库',()=>{
+  for(const staged of [true,false]){
+    const s=start();
+    s.name='韩照野';
+    s.turn=22;
+    const result=turn(s,'洞府之中，紫电凝于指端，破空而出。',thunderReceipt,staged);
+    assert.ok(result.changes.includes('习得技能「裂空雷指」'));
+    const def=getSkillDef(s,'裂空雷指');
+    assert.deepEqual(def.active,{power:35,cost:18});
+    assert.equal(def.mechanic,'sunder');
+    assert.equal(def.choreography.circle,'rune');
+    assert.deepEqual(s.player.skills,['裂空雷指']);
+  }
+});
+test('旧档仅存事件记忆也能补学，保留回合与灵力，不重复结算',()=>{
+  const s=start();
+  s.name='韩照野';
+  delete s.flags.storySkills76;
+  s.turn=22;
+  applyStateDelta(s,{memoryAdd:thunderReceipt.memoryAdd});
+  s.turn++;
+  s.player.spirit=11;
+  const spirit=s.player.spirit;
+  ensureStateDefaults(s);
+  ensureStateDefaults(s);
+  assert.deepEqual(s.player.skills,['裂空雷指']);
+  assert.equal(s.skillHistory.at(-1).turn,22);
+  assert.equal(s.player.spirit,spirit);
+  assert.equal(getSkillDef(s,'裂空雷指').mechanic,'sunder');
+});
+test('同样的校验适用于任意新技能，不覆盖模型给出的设计',()=>{
+  const s=start();
+  turn(s,'湖面出现一道冰痕。',{skills:['寒湖引'],skillDefs:[{name:'寒湖引',kind:'active',element:'ice',power:26,cost:12}]});
+  assert.ok(s.player.skills.includes('寒湖引'));
+  assert.equal(getSkillDef(s,'寒湖引').active.cost,12);
+  turn(s,'山风渐止。',{memoryAdd:[{kind:'event',text:'青岚在山中成功习得「归风掌」。'}]});
+  assert.ok(s.player.skills.includes('归风掌'));
+  turn(s,'你尚未掌握「寒霜剑」。',{skills:['寒霜剑'],skillDefs:[{name:'寒霜剑',kind:'active'}]});
+  assert.ok(!s.player.skills.includes('寒霜剑'));
+});

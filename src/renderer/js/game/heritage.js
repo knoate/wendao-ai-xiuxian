@@ -1,3 +1,4 @@
+import { rankPlan, ranks, traits } from './forge.js';
 import { getItemDef } from './stats.js';
 
 export function manualSet(state,def) {
@@ -23,7 +24,9 @@ export function relicBond(state,id) {
   const level = Math.min(5,bond?.level || 0);
   const skill = def.legacy && state.player.transmissions?.[def.legacy];
   const resonating = !!(level>=3 && skill && state.player.skills.includes(skill));
-  return {id,def,level,bound:!!bond,awake:level>=3,skill,resonating,
+  const {rank}=rankPlan(state,id);
+  return {id,def,level,rank,trait:def.smith?.trait || traits[id.length%traits.length],
+    trust:Math.min(100,(bond?.trust||0)+level*10),memory:bond?.memory||[],bound:!!bond,awake:level>=3,skill,resonating,
     art:def.divineArt || (/镜|盾|鼎|塔/.test(def.name)?'玄光护身':/葫芦|宝珠/.test(def.name)?'灵泉回生':'破虚一击'),
     spirit:def.spiritName || def.name+'器灵'};
 }
@@ -52,7 +55,12 @@ export function heritageText(state) {
   if (p.insightBonus) notes.push('悟道药力尚存，下次有效参悟额外增加 '+p.insightBonus+' 点');
   for (const slot of ['treasure','natal']) {
     const bond = relicBond(state,p.equipment?.[slot]);
-    if (bond) notes.push(bondText(bond));
+    if (bond) {
+      notes.push(bondText(bond));
+      if (slot==='natal') notes.push(ranks[bond.rank]+(bond.def.smith?' · '+bond.def.desc:''));
+      if (bond.awake) notes.push('器灵'+bond.spirit+'性情'+bond.trait+'，信赖'+bond.trust+
+        '，可以主动与主人交谈。记忆：'+bond.memory.slice(-3).join('；'));
+    }
   }
   const seen = new Set();
   for (const {id} of state.inventory || []) {
@@ -63,4 +71,12 @@ export function heritageText(state) {
   }
   for (const [legacy,skill] of Object.entries(p.transmissions || {}).slice(-6)) notes.push(legacy+'传承已得「'+skill+'」');
   return notes.join('；') || '暂无';
+}
+
+export function rememberSpirit(state,id,line,gain=0) {
+  const bond = relicBond(state,id);
+  if (!bond?.awake) return;
+  const data = state.player.relicBonds[id];
+  data.trust = Math.min(50,(data.trust||0)+gain);
+  data.memory = [...bond.memory, String(line).slice(0,160)].slice(-6);
 }

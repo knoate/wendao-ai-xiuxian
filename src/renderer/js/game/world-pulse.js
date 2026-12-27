@@ -1,3 +1,5 @@
+import { writeWorldNews, fingerprint } from './world-news.js';
+import { connect, remember, living, currentTask } from './npc-destiny.js';
 import { createRng } from '../util/rng.js';
 import { uid } from '../util/id.js';
 import { currentMapNode } from './map.js';
@@ -57,7 +59,7 @@ function placeText(value) {
 function remoteNpcs(state, usedNames) {
   const here = String(state?.location || '');
   return (state?.npcs || []).filter((npc) => {
-    if (!npc?.name || npc.companion || usedNames.has(npc.name)) return false;
+    if (!living(npc) || npc.companion || usedNames.has(npc.name)) return false;
     const loc = String(npc.location || '').trim();
     if (!loc) return false;
     return !here || (!here.includes(loc) && !loc.includes(placeText(here)));
@@ -70,7 +72,7 @@ function remoteNpcs(state, usedNames) {
 function npcPulse(state, npc, rng, usedNames) {
   const place = placeText(npc.location) || pickPlace(state, rng);
   const options = ['cultivation', 'mission', 'tidings'];
-  const others = remoteNpcs(state, new Set([...usedNames, npc.name]));
+  const others = remoteNpcs(state, new Set([...usedNames, npc.name])).filter(other => other.location === npc.location);
   if (others.length) options.push('conflict');
   const targets = nodeNames(state).filter(
     (name) => name !== place && !place.includes(name) && !name.includes(place)
@@ -113,6 +115,7 @@ function npcPulse(state, npc, rng, usedNames) {
       kind,
       npc: npc.name,
       location: place,
+      other: other.name,
       text: `${npc.name}与${other.name}因${cause}当众争执，闹得不欢而散。`
     };
   }
@@ -145,11 +148,7 @@ function npcPulse(state, npc, rng, usedNames) {
     };
   }
 
-  const phrase = pick([
-    '闭关静修，气息较往日沉稳了几分。',
-    '于静室中打坐数日，偶有所悟。',
-    '外出历练归来，衣衫染尘，眼底却多了几分精光。'
-  ]);
+  const phrase = '正在' + currentTask(npc,state.time) + '。';
   return {
     kind: 'cultivation',
     npc: npc.name,
@@ -236,15 +235,16 @@ function applyAffinity(state, npcName, delta) {
  * 后台推进一回合的世界动向：远方人物修炼、赶路、接差事，各地也有异象与见闻。
  * 使用回合派生的确定性随机，同一回合重复调用不会重复生成。
  */
-export function advanceWorldPulse(state, { rng = null, force = false, since, reserved = [] } = {}) {
+export function advanceWorldPulse(state, { rng = null, force = false, since, worldNews, reserved = [] } = {}) {
   if (!state || typeof state !== 'object') return [];
   if (!Array.isArray(state.worldPulse)) state.worldPulse = [];
   if (!force && state.worldPulse.some((entry) => Number(entry?.turn) === Number(state.turn))) {
     return [];
   }
 
+  const report=writeWorldNews(state,worldNews);
   const random = rng || createRng(hashText(`${state.id || state.name || ''}|${state.turn}|pulse`));
-  const recentTexts = new Set(state.worldPulse.slice(-8).map((entry) => entry?.text));
+  const recentTexts = new Set(state.worldPulse.slice(-12).map(fingerprint));
   const usedTexts = new Set();
   const usedNames = new Set(reserved);
   const day = t => (t.year * MONTHS_PER_YEAR + t.month) * DAYS_PER_MONTH + t.day;
@@ -261,7 +261,8 @@ export function advanceWorldPulse(state, { rng = null, force = false, since, res
           ? npcPulse(state, npcs[random.int(0, npcs.length - 1)], random, usedNames)
           : worldPulse(state, random);
       if (!next?.text) continue;
-      if (recentTexts.has(next.text) || usedTexts.has(next.text)) continue;
+      if (report && !next.npc) break;
+      if (recentTexts.has(fingerprint(next)) || usedTexts.has(next.text)) continue;
       candidate = next;
       break;
     }
@@ -269,7 +270,7 @@ export function advanceWorldPulse(state, { rng = null, force = false, since, res
 
     usedTexts.add(candidate.text);
     if (candidate.npc) usedNames.add(candidate.npc);
-    recentTexts.add(candidate.text);
+    recentTexts.add(fingerprint(candidate));
 
     if (candidate.moveNpcTo) {
       const npc = (state.npcs || []).find((item) => item.name === candidate.npc);
@@ -292,10 +293,23 @@ export function advanceWorldPulse(state, { rng = null, force = false, since, res
       time: { ...(state.time || {}) },
       at: new Date().toISOString()
     };
+    if (entry.npc) {
+      const actor = state.npcs.find(n => n.name === entry.npc);
+      if (candidate.other) {
+        const other = state.npcs.find(n => n.name === candidate.other);
+        connect(actor,other,-1,state.time,entry.text);
+        usedNames.add(other.name);
+      } else if (actor) remember(actor,state.time,entry.text,entry.kind);
+    }
     state.worldPulse.push(entry);
     events.push(entry);
   }
 
+  if (report) {
+    state.worldPulse.splice(state.worldPulse.indexOf(report),1);
+    state.worldPulse.push(report);
+    events.push(report);
+  }
   if (state.worldPulse.length > PULSE_LIMIT) {
     state.worldPulse.splice(0, state.worldPulse.length - PULSE_LIMIT);
   }

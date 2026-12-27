@@ -171,3 +171,44 @@ test('绘卷保存后可按 key 读回 data URL', async () => {
   assert.equal(images.ill_test, dataUrl);
   assert.equal(images.ill_missing, undefined);
 });
+
+test('同一世并发结算和重启重试仅到账一次，下一世独立计数',async()=>{
+  const fs=memoryFs(),store=createStore({fs});
+  const payload={runId:'life1',points:17};
+  await Promise.all([store.awardLegacy(payload),store.awardLegacy(payload),store.spendLegacy(2)]);
+  fs.files.set('legacy.json','{');
+  const reload=createStore({fs});
+  const r=await reload.awardLegacy(payload);
+  assert.deepEqual([r.points,r.runs,r.gained],[15,1,0]);
+  assert.equal((await reload.awardLegacy({...payload,runId:'life2'})).points,32);
+});
+
+test('模拟主文件写到一半断电，恢复完整存档，删除时清除备份',async()=>{
+  const fs=memoryFs(),store=createStore({fs});
+  const state={id:'slot',player:{realm:1},turn:7};
+  await store.putSave(state);
+  const write=fs.writeText;
+  fs.writeText=async(p,t)=>{
+    if(p==='saves/slot.json'){fs.files.set(p,'{"id":');throw Error('写入中断');}
+    return write(p,t);
+  };
+  await assert.rejects(store.putSave({...state,turn:8}));
+  const recovered=await store.getSave('slot');
+  assert.ok(recovered.fromBackup);
+  assert.deepEqual(recovered,state);
+  assert.equal((await store.listSaves()).length,1);
+  await store.deleteSave('slot');
+  assert.equal(await store.getSave('slot'),null);
+});
+
+test('传承首次写入中断后能重新结算',async()=>{
+  const fs=memoryFs(),store=createStore({fs}),write=fs.writeText;
+  fs.writeText=async(p,t)=>{
+    if(p==='legacy.json'){fs.files.set(p,'{');throw Error('中断');}
+    return write(p,t);
+  };
+  const payload={runId:'first',points:7};
+  await assert.rejects(store.awardLegacy(payload));
+  fs.writeText=write;
+  assert.equal((await store.awardLegacy(payload)).points,7);
+});

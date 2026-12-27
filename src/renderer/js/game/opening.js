@@ -82,9 +82,10 @@ export function localOpening(s){
     '你定下眼前的打算：'+s.quests[0].objectives[0].text+'。'].filter(Boolean).join('\n\n');
   return {text,choices:[choice,'观察'+s.startScene.name+'周围的人与路','清点随身物品，筹划下一步']};
 }
+import {pastLifeContext} from './memory.js';
 export function openingMessages(s){
   return [{role:'system',content:'为仙侠文字游戏写一个第二人称中文开场，约250至450字。依据给定人物、出生地、前半生和已知羁绊，以具体动作引出起始任务。境界和身份必须准确，不预设玩家行动、战果、物品增减或未有的亲缘。未在场的故人只能回忆。停在选择前。给既定任务起一个独特的短标题和一句缘由，禁止更改实际目标和奖励。仅输出 JSON {"title":"任务名","hook":"任务缘由","text":"正文","choices":["具体行动","具体行动","具体行动"]}。不要输出状态块。'},
-    {role:'user',content:JSON.stringify(openingFacts(s))}];
+    {role:'user',content:JSON.stringify({...openingFacts(s),前尘:pastLifeContext(s)||undefined})}];
 }
 export function parseOpening(raw){
   try{

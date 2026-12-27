@@ -1,3 +1,4 @@
+import { lives } from '../game/lives.js';
 import { el } from '../util/dom.js';
 import { endingOf, runSummary } from '../game/achievements.js';
 import { openModal, forceClose } from './modal.js';
@@ -25,9 +26,13 @@ export function openEnding({ state, onRestart } = {}) {
     ['同伴', `${summary.companions} 人`]
   ];
 
+  const {count,options}=lives(state);
+  const seal=el('select',{'aria-label':'轮回道印',class:'life-select'},
+    ...options.filter(o=>o.old || o.met).map(o=>el('option',{value:o.id},o.name+' · '+o.effect)));
   const body = el(
     'div',
     { class: 'form ending-panel' },
+    el('label',{class:'trial-summary'},'百世长生 · 为第 '+(count+2)+' 世择一道印',seal),
     el(
       'div',
       { class: `ending-banner ${ending.type}` },
@@ -54,7 +59,7 @@ export function openEnding({ state, onRestart } = {}) {
                 'div',
                 { class: 'ending-achievement' },
                 el('span', { class: 'ending-achievement-name' }, item.name),
-                el('span', { class: 'mini-tag' }, `+${item.points || 0}`)
+                el('span', { class: 'mini-tag' }, state.daoSkipped?.includes(item.id)?'仅记录':`+${item.points || 0}`)
               )
             )
           )
@@ -79,7 +84,7 @@ export function openEnding({ state, onRestart } = {}) {
         class: 'primary',
         onclick: () => {
           forceClose();
-          onRestart?.();
+          onRestart?.({previous:state,seal:seal.value});
         }
       },
       '再入轮回'

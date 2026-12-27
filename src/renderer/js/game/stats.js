@@ -326,6 +326,8 @@ export function combatOf(player, state = null) {
     values[key] = Math.max(0, Math.round(base[key] + combatBonus(player, state, key)));
   }
   values.atk += Math.max(0, Math.round(Number(beastAttackBonus(state)) || 0));
+  const boosts={battle_1:{atk:2},sword100:{atk:5},secret2:{def:6},realm_jindan:{mAtk:5},win_30:{def:4},m50:{def:5},m160:{atk:10,mAtk:10}};
+  for(const [k,v] of Object.entries(boosts[player.daoTitle]||{})) values[k]+=Math.max(1,Math.round(values[k]*v/100));
   return values;
 }
 
@@ -1017,9 +1019,10 @@ export const ITEMS = {
   ...Object.fromEntries(Object.entries(SCROLLS).map(([id, def]) => [
     id, { name: def.name, desc: def.desc, kind: 'consumable', type: 'battle', value: 20 }
   ])),
-  heal_pill: { name: '疗伤丹', desc: '寻常丹药，服下恢复 45 点气血。', kind: 'consumable', type: 'heal', value: 45 },
-  qi_pill: { name: '聚气丹', desc: '凝聚灵气，恢复 40 点灵力。', kind: 'consumable', type: 'spirit', value: 40 },
-  break_pill: { name: '破境丹', desc: '突破时服用，成功率 +18%。', kind: 'consumable', type: 'breakthrough', value: 18 },
+  clean_pill: {name:'清毒丹',desc:'消解 30 点丹毒。',type:'detox',kind:'consumable',value:1,effect:{detox:30}},
+  heal_pill: { formulaId:'heal_pill', toxicity:6, name: '疗伤丹', desc: '寻常丹药，服下恢复 45 点气血。', kind: 'consumable', type: 'heal', value: 45 },
+  qi_pill: { formulaId:'qi_pill', toxicity:6, name: '聚气丹', desc: '凝聚灵气，恢复 40 点灵力。', kind: 'consumable', type: 'spirit', value: 40 },
+  break_pill: { formulaId:'break_pill', toxicity:6, name: '破境丹', desc: '突破时服用，成功率 +18%。', kind: 'consumable', type: 'breakthrough', value: 18 },
   talisman: { name: '护身符', desc: '一次性符箓，战斗中抵挡一次致命伤害。', kind: 'consumable', type: 'battle', value: 60 },
   beast_core: { name: '一阶妖丹', desc: '妖兽内丹，炼丹炼器皆可入材。', kind: 'material', type: 'sell', value: 30 },
   treasure_chart: { name: '藏宝图', desc: '在舆图的当前地点解图，追踪本区遗藏。', kind: 'material', type: 'sell', value: 5 },

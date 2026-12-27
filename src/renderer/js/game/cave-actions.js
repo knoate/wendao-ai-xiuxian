@@ -228,7 +228,8 @@ export function startClosedCultivation(state, days, { rng } = {}) {
   const random = randomSource(state, rng);
   const messages = [`你在${cave.name}闭门 ${total} 日，聚灵阵耗灵石 ${cost} 枚。`];
 
-  advanceTime(state, total);
+  const elapsed=advanceTime(state, total);
+  messages.push(...elapsed.filter(text=>text.startsWith('天地风云 · ')));
   cave.updatedTurn = Math.max(0, Number(state.turn) || 0);
   state.cave = cave;
 

@@ -1,3 +1,5 @@
+import { plant } from './causality.js';
+import { connect, remember, living, currentTask } from './npc-destiny.js';
 import { recognize } from './relic-history.js';
 import { addMemory } from './memory.js';
 import { clampInt } from '../util/clamp.js';
@@ -22,7 +24,7 @@ export function npcAtPlayerLocation(state, npc) {
 const INTERACTION_KEYS = ['talk', 'gift', 'learn', 'offend'];
 
 export function canInteract(state, npc, action) {
-  if (!state || !npc) return false;
+  if (!state || !living(npc)) return false;
   const turns = npc.actionTurns || {};
   if (action) return Number(turns[action]) !== Number(state.turn);
   return INTERACTION_KEYS.some((key) => Number(turns[key]) !== Number(state.turn));
@@ -32,6 +34,8 @@ function markInteraction(state, npc, text, action) {
   if (action === 'gift' || action === 'offend') {
     addMemory(state,{kind:'event',text,witnesses:[npc.name]});
   }
+  if (action === 'gift' || action === 'offend') plant(state,action,text,npc);
+  remember(npc,state.time,text,action,true);
   npc.actionTurns = { ...(npc.actionTurns || {}), [action]: state.turn };
   npc.lastInteractTurn = state.turn;
   npc.lastInteraction = text;
@@ -40,12 +44,14 @@ function markInteraction(state, npc, text, action) {
 }
 
 function markUpdated(state, npc, text) {
+  remember(npc,state.time,text,'companion',true);
   npc.lastInteraction = text;
   npc.updatedTurn = state.turn;
   npc.updatedAt = new Date().toISOString();
 }
 
-function applyAffinity(npc, delta) {
+function applyAffinity(state,npc, delta) {
+  if(delta>0 && state.player.daoTitle==="friend_5") delta+=Math.max(1,Math.round(delta*0.1));
   const before = npcAffinity(npc);
   const next = clampInt(before + delta, -100, 100);
   npc.affinity = next;
@@ -65,13 +71,25 @@ export function talkToNpc(state, npc) {
   if (recognition) addLog(state,'story',recognition);
   const base = npcRelationKind(npc.relationship) === 'good' ? 3 : 2;
   const aftermath = npc.battleAftermath;
+  const pending = npc.destiny?.pending;
+  const recall = pending === 'gift' ? '对方还记得你送的礼，特意道了谢。'
+    : pending === 'offend' ? '对方仍记着那场争执，只淡淡回了一句。' : '';
   const gain = aftermath === 'mercy' ? base + 3 : aftermath === 'levy' ? 0 : base;
-  const prefix = aftermath === 'mercy' ? '对方念及你曾手下留情，主动道谢。'
+  let prefix = aftermath === 'mercy' ? '对方念及你曾手下留情，主动道谢。'
     : aftermath === 'levy' ? '对方仍介意上次的赔偿，言语生疏。' : '';
   delete npc.battleAftermath;
-  const diff = applyAffinity(npc, gain);
+  if (!aftermath && pending) {
+    prefix = recall;
+    npc.destiny.pending = '';
+  }
+  const diff = applyAffinity(state,npc, aftermath ? gain : pending === 'offend' ? 0 : gain + Number(pending === 'gift'));
+  const episode=npc.destiny?.episode;
+  if (!prefix && episode && !npc.destiny.memories.some(m=>m.kind==='talk' && m.text.includes(episode.text.slice(0,30)))) {
+    prefix=episode.text+' 其后打算：'+episode.next+'。';
+  }
+  if (!prefix) prefix = npc.name + '近日忙于' + currentTask(npc,state.time) + '。';
   markInteraction(state, npc, prefix + '与' + npc.name + '闲谈', 'talk');
-  addLog(state, 'story', prefix || `你与${npc.name}交谈片刻，彼此多了几分了解。`);
+  addLog(state, 'story', `你与${npc.name}交谈片刻。${prefix}`);
   return { ok: true, message: recognition + prefix + `与${npc.name}交谈，好感 ${diff >= 0 ? '+' : ''}${diff}。` };
 }
 
@@ -82,7 +100,7 @@ export function giftToNpc(state, npc, itemId) {
   const def = getItemDef(state, itemId);
   if (!removeItem(state, itemId, 1,'赠予',npc.name)) return { ok: false, message: '储物袋中没有这件物品。' };
   const gain = clampInt(2 + Math.round((def?.value || 10) / 12), 2, 9);
-  const diff = applyAffinity(npc, gain);
+  const diff = applyAffinity(state,npc, gain);
   markInteraction(state, npc, `赠予${npc.name}${def?.name || itemId}`, 'gift');
   addLog(state, 'story', `你将「${def?.name || itemId}」赠予${npc.name}，对方神色微动。`);
   return {
@@ -98,7 +116,7 @@ export function learnFromNpc(state, npc, { random = Math.random } = {}) {
   const base = Math.max(2, Math.round(stageNeed(state.player) * 0.04));
   const bonus = Math.max(0, Math.round(affinity / 25));
   const events = gainExp(state, base + bonus);
-  applyAffinity(npc, 1);
+  applyAffinity(state,npc, 1);
 
   let learned = '';
   const candidates = (npc.skills || []).filter(
@@ -131,7 +149,7 @@ export function learnFromNpc(state, npc, { random = Math.random } = {}) {
 export function offendNpc(state, npc) {
   if (!state || !npc) return { ok: false, message: '人物不存在。' };
   if (!canInteract(state, npc, 'offend')) return { ok: false, message: '本回合已与其冲突，且待下回。' };
-  applyAffinity(npc, -25);
+  applyAffinity(state,npc, -25);
   npc.relationship = relationForAffinity(npcAffinity(npc), npc.relationship);
   npc.companion = false;
   const karma = Array.isArray(state.player.karma) ? state.player.karma : [];
@@ -147,6 +165,7 @@ export function offendNpc(state, npc) {
 
 export function toggleCompanion(state, npc) {
   if (!state || !npc) return { ok: false, message: '人物不存在。' };
+  if (!living(npc)) return { ok:false, message:'此人已故。' };
   if (npc.companion) {
     npc.companion = false;
     markUpdated(state, npc, `与${npc.name}分别`);
@@ -167,4 +186,23 @@ export function toggleCompanion(state, npc) {
   markUpdated(state, npc, `与${npc.name}同行`);
   addLog(state, 'story', `${npc.name}答应与你同行。`);
   return { ok: true, message: `${npc.name}加入同行。`, companion: true };
+}
+
+
+// 调解占用双方当回合的交谈，不能通过换一个人物页反复调解。
+export function mediate(state, a, b) {
+  if (!living(a) || !living(b) || !state.npcs.includes(a) || !state.npcs.includes(b) ||
+      a === b || !a.destiny?.bonds.some(x => x.name === b.name && x.score < 0)) {
+    return {ok:false, message:'双方并无待解的嫌隙。'};
+  }
+  if (!state.location || ![a,b].every(n => n.location && npcAtPlayerLocation(state,n))) {
+    return {ok:false, message:'需与双方同处一地。'};
+  }
+  if ([a,b].some(n => npcAffinity(n) < 10)) return {ok:false, message:'双方对你的好感均需达到 10。'};
+  if (![a,b].every(n => canInteract(state,n,'talk'))) return {ok:false, message:'本回合双方都需留有交谈机会。'};
+  const text = '你从中调解，'+a.name+'与'+b.name+'的嫌隙减轻了。';
+  connect(a,b,1,state.time,text);
+  for (const npc of [a,b]) markInteraction(state,npc,text,'talk');
+  addLog(state,'story',text);
+  return {ok:true,message:text};
 }

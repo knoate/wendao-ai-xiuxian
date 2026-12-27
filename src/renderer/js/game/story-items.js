@@ -109,7 +109,15 @@ export function boundItem(def,state) {
 export function pillFactor(player) {
   return 1 - Math.min(100,Math.max(0,Number(player.pillToxicity)||0))/200;
 }
+export function doseFactor(player,def) {
+  const tolerance = def?.formulaId ? player.pillTolerance?.[def.formulaId] || 0 : 0;
+  return (def?.toxicity ? pillFactor(player) : 1) * (1 - Math.min(25,tolerance)/100);
+}
 export function takePill(player,def,qty=1) {
+  if (def?.formulaId && def.type!=='detox') {
+    const memory = player.pillTolerance ??= {};
+    memory[def.formulaId] = Math.min(25,(memory[def.formulaId]||0)+qty*5);
+  }
   if (def?.insight) player.insightBonus = Math.max(player.insightBonus || 0,Math.round(def.insight*pillFactor(player)));
   if (def?.toxicity) player.pillToxicity = Math.min(100,(Number(player.pillToxicity)||0)+def.toxicity*qty);
 }

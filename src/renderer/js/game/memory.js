@@ -1,3 +1,4 @@
+import { lifeContext } from './npc-destiny.js';
 import { uid } from '../util/id.js';
 
 export const MEMORY_KINDS = ['event','promise','clue'];
@@ -173,6 +174,9 @@ export function recallMemories(state,input='',recent='') {
 export function memoryText(state,{events=10,promises=8,clues=8,input='',recent='',pendingOnly=false}={}) {
   if (!state?.memory) return '';
   const ranks = recallMemories(state,input,recent);
+  // 留出空间给当下相关的承诺，避免大量近事把旧约挤掉。
+  const priority=({item,relevance})=>item.pinned?3:item.closedTurn==null && item.kind!=='event' && relevance>=4?2:relevance>=4?1:0;
+  ranks.sort((a,b)=>priority(b)-priority(a));
   const lines = [];
   const selected = new Set();
   const format = item=>{
@@ -205,11 +209,20 @@ export function memoryText(state,{events=10,promises=8,clues=8,input='',recent='
   }
   if (!pendingOnly) {
     if (buckets.closed.length) lines.push('已了旧事：'+buckets.closed.join('；'));
-    const hook = ranks.find(({item,relevance})=>selected.has(item) && item.kind !== 'event' &&
+    const hook = ranks.find(({item,relevance})=>selected.has(item) && item.closedTurn==null && item.kind !== 'event' &&
       relevance >= 4 && Number(state.turn)-item.turn >= 3);
     if (hook) lines.push('可呼应的旧线索：'+hook.item.text.slice(0,60)+'。有契机时推进一步；玩家正在休整或另有明确目标时暂缓。不得直接宣布真相或代为履约。');
   }
   return lines.length ? '【长期记忆】\n'+lines.join('\n') : '';
+}
+
+export function pastLifeContext(state,input=''){
+  const history=state.lineage?.history;
+  if(!Array.isArray(history)||!history.length) return '';
+  const recent=history[0];
+  const linked=history.slice(1).filter(h=>h?.name && String(input).includes(h.name)).slice(0,2);
+  const facts=[recent,...linked].map(h=>[h.life+'世',h.name,h.realm,h.ending].map(v=>String(v||'').replace(/[\r\n]/g,'').slice(0,24)).join('·'));
+  return '前尘私忆（仅主角知晓，非今生身份，旁人不可无故认出；仅在相关时提及，不重复发奖）'+facts.join('；');
 }
 
 export function knownFacts(state,name) {
@@ -228,11 +241,12 @@ export function npcContext(state,input='',recent='') {
     '【人物视角】主角的经历、物品、记忆、秘密及其他人的想法不自动共享。只凭亲历、明确告知或公开消息说话。传闻保留不确定性，不许用猜测说破真相。',
     '人物被提到不表示在场。旧事只在切题时自然提及。按身份、关系、所求区分用词和行事，不机械重复口癖。记忆编号及知情标注不得写进故事。'
   ];
+  const ranked=recallMemories(state,input,recent);
   for (const {npc:n} of focus) {
-    const facts = knownFacts(state,n.name).slice(0,3).map(m=>
+    const facts = ranked.filter(({item})=>item.witnesses?.includes(n.name)).slice(0,3).map(({item:m})=>
       (m.closedTurn != null ? '旧时所知，未必知道结局：' : '') + m.text.slice(0,54));
     const data = [
-      n.identity,n.relationship,n.location && '上次所在：'+n.location,
+      n.identity,n.relationship,lifeContext(n,state.time),n.location && '上次所在：'+n.location,
       n.personality && '性格：'+String(n.personality).slice(0,48),
       n.voice && '口吻：'+n.voice,n.habit && '习惯：'+n.habit,
       n.mood && '上次情绪：'+n.mood,n.life?.goal && '所求：'+String(n.life.goal).slice(0,40),

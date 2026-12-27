@@ -1,5 +1,6 @@
+import { rankPlan, ranks } from './forge.js';
 import { chronicle } from './relic-history.js';
-import { manualSet, relicBond, nourishRelic } from './heritage.js';
+import { manualSet, relicBond, nourishRelic, rememberSpirit } from './heritage.js';
 import { getSkillDef, defaultSkillDefFromName, learnNpcSkill } from './skills.js';
 import { studyBlock } from './story-study.js';
 import { addItem, addLog, removeItem, touch, countItem, recordSkillHistory, addSkill } from './state.js';
@@ -96,8 +97,17 @@ export function cultivateRelic(state,id,action) {
   } else if (action==='feed' && b.bound && b.level<5) {
     if (!removeItem(state,'beast_core',1)) return {ok:false,message:'需要一枚一阶妖丹。'};
     message = nourishRelic(state,id);
+  } else if (action==='advance' && b.bound && b.def.slot==='natal') {
+    const plan=rankPlan(state,id);
+    if (!plan.next || b.level<plan.level || (p.natalMastery?.[id]||0)<plan.mastery)
+      return {ok:false,message:'灵契或实战温养不足，或已臻仙器。'};
+    if (p.stones<plan.stones || !removeItem(state,'beast_core',plan.cores,'法宝进阶',b.def.name))
+      return {ok:false,message:'妖丹或灵石不足。'};
+    p.stones-=plan.stones;
+    p.relicBonds[id].rank=plan.rank+1;
+    message=b.def.name+'由'+ranks[plan.rank]+'晋为'+plan.next+'。';
   } else return {ok:false,message:'当前无法继续温养。'};
-  chronicle(state,id,action==='bind'?'认主':'温养',0,message);
+  chronicle(state,id,action==='bind'?'认主':action==='advance'?'进阶':'温养',0,message);
   addLog(state,'story',message);
   touch(state);
   return {ok:true,message};
@@ -144,4 +154,18 @@ export function recoverVolume(state) {
   state.recoveredBooks=[...(state.recoveredBooks || []),lead.skill];
   delete state.lostVolume;
   return {ok:true,message:'循'+lead.npc+'的线索，在'+lead.place+'寻回「'+lead.skill+'」第 '+volume+' 卷。'};
+}
+
+export function spiritTalk(state,id,question,reply) {
+  const b=relicBond(state,id);
+  if (!b?.awake || state.player.equipment.natal!==id || !question.trim() || !reply.trim())
+    return {ok:false,message:'请与已装备且苏醒的本命器灵交谈。'};
+  const data=state.player.relicBonds[id];
+  const gain=data.talkTurn===state.turn?0:3;
+  data.talkTurn=state.turn;
+  const line='主人问「'+question.trim().slice(0,40)+'」'+b.spirit+'答「'+reply.trim().slice(0,90)+'」';
+  rememberSpirit(state,id,line,gain);
+  addLog(state,'story',line);
+  touch(state);
+  return {ok:true,message:line};
 }

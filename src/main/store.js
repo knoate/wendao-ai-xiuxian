@@ -556,12 +556,13 @@ export function saveKind(kind, item) {
 }
 
 function readLegacy() {
-  const raw = readJson(LEGACY_PATH, {}) || {};
+  const raw = fs.existsSync(LEGACY_PATH) ? JSON.parse(fs.readFileSync(LEGACY_PATH,'utf8')) : {};
   return {
     points: Math.max(0, Math.round(Number(raw.points) || 0)),
+    settled: Array.isArray(raw.settled) ? raw.settled : [],
     runs: Math.max(0, Math.round(Number(raw.runs) || 0)),
     unlocked: Array.isArray(raw.unlocked)
-      ? [...new Set(raw.unlocked.filter((id) => typeof id === 'string'))].slice(0, 100)
+      ? [...new Set(raw.unlocked.filter((id) => typeof id === 'string'))].slice(0, 200)
       : [],
     bestRealm: Math.max(0, Math.round(Number(raw.bestRealm) || 0)),
     updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : ''
@@ -574,7 +575,11 @@ export function getLegacy() {
 
 export function awardLegacy(payload = {}) {
   const legacy = readLegacy();
-  const gained = Math.max(0, Math.min(500, Math.round(Number(payload.points) || 0)));
+  if(typeof payload.runId==='string' && payload.runId){
+    if(legacy.settled.includes(payload.runId)) return {ok:true,gained:0,...legacy};
+    legacy.settled.push(payload.runId);
+  }
+  const gained = Math.max(0, Math.min(2500, Math.round(Number(payload.points) || 0)));
   legacy.points += gained;
   legacy.runs += 1;
   legacy.bestRealm = Math.max(
@@ -584,7 +589,7 @@ export function awardLegacy(payload = {}) {
   if (Array.isArray(payload.unlocked)) {
     legacy.unlocked = [
       ...new Set([...legacy.unlocked, ...payload.unlocked.filter((id) => typeof id === 'string')])
-    ].slice(0, 100);
+    ].slice(0, 200);
   }
   legacy.updatedAt = new Date().toISOString();
   writeJson(LEGACY_PATH, legacy);

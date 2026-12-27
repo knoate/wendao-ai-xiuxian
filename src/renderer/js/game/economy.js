@@ -1,12 +1,15 @@
+import { recordWorks } from './guild.js';
+import { runeRecipes, glyph, traceScore } from './runes.js';
+import { designPlan, inscribe } from './forge.js';
+import { detoxRecipe, formulas, furnace, rollGrade, pillDef } from './alchemy.js';
 import { syncQuests } from './state.js';
 import { createRng } from '../util/rng.js';
 import { addItem, addLog, countItem, removeItem, touch } from './state.js';
 import { currentMapNode } from './map.js';
-import { getItemDef, EQUIP_QUALITIES, SCROLLS } from './stats.js';
+import { ITEMS, getItemDef, EQUIP_QUALITIES, SCROLLS } from './stats.js';
 import {
   ART_NAMES,
   addProficiency,
-  alchemyBonusChance,
   forgeQualityBonus,
   recipeArtId,
   talismanBonusChance
@@ -46,6 +49,7 @@ export const CRAFT_RECIPES = [
     ],
     fixed: { id: 'break_pill', qty: 1 }
   },
+  detoxRecipe,
   {
     id: 'craft_talisman',
     kind: 'talisman',
@@ -265,7 +269,7 @@ function missingInputs(state, recipe) {
     .filter((input) => input.have < input.qty);
 }
 
-function forgeEquipment(state, slot) {
+function forgeEquipment(state, slot, design) {
   const player = state.player;
   player.rngSeed = ((player.rngSeed || 1) + 1) >>> 0;
   const rng = createRng(player.rngSeed);
@@ -345,6 +349,7 @@ function forgeEquipment(state, slot) {
     slot,
     bonus
   };
+  if (design) inscribe(def,design);
   state.customItems[id] = def;
   addItem(state, id, 1);
   return def;
@@ -364,8 +369,24 @@ export function maxCraftTimes(state, recipe) {
   return Number.isFinite(max) ? Math.max(0, max) : 0;
 }
 
-export function craftItem(state, recipeId, times = 1) {
-  const recipe = CRAFT_RECIPES.find((item) => item.id === recipeId);
+// 自动开炉与手动控火共用同一套概率。
+export function craftOdds(state, kind) {
+  if (kind === 'forge') return forgeQualityOdds(state.player.realm, state);
+  if (kind === 'alchemy') return furnace(state, CRAFT_RECIPES[0]).odds;
+  const chance = talismanBonusChance(state);
+  return { common: 1 - chance, superior: chance * 0.8, exquisite: chance * 0.2 };
+}
+
+export function craftItem(state, recipeId, times = 1, manual = null) {
+  const base = [...CRAFT_RECIPES,...formulas(state),...runeRecipes(state)].find(item => item.id === recipeId);
+  const plan = base?.kind === 'alchemy' ? furnace(state,base,manual) : null;
+  const custom = base?.slot==='natal' && manual;
+  const recipe = custom ? designPlan(base,manual) : plan?.recipe || base;
+  if (custom && !recipe) return {ok:false,message:'器名或灵名不合规，请使用汉字、字母或数字。'};
+  const trace=base?.kind==='talisman' && manual?.stroke;
+  const score=trace ? traceScore(glyph(state,recipe.fixed.id),trace) : 0;
+  if (trace && score<60) return {ok:false,message:'笔势未合，需达到 60 分。未消耗材料。'};
+  if (custom || trace) times=1;
   if (!recipe) return { ok: false, message: '并无此炼制法门。' };
   const requested = Math.max(1, Math.min(10, Math.round(Number(times) || 1)));
   const missing = missingInputs(state, recipe);
@@ -387,50 +408,66 @@ export function craftItem(state, recipeId, times = 1) {
   for (let i = 0; i < count; i += 1) {
     for (const input of recipe.inputs) removeItem(state, input.id, input.qty,'炼制',recipe.name);
     state.player.stones -= recipe.stones;
-    if (recipe.fixed) {
+    if (plan) {
+      state.player.rngSeed = ((state.player.rngSeed || 1) + 1) >>> 0;
+      const quality = rollGrade(plan.odds,createRng(state.player.rngSeed).next());
+      const def = pillDef(recipe,quality);
+      // 旧存档可能已由剧情创建同 ID 物品，不覆盖其定义。
+      while (state.customItems[def.id] && state.customItems[def.id].formulaId !== def.formulaId) def.id += '_dan';
+      if (!ITEMS[def.id]) state.customItems[def.id] ??= def;
+      const bonus = quality==='superior' ? 1 : ['exquisite','veins','cloud'].includes(quality) ? 2 : 0;
+      bonusCount += bonus;
+      addItem(state,def.id,1+bonus);
+      items.push({id:def.id,name:def.name,qty:1+bonus,quality,bonus});
+    } else if (recipe.fixed) {
       let bonus = 0;
-      const chance =
-        recipe.kind === 'alchemy'
-          ? alchemyBonusChance(state)
-          : recipe.kind === 'talisman'
-            ? talismanBonusChance(state)
-            : 0;
-      if (chance > 0) {
+      const odds = craftOdds(state, recipe.kind);
+      if (trace) bonus=score>=95?2:score>=82?1:0;
+      else if (odds.common < 1) {
         state.player.rngSeed = ((state.player.rngSeed || 1) + 1) >>> 0;
-        const rng = createRng(state.player.rngSeed);
-        if (rng.next() < chance) bonus = 1;
+        const roll = createRng(state.player.rngSeed).next();
+        bonus = roll < odds.exquisite ? 2 : roll < odds.exquisite + odds.superior ? 1 : 0;
       }
       if (bonus > 0) {
-        bonusCount += 1;
+        bonusCount += bonus;
         addItem(state, recipe.fixed.id, bonus);
       }
       addItem(state, recipe.fixed.id, recipe.fixed.qty);
       items.push({
         id: recipe.fixed.id,
         name: getItemDef(state, recipe.fixed.id)?.name || recipe.fixed.id,
+        quality: ['common', 'superior', 'exquisite'][bonus],
         qty: recipe.fixed.qty + bonus,
         bonus
       });
     } else {
-      const def = forgeEquipment(state, recipe.slot);
+      const def = forgeEquipment(state, recipe.slot, recipe.design);
       items.push({ id: def.id, name: def.name, quality: def.quality, qty: 1 });
     }
   }
 
-  for(const item of items) syncQuests(state,{type:'craft',names:[item.id,item.name],qty:item.qty});
+  recordWorks(state,recipe,items);
+  const book = state.player.craftBook ??= {};
+  const record = book[recipe.id] ??= { times: 0, total: 0, grades: {} };
+  record.times += count;
+  for (const item of items) {
+    record.total += item.qty;
+    record.grades[item.quality] = (record.grades[item.quality] || 0) + 1;
+  }
+  for(const item of items) syncQuests(state,{type:'craft',names:[...new Set([item.id,item.name,...(plan?[base.fixed.id,base.name]:[])])],qty:item.qty});
   let message;
   if (recipe.kind === 'alchemy') {
     const total = items.reduce((sum, entry) => sum + (entry.qty || 1), 0);
     message =
       count === 1
         ? `丹炉火候恰好，炼成${items[0].name}${items[0].qty > 1 ? `×${items[0].qty}` : ''}。`
-        : `丹炉连开 ${count} 炉，共得${items[0].name}×${total}。`;
+        : `丹炉连开 ${count} 炉，共得${recipe.name}×${total}。`;
   } else if (recipe.kind === 'talisman') {
     const total = items.reduce((sum, entry) => sum + (entry.qty || 1), 0);
     message =
       count === 1
         ? `符纸无风自动，你画成${items[0].name}${items[0].qty > 1 ? `×${items[0].qty}` : ''}。`
-        : `连画 ${count} 道符箓，共得${items[0].name}×${total}。`;
+        : `连画 ${count} 道符箓，共得${recipe.name}×${total}。`;
   } else {
     message =
       count === 1
@@ -440,7 +477,7 @@ export function craftItem(state, recipeId, times = 1) {
             .join('、')}。`;
   }
   if (bonusCount > 0) {
-    message += recipe.kind === 'talisman' ? '灵光凝而不散，额外多成一张。' : '丹火忽明，额外多出一枚。';
+    message += `额外收获 ${bonusCount}${recipe.kind === 'talisman' ? ' 张符' : ' 枚丹'}。`;
   }
   if (count < requested) message += `（材料仅够炼制 ${count} 次）`;
   if (artId) {

@@ -1,3 +1,4 @@
+import { plant } from './causality.js';
 import { choiceLimit, choiceRules, cleanChoices, voiceRules, narrativePrefs } from './narration.js';
 import { addMemory } from './memory.js';
 import { npcAffinity, npcRelationKind } from './npcs.js';
@@ -26,6 +27,7 @@ export function rememberBattle(state, battle, result) {
     result.karma = note;
     const npc = battleOpponent(state, battle.enemy);
     if (npc && ['mercy', 'levy'].includes(result.choice)) {
+      plant(state,result.choice,note,npc);
       npc.battleAftermath = result.choice;
       npc.lastInteraction = note;
       npc.updatedTurn = state.turn;

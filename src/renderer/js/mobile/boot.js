@@ -122,6 +122,11 @@ function closeSheet() {
 }
 
 function setView(view) {
+  const reader=document.getElementById('narrative');
+  if(document.body.dataset.mobileView==='body' && view!=='body' && reader){
+    reader.dataset.lastTop=String(reader.scrollTop);
+    reader.dataset.lastNode=String(reader.childElementCount);
+  }
   document.body.dataset.mobileView = view;
   for (const button of document.querySelectorAll('.mobile-nav button')) {
     button.classList.toggle('active', button.dataset.view === view);
@@ -131,7 +136,11 @@ function setView(view) {
     panel?.scrollTo({ top: 0 });
   } else {
     const narrative = document.getElementById('narrative');
-    narrative?.scrollTo({ top: narrative.scrollHeight });
+    if(narrative){
+      const same=narrative.dataset.lastNode===String(narrative.childElementCount);
+      narrative.scrollTop=same ? Number(narrative.dataset.lastTop) : narrative.scrollHeight;
+      delete narrative.dataset.lastNode;
+    }
   }
 }
 
@@ -145,6 +154,10 @@ async function boot() {
       const closeButton = document.querySelector('#modal-root:not(.hidden) [data-close]');
       if (closeButton) {
         closeButton.click();
+        return true;
+      }
+      if(document.body.classList.contains('story-focus')){
+        document.getElementById('reading-toggle')?.click();
         return true;
       }
       if (sheetOpen()) {

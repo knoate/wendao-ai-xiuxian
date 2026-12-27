@@ -1,3 +1,5 @@
+import { workshopDoors } from './workshop.js';
+import { studySummary } from '../game/story-study.js';
 import { el, clear } from '../util/dom.js';
 import {
   REALMS,
@@ -287,6 +289,10 @@ function renderSkillsTab(body, ctx) {
     return wrap;
   };
 
+  const studies=studySummary(state);
+  if(studies.length) body.append(el('div',{class:'panel-section stat-section'},
+    el('h4',{},'参悟中 · 尚未习得'),
+    ...studies.map(row=>el('p',{class:'panel-note'},row.name+' · '+row.progress+'%'+(row.block?' · '+row.block:'')))));
   body.append(
     el(
       'div',
@@ -340,6 +346,7 @@ function renderSkillsTab(body, ctx) {
 }
 
 function renderArtsTab(body, ctx) {
+  body.append(workshopDoors(ctx.state, ctx.handlers.onBag));
   const { player } = ctx;
   const grid = el('div', { class: 'art-grid' });
   for (const art of ARTS) {
@@ -658,14 +665,15 @@ export function renderCharPanel(container, state, handlers = {}) {
     el(
       'div',
       { class: 'panel-section panel-actions char-actions' },
+      el('button',{class:'ghost',onclick:()=>handlers.onLives?.()},'百世长生 · 第 '+((state.lineage?.count||0)+1)+' 世'),
       el(
         'button',
         {
           class: 'primary',
-          disabled: !ready || dead || ascended,
+          disabled: dead || ascended,
           onclick: () => handlers.onBreakthrough?.()
         },
-        ready ? '冲击瓶颈' : '修为未满'
+        ready ? '逆天问道 · 冲击瓶颈' : '逆天问道 · 预演'
       ),
       el(
         'div',

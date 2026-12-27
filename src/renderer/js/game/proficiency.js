@@ -198,7 +198,7 @@ export function artPower(state, id) {
 
 /** 当前百艺实作的成功率，随熟练度提升，15%~95%。 */
 export function artSuccessRate(state, id) {
-  return clamp(Math.round(32 + artPower(state, id) * 9), 15, 95);
+  return clamp(Math.round(32 + artPower(state, id) * 9 + (id==="alchemy" && state.player?.daoTitle==="alchemy100"?5:0)), 15, 95);
 }
 
 /** 已领悟的技法名称。 */
@@ -239,15 +239,15 @@ export function recipeArtId(recipe) {
 }
 
 export function alchemyBonusChance(state) {
-  return clamp((artPower(state, 'alchemy') - 1) * 0.045 + caveAlchemyBonus(state), 0, 0.55);
+  return clamp((artPower(state, 'alchemy') - 1) * 0.045 + caveAlchemyBonus(state) + (state?.player?.guild?.legacy?.alchemy||0)*.04, 0, 0.55);
 }
 
 export function talismanBonusChance(state) {
-  return clamp((artPower(state, 'talisman') - 1) * 0.045, 0, 0.4);
+  return clamp((artPower(state, 'talisman') - 1) * 0.045 + (state?.player?.guild?.legacy?.talisman||0)*.04, 0, 0.4);
 }
 
 export function forgeQualityBonus(state) {
-  return clamp((artPower(state, 'forge') - 1) * 0.02 + caveForgeBonus(state), 0, 0.2);
+  return clamp((artPower(state, 'forge') - 1) * 0.02 + caveForgeBonus(state) + (state?.player?.guild?.legacy?.forge||0)*.04, 0, 0.2);
 }
 
 export function gatherYieldFactor(state) {

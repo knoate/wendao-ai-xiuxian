@@ -361,3 +361,45 @@ test('连续炼器可一次生成多件装备', () => {
     assert.equal(state.customItems[entry.id].slot, 'armor');
   }
 });
+
+test('百艺图鉴兼容旧档，失败不记入，批量制作后可读档继续累计', async () => {
+  const { ensureStateDefaults } = await import('../src/renderer/js/game/state.js');
+  const state = makeState();
+  delete state.player.craftBook;
+  state.player.stones = 0;
+  assert.equal(craftItem(state, 'craft_heal').ok, false);
+  assert.equal(state.player.craftBook, undefined);
+  state.player.stones = 20;
+  addItem(state, 'spirit_herb', 6);
+  const result = craftItem(state, 'craft_heal', 3);
+  assert.equal(result.times, 3);
+  const loaded = JSON.parse(JSON.stringify(state));
+  ensureStateDefaults(loaded);
+  assert.equal(loaded.player.craftBook.craft_heal.times, 3);
+  addItem(loaded, 'spirit_herb', 2);
+  assert.ok(craftItem(loaded, 'craft_heal').ok);
+  assert.equal(loaded.player.craftBook.craft_heal.times, 4);
+  assert.equal(loaded.player.stones, 0);
+});
+
+test('丹符按收成定品，炼器逐件定品，图鉴与行囊一致', async () => {
+  const { craftOdds } = await import('../src/renderer/js/game/economy.js');
+  const state = makeState();
+  state.player.stones = 5000;
+  state.player.rngSeed = 10;
+  addItem(state, 'spirit_herb', 100);
+  addItem(state, 'beast_core', 100);
+  for (const [kind,id] of [['alchemy','craft_heal'],['talisman','craft_talisman'],['forge','craft_weapon']]) {
+    state.player.proficiency[kind] = 600;
+    assert.ok(Math.abs(Object.values(craftOdds(state,kind)).reduce((a,b)=>a+b,0)-1)<1e-8);
+    const result = craftItem(state,id,10);
+    assert.equal(result.times,10);
+    const record = state.player.craftBook[id];
+    assert.equal(Object.values(record.grades).reduce((a,b)=>a+b,0),10);
+    assert.equal(record.total,result.items.reduce((n,i)=>n+i.qty,0));
+    for (const item of result.items) {
+      if (kind === 'forge') assert.equal(item.quality,state.customItems[item.id].quality);
+      else assert.equal(item.qty,({common:1,superior:2,exquisite:3})[item.quality]);
+    }
+  }
+});

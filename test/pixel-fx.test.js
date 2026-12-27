@@ -190,3 +190,41 @@ test('全部接入的 pixelfx 特效都能绘制出像素', () => {
     assert.ok(painted, `${key} 应当绘制出可见像素`);
   }
 });
+
+import {preferLite} from '../src/renderer/js/ui/battle-quality.js';
+test('安卓默认流畅，桌面默认精致，手动选择优先',()=>{
+  assert.equal(preferLite(null,true),true);
+  assert.equal(preferLite(null,false),false);
+  assert.equal(preferLite('0',true),false);
+  assert.equal(preferLite('1',false),true);
+});
+
+test('精致斗法只上传变化区域，旧像素消失时同步擦除', async () => {
+  const { uploadChanges } = await import('../src/renderer/js/ui/pixel-fx.js');
+  const calls = [];
+  const layer = {
+    pixels: new Uint32Array(12), previous: new Uint32Array(12),
+    image: { width: 4, height: 3 },
+    ctx: { putImageData: (...args) => calls.push(args.slice(3)) }
+  };
+  uploadChanges(layer);
+  layer.pixels[6] = 0xff003366;
+  uploadChanges(layer);
+  uploadChanges(layer);
+  layer.pixels.fill(0);
+  layer.pixels[8] = 0xffffffff;
+  uploadChanges(layer);
+  layer.pixels.fill(0);
+  uploadChanges(layer);
+  assert.deepEqual(calls, [[2,1,1,1], [0,1,3,2], [0,2,1,1]]);
+});
+
+test('快速合成与逐通道合成的颜色、透明度及光晕一致', async () => {
+  const { createFrame, composite } = await import('../src/renderer/vendor/pixelfx/core/fx.js');
+  const frame = createFrame(5, 1);
+  frame.color.set([0, 0x7faa3322, 0xff001234, 0x70aabbcc, 0]);
+  frame.light.set([0, 0, 0x224455, 0x887766, 0xffaa33]);
+  const expected = new Uint8ClampedArray(21).subarray(1);
+  composite(frame, expected);
+  assert.deepEqual(composite(frame, new Uint8ClampedArray(20).fill(255)), expected);
+});

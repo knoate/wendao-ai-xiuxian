@@ -26,6 +26,7 @@ export function painterFor(frame) {
   return p.reset();
 }
 
+const littleEndian = new Uint8Array(new Uint32Array([1]).buffer)[0] === 1;
 const FADE = 0.3;
 
 const isRamp = (v) => Array.isArray(v) && v.length > 0 && v.every((c) => typeof c === "number" || /^#[0-9a-f]{3,8}$/i.test(c));
@@ -99,7 +100,12 @@ export function createFx(mod, o = {}) {
  */
 export function composite(f, out, bg = null, lightK = 1) {
   const n = f.w * f.h, C = f.color, L = f.light, flat = typeof bg === "number";
+  // Transparent backgrounds need no blending outside the illuminated pixels.
+  const packed = bg === null && littleEndian && out instanceof Uint8ClampedArray &&
+    out.byteOffset % 4 === 0 && out.length === n * 4;
+  if (packed) new Uint32Array(out.buffer, out.byteOffset, n).set(C);
   for (let i = 0; i < n; i++) {
+    if (packed && !L[i]) continue;
     const c = C[i], l = L[i] & 0xffffff;
     let r, g, b, a;
     const ca = c >>> 24;

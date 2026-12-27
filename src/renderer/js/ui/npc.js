@@ -1,8 +1,13 @@
+import { episodePrompt, waitDays, writeEpisode } from '../game/npc-episode.js';
+import { living } from '../game/npc-destiny.js';
+import { extractJsonText } from '../game/evolution.js';
+import { getState } from '../core/state.js';
+import { lifePlan, bondLabel, progressText, rapidRise, correctRise } from '../game/npc-destiny.js';
 import { knownFacts } from '../game/memory.js';
 import { el, clear } from '../util/dom.js';
 import { getApi } from '../core/api.js';
 import { uid } from '../util/id.js';
-import { inventoryList } from '../game/state.js';
+import { inventoryList, touch, addLog } from '../game/state.js';
 import {
   NPC_SKILL_TYPE_LABELS,
   affinityLabel,
@@ -13,7 +18,7 @@ import {
 } from '../game/npcs.js';
 import { findTrait, traitSummary, traitTierOf } from '../game/stats.js';
 import {
-  canInteract,
+  canInteract, mediate,
   companionCount,
   giftToNpc,
   learnFromNpc,
@@ -349,8 +354,74 @@ function renderNpcProfile(container, state, npc, ctx) {
       ? npcTraitNames(npc).join('、')
       : '与常人无异，并无特殊命格。';
 
+  const d = npc.destiny;
+  const plan=rapidRise(npc);
+  const repair=plan && el('details',{class:'destiny-entries'},
+    el('summary',{},'检测到连续冲境 · 查看校正建议'),
+    el('p',{},'连续 '+plan.rows.length+' 天冲境，晋升 '+plan.steps+' 阶。按现存纪事推算，可从'+plan.to+'恢复到'+plan.from+'。'),
+    el('p',{},'确认后会移除这段冲境纪事，修行积累归零。若与原剧情不符，请保留现状。'),
+    actionButton('确认恢复至'+plan.from,()=>{
+      const result=correctRise(npc,plan);
+      if (result.ok) touch(state);
+      finish(result);
+    }));
+  const episode=d?.episode;
+  const cooldown=waitDays(state,npc);
+  const status=el('p',{},cooldown?'距下次推演还有 '+cooldown+' 日。':'每人十日一次，手动推演会单独请求模型。');
+  const predict=actionButton('推演近况',async()=>{
+    const turn=state.turn;
+    const input=episodePrompt(state,npc);
+    predict.disabled=true;
+    status.textContent='正在推演'+npc.name+'的近况…';
+    try {
+      const result=await getApi().llm.chat(uid('npc-life'),[
+        {role:'system',content:'你是修仙世界的人物志执笔人。仅输出一个 JSON 对象，唯一字段为 npcEpisode。'},
+        {role:'user',content:input}
+      ],{route:'summary',temperature:0.75,maxTokens:500});
+      if (!predict.isConnected || state!==getState() || state.turn!==turn || input!==episodePrompt(state,npc)) {
+        status.textContent='人物状态已变化，请重新打开人物页。';
+        return;
+      }
+      if (!result.ok) throw Error();
+      const obj=JSON.parse(extractJsonText(result.text));
+      if (!writeEpisode(state,npc,obj?.npcEpisode)) {
+        status.textContent='近况重复或不符合人物规则，未写入，可重试。';
+        return;
+      }
+      addLog(state,'world',npc.destiny.episode.text);
+      touch(state);
+      finish({ok:true,message:'已记入'+npc.name+'的生平。'});
+    } catch {
+      status.textContent='未收到有效近况，保留原记录。请检查模型设置或重试。';
+    } finally {predict.disabled=false;}
+  });
+  const story=living(npc) && el('div',{class:'npc-episode'},
+    el('h4',{},episode?'人物近况 · '+episode.date:'人物近况'),
+    episode && el('div',{},episode.text),
+    episode && !cooldown && el('p',{},'下一步 · '+episode.next),
+    !cooldown && !state.flags?.dead && !state.flags?.ascended && predict,status);
+  const progress=progressText(npc);
+  const entries = (title, rows) => rows?.length ? el('details', {class:'destiny-entries'},
+    el('summary',{},title + ' · ' + rows.length),
+    ...[...rows].reverse().map(row=>el('div',{},el('small',{},row.date),row.text))
+  ) : null;
   container.append(
     interact,
+    el('section',{class:'npc-destiny'},
+      el('h4',{},'众生有命'),
+      el('strong',{},lifePlan(npc,state.time)),
+      progress && el('p',{},progress),
+      el('p',{},'每旬记事，月末结交。'),
+      repair,
+      story,
+      d?.bonds?.length ? el('div',{class:'destiny-bonds'},...d.bonds.map(b=>
+        el('span',{class:b.score<0?'hostile':''},b.name+' · '+bondLabel(b.score)))) : null,
+      ...(d?.bonds || []).filter(b=>b.score<0).map(b=>
+        actionButton('调解与'+b.name+'的嫌隙',()=>finish(mediate(state,npc,state.npcs.find(n=>n.name===b.name))))),
+      d?.bonds.some(b=>b.score<0) ? el('p',{},'调解需三人同地、双方好感至少 10，消耗双方本回合交谈机会。') : null,
+      entries('生平纪事',d?.history),
+      entries('与你的往来',d?.memories)
+    ),
     el(
       'div',
       { class: 'meta-grid' },

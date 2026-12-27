@@ -1,5 +1,7 @@
+import { guildPanel } from './guild.js';
+import { workshop } from './workshop.js';
 import { evolutionJournal } from './relic-history.js';
-import { TYPES, pillFactor } from '../game/story-items.js';
+import { TYPES, doseFactor, pillFactor } from '../game/story-items.js';
 import { natalLevel } from '../game/battle-paths.js';
 import { el } from '../util/dom.js';
 import {
@@ -24,14 +26,9 @@ import {
   equipmentQuality,
   equipmentScore,
   equipmentSlotLabel,
-  slotGroupName
 } from '../game/stats.js';
 import {
-  CRAFT_RECIPES,
-  craftItem,
-  forgeQualityOdds,
   isAtMarket,
-  maxCraftTimes,
   sellItem
 } from '../game/economy.js';
 import { getSkillDef } from '../game/skills.js';
@@ -82,10 +79,10 @@ function itemDetails(def) {
       ...lines.map(line=>el('div',{class:'item-desc'},line))) : null);
 }
 
-export function openBag({ state, onChanged } = {}) {
-  let mode = 'items';
+export function openBag({ state, onChanged, initialMode = 'items' } = {}) {
+  let mode = initialMode;
   let pickerEl = null;
-  let craftTimes = 1;
+  let selection = { times: 1 };
 
   const changed = () => {
     onChanged?.();
@@ -417,7 +414,7 @@ export function openBag({ state, onChanged } = {}) {
     if (state.player.insightBonus) wrap.append(el('div',{class:'item-hint'},'悟道药力尚存 · 下次有效参悟 +'+state.player.insightBonus));
     if (state.player.pillToxicity || items.some(i => i.def.toxicity)) {
       wrap.append(el('div',{class:'item-hint'},'丹毒 ' + (state.player.pillToxicity || 0) +
-        '/100 · 含丹毒的丹药当前药效 ' + Math.round(100*pillFactor(state.player)) + '% · 每过一日消退 5 点'));
+        '/100 · 含毒丹药基础药效 ' + Math.round(100*pillFactor(state.player)) + '% · 每过一日消退 5 点'));
     }
     items.sort((a, b) => {
       const orderA = KIND_ORDER[a.kind] ?? 9;
@@ -435,7 +432,7 @@ export function openBag({ state, onChanged } = {}) {
     for (const item of items) {
       const usable =
         item.kind === 'consumable' &&
-        (item.type === 'insight' || item.type === 'heal' ||
+        (item.type === 'detox' || item.type === 'insight' || item.type === 'heal' ||
           item.type === 'spirit' ||
           Number(item.effect?.heal) > 0 ||
           Number(item.effect?.spirit) > 0);
@@ -482,10 +479,12 @@ export function openBag({ state, onChanged } = {}) {
               item.name,
               el('span', { class: 'item-qty' }, `×${item.qty}`),
               el('span', { class: 'tag mini item-kind' }, TYPES[item.def.subtype] || ITEM_KIND_LABELS[item.kind] || '杂物'),
-              (equipable || item.def.quality) ? qualityTag(item.def) : null
+              (equipable || (item.def.quality && !item.def.formulaId)) ? qualityTag(item.def) : null
             ),
             el('div', { class: 'item-desc' }, item.desc),
-            item.def.quality ? itemDetails(item.def) : null,
+            item.def.formulaId && item.type !== 'detox' ? el('div',{class:'item-hint'},
+              '药效 '+Math.round(doseFactor(state.player,item.def)*100)+'% · 耐药 '+(state.player.pillTolerance?.[item.def.formulaId]||0)+'% · 丹毒 +'+item.def.toxicity) :
+              item.def.quality && !item.def.formulaId ? itemDetails(item.def) : null,
             hint ? el('div', { class: 'item-hint' }, hint) : null
           ),
           el(
@@ -564,128 +563,17 @@ export function openBag({ state, onChanged } = {}) {
     return wrap;
   };
 
-  const renderCrafts = (kind) => {
-    const wrap = el('div', { class: 'form' });
-    const recipes = CRAFT_RECIPES.filter((recipe) => recipe.kind === kind);
-    const toolbar = el(
-      'div',
-      { class: 'craft-toolbar' },
-      el('span', {}, '连续炼制'),
-      el(
-        'select',
-        {
-          class: 'input',
-          onchange: (event) => {
-            craftTimes = Math.max(1, Math.min(10, Number(event.target.value) || 1));
-            render();
-          }
-        },
-        ...[1, 3, 5, 10].map((value) =>
-          el(
-            'option',
-            { value: String(value), selected: craftTimes === value },
-            `×${value}`
-          )
-        )
-      ),
-      el('span', { class: 'muted' }, '按次数连续开炉，材料不足时自动停止')
-    );
-    wrap.append(toolbar);
-    const list = el('div', { class: 'craft-list' });
-    for (const recipe of recipes) {
-      const inputs = recipe.inputs.map((input) => {
-        const def = getItemDef(state, input.id);
-        const have = state.inventory.find((item) => item.id === input.id)?.qty || 0;
-        return {
-          ...input,
-          name: def?.name || input.id,
-          have,
-          enough: have >= input.qty
-        };
-      });
-      const enoughStones = state.player.stones >= recipe.stones;
-      const ready = inputs.every((input) => input.enough) && enoughStones;
-      const craftable = maxCraftTimes(state, recipe);
-      const actual = Math.min(craftTimes, craftable);
-      const outputName = recipe.fixed
-        ? getItemDef(state, recipe.fixed.id)?.name || recipe.fixed.id
-        : `随机${slotGroupName(recipe.slot)}`;
-      const qualityText =
-        recipe.kind === 'forge'
-          ? Object.entries(forgeQualityOdds(state.player.realm, state))
-              .map(
-                ([quality, chance]) =>
-                  `${EQUIP_QUALITIES[quality]?.name || quality} ${Math.round(chance * 100)}%`
-              )
-              .join(' · ')
-          : '';
-      list.append(
-        el(
-          'div',
-          { class: `craft-item ${ready ? 'ready' : ''}` },
-          el(
-            'div',
-            { class: 'craft-main' },
-            el('div', { class: 'item-name' }, recipe.name),
-            el('div', { class: 'item-desc' }, recipe.desc),
-            el(
-              'div',
-              { class: 'craft-cost' },
-              ...inputs.map((input) =>
-                el(
-                  'span',
-                  { class: `tag mini ${input.enough ? '' : 'warn'}` },
-                  `${input.name} ${input.have}/${input.qty}`
-                )
-              ),
-              el('span', { class: `tag mini ${enoughStones ? '' : 'warn'}` }, `灵石 ${recipe.stones}`),
-              el('span', { class: `tag mini ${craftable ? '' : 'warn'}` }, `可炼 ${craftable} 次`)
-            ),
-            el(
-              'div',
-              { class: 'item-hint' },
-              `产出：${outputName}${recipe.fixed ? ` ×${recipe.fixed.qty}` : ''}${
-                qualityText ? ` · 品质：${qualityText}` : ''
-              }`
-            )
-          ),
-          el(
-            'button',
-            {
-              class: 'ghost small',
-              disabled: !ready || actual < 1,
-              onclick: () => {
-                const result = craftItem(state, recipe.id, craftTimes);
-                toast(
-                  result.message,
-                  result.ok
-                    ? result.times < result.requested
-                      ? 'warn'
-                      : 'success'
-                    : 'warn',
-                  5000
-                );
-                if (result.ok) changed();
-              }
-            },
-            ready ? `${kind === 'alchemy' ? '炼丹' : kind === 'talisman' ? '画符' : '炼制'} ×${actual}` : kind === 'alchemy' ? '炼丹' : kind === 'talisman' ? '画符' : '炼制'
-          )
-        )
-      );
-    }
-    wrap.append(list);
-    return wrap;
-  };
-
   const render = () => {
     const atMarket = isAtMarket(state);
     const body = el('div', { class: 'form' });
     body.append(el('div', { class: 'bag-head' }, el('span', {}, '灵石'), el('b', {}, state.player.stones)));
     if (mode === 'items') body.append(renderItems());
+    else if (mode === 'guild') body.append(guildPanel(state,selection,changed,next=>{mode=next;selection.result='';render();}));
     else if (mode === 'journal') body.append(evolutionJournal(state,changed));
-    else if (mode === 'alchemy') body.append(renderCrafts('alchemy'));
-    else if (mode === 'forge') body.append(renderCrafts('forge'));
-    else body.append(renderCrafts(mode));
+    else body.append(workshop(state, mode, selection, changed, next => {
+      mode = next;
+      render();
+    }));
 
     const footer = el(
       'div',
@@ -712,7 +600,7 @@ export function openBag({ state, onChanged } = {}) {
               atMarket ? '坊市' : '坊市（需身处坊市）'
             )
           )
-        : el('button', { class: 'ghost', onclick: () => { mode = 'items'; render(); } }, '返回'),
+        : el('button', { class: 'ghost', onclick: () => { selection = { times: 1 }; mode = 'items'; render(); } }, '储物袋'),
       el('button', { class: 'ghost', onclick: () => forceClose() }, '关闭')
     );
 
@@ -720,7 +608,7 @@ export function openBag({ state, onChanged } = {}) {
       title:
         mode === 'items'
           ? '储物袋'
-          : mode === 'journal' ? '演化录 · 物品与传承' : mode === 'alchemy'
+          : mode === 'guild' ? '百艺问道' : mode === 'journal' ? '演化录 · 物品与传承' : mode === 'alchemy'
             ? '丹房 · 炼丹'
             : mode === 'forge'
               ? '器坊 · 炼器'
@@ -730,6 +618,10 @@ export function openBag({ state, onChanged } = {}) {
       width: '700px',
       onClose: () => closePicker()
     });
+    if (body.querySelector('.atelier')) {
+      body.closest('.modal-body').scrollTop = 0;
+      body.querySelector('.atelier-result')?.scrollIntoView({ block: 'nearest' });
+    }
   };
 
   render();

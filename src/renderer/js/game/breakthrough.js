@@ -1,4 +1,6 @@
-import { pillFactor, takePill } from './story-items.js';
+import { count } from './marks.js';
+import { trialPlan } from './tribulation.js';
+import { doseFactor, takePill } from './story-items.js';
 import { createRng } from '../util/rng.js';
 import { clamp } from '../util/clamp.js';
 import {
@@ -19,7 +21,7 @@ import { addLog, removeItem, syncQuests } from './state.js';
 import { formationBreakthroughBonus } from './proficiency.js';
 import { caveBreakthroughBonus } from './cave.js';
 
-export function breakthroughInfo(state, { useElixir = false } = {}) {
+export function breakthroughInfo(state, { useElixir = false, choices } = {}) {
   const player = state.player;
   const realm = REALMS[player.realm] || REALMS[0];
   const injury = Math.round((1 - player.hp / maxHp(player, state)) * 18);
@@ -33,21 +35,22 @@ export function breakthroughInfo(state, { useElixir = false } = {}) {
     Math.min(3, Math.round(((Number(combatOf(player, state).mp) - mpBase) / mpBase) * 10))
   );
   const best = (state.inventory || []).filter(i => i.qty > 0).map(({id}) => {
-    const def = state.customItems?.[id];
-    const bonus = id === 'break_pill' ? ITEMS.break_pill.value :
-      Math.round((def?.effect?.breakthrough || 0) * (def?.toxicity ? pillFactor(player) : 1));
+    const def = state.customItems?.[id] || ITEMS[id];
+    const bonus = Math.round((def?.effect?.breakthrough || (id==='break_pill'?def.value:0)) * doseFactor(player,def));
     return {id,bonus,name:def?.name || '破境丹'};
   }).filter(e => e.bonus > 0).sort((a,b) => b.bonus-a.bonus)[0];
   const elixir = useElixir ? best?.bonus || 0 : 0;
   const formation = formationBreakthroughBonus(state);
   const cave = caveBreakthroughBonus(state);
+  const trial = trialPlan(player, choices);
+  const dao=(player.daoTitle==='chain_5'?3:0)+(player.daoFate?2:0);
   const chance = clamp(
-    Math.round(realm.chance - injury - heartDemon + root + trait + wit + elixir + formation + cave),
+    Math.round(realm.chance - injury - heartDemon + root + trait + wit + elixir + formation + cave + trial.bonus + dao),
     5,
     95
   );
   return {
-    chance,
+    chance, trial, dao,
     base: realm.chance,
     injury,
     heartDemon,
@@ -62,27 +65,56 @@ export function breakthroughInfo(state, { useElixir = false } = {}) {
   };
 }
 
-export function attemptBreakthrough(state, { useElixir = false } = {}) {
+export function attemptBreakthrough(state, { useElixir = false, choices } = {}) {
   const player = state.player;
   if (!isReadyToBreakthrough(player)) {
     return { ok: false, message: '修为未至圆满，尚不能冲击瓶颈。' };
   }
 
-  const info = breakthroughInfo(state, { useElixir });
+  const info = breakthroughInfo(state, { useElixir, choices });
+  const {trial} = info;
+  if (state.flags?.ascended || state.flags?.dead || trial.blocked)
+    return {ok:false,message:trial.blocked || '此生道途已定。'};
   if (useElixir && (!info.best || !removeItem(state, info.best.id, 1))) {
     return { ok: false, message: '身上没有破境丹。' };
   }
 
-  if (useElixir) takePill(player,state.customItems?.[info.best.id]);
+  if (useElixir) takePill(player,state.customItems?.[info.best.id] || ITEMS[info.best.id]);
+  player.spirit -= trial.spirit;
   player.rngSeed = ((player.rngSeed || 1) + 1) >>> 0;
   const rng = createRng(player.rngSeed);
   const roll = rng.d100();
   const success = roll <= info.chance;
-  const messages = [];
+  if(success){
+    count(state,'chain');
+    if(state.feats.failed) count(state,'retry');
+    if(player.lifespan-player.age===1) count(state,'lastYear');
+    for(const [i,v] of (choices||[]).entries()){
+      if(v===1||v===2) count(state,'trial'+(2*i+v-1));
+    }
+    if(choices?.[0]===2 && trial.demon===2 && trial.stats.length) count(state,'triple');
+  }else{
+    count(state,'failed');
+    state.feats.chain=0;
+  }
+  const messages = [trial.title];
+  function reward() {
+    if (trial.demon===2) {
+      player.heartDemon=0;
+      messages.push('一念破妄，心魔尽散。');
+    }
+    for (const key of trial.stats) {
+      const amount=Math.max(1,Math.round(player.combat[key]*0.05));
+      player.combat[key]+=amount;
+      messages.push('劫雷淬炼 · '+({hp:'气血',atk:'物攻',mp:'法力',mAtk:'法攻'})[key]+' +'+amount);
+    }
+    addLog(state,'breakthrough',messages.join(' '));
+  }
   const base = { ok: true, roll, chance: info.chance, seed: player.rngSeed, usedElixir: useElixir };
 
   if (success && player.realm >= REALMS.length - 1) {
     state.flags.ascended = true;
+    reward();
     player.hp = maxHp(player, state);
     player.spirit = maxSpirit(player, state);
     messages.push('最后一道劫雷散尽，天门洞开。你踏空而上，回首人间，云雾漫漫。');
@@ -105,6 +137,7 @@ export function attemptBreakthrough(state, { useElixir = false } = {}) {
     }
     const awakening = awakenRoot(player);
     if (awakening) messages.push(awakening.message);
+    reward();
     player.hp = maxHp(player, state);
     player.spirit = maxSpirit(player, state);
     messages.unshift(`灵力冲开窍穴，你由${before}踏入${realmTitle(player)}。`);
@@ -113,22 +146,12 @@ export function attemptBreakthrough(state, { useElixir = false } = {}) {
     return { ...base, success: true, messages };
   }
 
-  player.lifespan = Math.max(player.age + 1, player.lifespan - 3);
-  player.exp = Math.floor(player.exp * 0.3);
-  player.heartDemon = (player.heartDemon || 0) + 1;
+  const loss = Math.min(trial.years,Math.max(0,player.lifespan-player.age-1));
+  player.lifespan -= loss;
+  player.exp = Math.floor(player.exp * trial.keep / 100);
+  player.heartDemon = (player.heartDemon || 0) + trial.demon;
   player.hp = Math.max(1, Math.floor(player.hp * 0.5));
-  if (roll <= 5) {
-    player.hp = 1;
-    player.heartDemon += 1;
-    messages.push('灵气逆冲经脉，你喷出一口鲜血，伤及根本（重伤，心魔 +2）。');
-  } else {
-    messages.push('气机溃散，你勉强收功，经脉隐隐作痛。');
-  }
-  messages.push('冲击瓶颈失败：寿元 -3，修为折损三成，心魔 +1。');
-  addLog(
-    state,
-    'danger',
-    `突破失败（掷出 ${roll}，成功率 ${info.chance}%）：寿元 -3，修为折损，心魔 +1。`
-  );
+  messages.push(`冲关失败，气血减半，寿元 -${loss}，保留${trial.keep}% 修为，心魔 +${trial.demon}。`);
+  addLog(state,'danger',`突破失败（掷出 ${roll}，成功率 ${info.chance}%）· ${messages.join(' ')}`);
   return { ...base, success: false, messages };
 }

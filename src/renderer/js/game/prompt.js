@@ -1,3 +1,8 @@
+import { worldNewsPrompt } from './world-news.js';
+import { episodePrompt } from './npc-episode.js';
+import { guildContext } from './guild.js';
+import { renown } from './marks.js';
+import { tempestContext } from './tempest.js';
 import { relicContext } from './relic-history.js';
 import { heritageText } from './heritage.js';
 import { STUDY_RULE, studyText } from './story-study.js';
@@ -31,7 +36,7 @@ import { buildRecentHistory } from './history.js';
 import { newsSummary } from './regional-events.js';
 import { siteInfo } from './exploration.js';
 import { currentMapNode, mapSnapshot } from './map.js';
-import { memoryText, MEMORY_RULES, npcContext } from './memory.js';
+import { pastLifeContext, memoryText, MEMORY_RULES, npcContext } from './memory.js';
 import { npcAffinity, npcTraitNames } from './npcs.js';
 import { BEAST_KINDS, beastStatusLabel } from './beasts.js';
 import { ITEM_RULE } from './story-items.js';
@@ -118,6 +123,7 @@ const TIME_RULES = [
 ].join('\n');
 
 const NPC_RULES = [
+  '已知人物的年龄和明确境界以日历演化为准，禁止凭空跳阶。人物近况中的打算尚未实现，除非主角亲见或有人告知，不得让主角自动知晓私事。',
   '【人物协议】这个世界不为玩家一人而转动：有名有姓的人物和主角一样，有自己的境界、命格、本领与人生，不会因为与主角为敌就变弱，也不会因为亲近主角就凭空变强。剧情出现新的有名有姓的人物，或重要人物的身份、境界、势力、关系、近况变化时，在 <state> 中加入（无变化则省略）：',
   '"npcs":[{"name":"姓名","gender":"男|女","age":20,"realm":"炼气三层","identity":"身份","faction":"门派或势力","location":"所在地","personality":"性格","appearance":"外貌","traits":["命格id"],"life":{"origin":"出身来历","past":"过往经历","goal":"自己的所求所图"},"relationship":"陌生|友善|亲近|敬重|爱慕|敌视|仇敌|畏惧","affinity":0,"note":"近况与对玩家的态度","skills":[{"name":"术法名","type":"attack|poison|stun|heal","power":30,"value":8,"turns":3,"chance":30,"desc":"一句描述","element":"metal|fire|water|wood|thunder|ice|wind|earth|dark|light","effect":{"preset":"burst|slash|bloom|beam|storm|shield","projectile":"orb|blade|bolt|none","color":"#aabbcc"}}]}]',
   '人物的战力由境界与命格决定，与主角同一套规则，不需要另写属性；境界写清楚，战力便自动落在对应区间。',
@@ -358,7 +364,7 @@ function compactWorldPulse(state) {
   return entries
     .map((entry) => {
       const place = entry.location ? `${entry.location}：` : '';
-      return `第${entry.turn}回合，${place}${entry.text}`;
+      return `第${entry.turn}回合，${place}${entry.text}${entry.ai ? '（据'+entry.source+'，待核实：'+(entry.clue || '消息真伪')+'）' : ''}`;
     })
     .join('；');
 }
@@ -437,6 +443,9 @@ export function buildSnapshot(state,focus='') {
     `灵石：${player.stones}　声望：${player.reputation}`,
     `功法：${arts.join('、') || '无'}`,
     `百艺：${proficiencySnapshot(state)}`,
+    guildContext(state),
+    pastLifeContext(state,focus),
+    renown(state),
     relics ? '宝物因果（仅知情者可提及，旧闻不得重复发奖）'+relics : '',
     `法宝与传承：${heritageText(state)}。残卷须在储物袋合卷研习。认主、器灵苏醒、淬炼和共鸣以系统记录为准，不得重复消耗材料。`,
     `参悟中：${studyText(state)}。门槛未满足不得写成学会，主角亲自研习时写明招式名、收获与是否入门。`,
@@ -455,7 +464,10 @@ export function buildSnapshot(state,focus='') {
     `天候：${weatherOf(state).name}（${weatherOf(state).desc}）`,
     `人物：${npcs}`,
     `灵兽与傀儡：${beasts}`,
+    tempestContext(state),
     `世界动态：${compactWorldPulse(state)}（异地消息须经传闻、书信或见证人传达，不得让主角凭空知晓。）`,
+    ...(state.threads?.length ? ['因果簿（仅供叙事，禁止重复结算或代选）：'+
+      state.threads.slice(-4).map(r=>r.cause+' → '+(r.result || (r.status==='ready'?'已有回音，待玩家抉择':'尚无回音'))).join('；')] : []),
     `因果：${(player.karma || []).join('；') || '无'}`,
     `任务：${questSnapshot(state,focus)}`,
     commissionContext(state),
@@ -601,6 +613,11 @@ export function buildMessages({
 
   messages.push({ role: 'system', content: `【当前状态】\n${buildSnapshot(state,userInput)}` });
 
+  if (!narrativeOnly) {
+    messages.push({role:'system',content:worldNewsPrompt(state)});
+    const extra=episodePrompt(state);
+    if (extra) messages.push({role:'system',content:extra});
+  }
   if (state.summary) {
     messages.push({ role: 'system', content: `【前情提要】${state.summary}` });
   }

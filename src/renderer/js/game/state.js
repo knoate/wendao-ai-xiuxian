@@ -1,11 +1,17 @@
+import { readWorldNews } from './world-news.js';
+import { episodeCandidate, writeEpisode } from './npc-episode.js';
+import { guildDay, reduceWorks } from './guild.js';
+import { ensureTempest, advanceTempest } from './tempest.js';
+import { restoreThreads, turnWheel } from './causality.js';
+import { advanceLives, normalizeDestiny } from './npc-destiny.js';
 import { creationRules, setupOpening } from './opening.js';
 import { sagaOffers, sagaChoices, checkStage, closeSaga, tickFronts, openFront, sagaRewards } from './quest-sagas.js';
 import { prepareCommission } from './quest-director.js';
 import { measure, pending, tracked, questDay, deliveryIssue } from './quest-progress.js';
 import { storyDestination, excludeTravelCharge, mapZone, prepareRegion, planTrip, revealAround, MODES } from './journey.js';
 import { chronicle } from './relic-history.js';
-import { applyStudy } from './story-study.js';
-import { storyItem, boundItem, pillFactor, takePill } from './story-items.js';
+import { applyStudy, reconcileSkills, eventSkills, storySkill } from './story-study.js';
+import { storyItem, boundItem, doseFactor, takePill } from './story-items.js';
 import {
   REALMS,
   ROOTS,
@@ -69,10 +75,10 @@ import {
   relationForAffinity,
   npcRelationKind
 } from './npcs.js';
-import { normalizeMemory, addMemory, resolveMemory } from './memory.js';
+import { normalizeMemory, allMemories, addMemory, resolveMemory } from './memory.js';
 import { applyCodexDelta, normalizeCodex, recordCodexItem } from './codex.js';
 import { defaultCave, normalizeCave } from './cave.js';
-import { defaultSkillDefFromName, extractLearnedSkills } from './skills.js';import {
+import { defaultSkillDefFromName } from './skills.js';import {
   createInitialMap,
   currentMapNode,
   currentMapPlace,
@@ -459,6 +465,7 @@ function trimWorldStartDiscovery(state) {
 
 export function ensureStateDefaults(state) {
   if (!state || typeof state !== 'object') return state;
+  state.threads = restoreThreads(state.threads);
   state.version = Math.max(1, Number(state.version) || 1);
   state.player = state.player || {};
   const player = state.player;
@@ -590,6 +597,7 @@ export function ensureStateDefaults(state) {
           next[key] = next[key].slice(0, 200);
         }
       }
+      if (npc.destiny) next.destiny = normalizeDestiny(npc.destiny);
       Object.assign(next, normalizeNpcProfile(next));
       if (next.firstMetTurn !== undefined) next.firstMetTurn = Math.max(0, Number(next.firstMetTurn) || 0);
       // 读档只保留存档里已有的本领与命格，缺了也不补，避免老人物被凭空改写
@@ -791,6 +799,7 @@ export function ensureStateDefaults(state) {
     .filter((entry) => entry && typeof entry.text === 'string' && entry.text.trim())
     .slice(-30)
     .map((entry) => ({
+      ...(entry.ai && readWorldNews(entry) ? {ai:true,...readWorldNews(entry)} : {}),
       id: entry.id || uid('pulse'),
       kind: typeof entry.kind === 'string' && entry.kind ? entry.kind.slice(0, 16) : 'world',
       text: entry.text.trim().slice(0, 120),
@@ -804,7 +813,7 @@ export function ensureStateDefaults(state) {
   if (!Array.isArray(state.achievements)) state.achievements = [];
   state.achievements = state.achievements
     .filter((item) => item && typeof item.id === 'string' && item.id.trim())
-    .slice(-60)
+    .slice(-200)
     .map((item) => ({
       id: item.id.trim().slice(0, 40),
       name: String(item.name || item.id).slice(0, 24),
@@ -899,32 +908,36 @@ export function ensureStateDefaults(state) {
     state.flags.autoSpeakersMigrated = true;
   }
 
-  if (!state.flags.autoSkillsMigrated) {
-    let added = 0;
-    for (let index = 0; index < state.history.length && added < 3; index += 1) {
-      const message = state.history[index];
-      if (message.role !== 'assistant') continue;
-      for (const name of extractLearnedSkills(message.content,state.name)) {
-        if (added >= 3) break;
-        if (state.player.skills.includes(name)) continue;
-        if (SKILLS[name]) {
-          state.player.skills.push(name);
-          added += 1;
-          continue;
-        }
-        if (state.customSkills[name]) continue;
-        if (Object.keys(state.customSkills).length >= 120) break;
-        const def = defaultSkillDefFromName(name, '剧情中研习有得，已能勉强施展。');
-        if (!def) continue;
-        state.customSkills[name] = def;
-        state.player.skills.push(name);
-        added += 1;
+  normalizeMemory(state);
+  if (!state.flags.storySkills76 || !state.flags.storySkills75 || !state.flags.autoSkillsMigrated) {
+    const before=player.skills.length;
+    const sources=allMemories(state).filter(m=>m.kind==='event' && eventSkills(m.text,state.name).length)
+      .map(m=>({text:m.text,turn:m.turn}));
+    for(const message of state.history){
+      if(message.role==='assistant' && !message.battleReport && typeof message.content==='string')
+        sources.push({text:message.content});
+    }
+    for(const source of sources){
+      const delta=confirmedSkillDelta(state,source.text);
+      for(const name of [...(delta.skills||[]),...(delta.skillDefs||[]).map(d=>d.name)]){
+        if(player.skills.includes(name)) continue;
+        // 旧版只存下了事件文本。优先用存档中的设计，其次用已核实的旧版技能资料。
+        const def=SKILLS[name] || state.customSkills[name] || player.skillStudy?.[name]?.def ||
+          restoredSkill(name) || delta.skillDefs?.find(d=>d.name===name);
+        if(!def || (!SKILLS[name] && !state.customSkills[name] && Object.keys(state.customSkills).length>=120)) continue;
+        if(!SKILLS[name]) state.customSkills[name]=def;
+        player.skills.push(name);
+        if(player.skillStudy) delete player.skillStudy[name];
+        recordSkillHistory(state,'learn',name,def);
+        if(source.turn!=null) state.skillHistory.at(-1).turn=source.turn;
       }
     }
-    state.flags.autoSkillsMigrated = true;
+    if(player.skills.length>before) addLog(state,'state','从旧剧情补录：'+player.skills.slice(before).join('、'));
+    state.flags.storySkills75=true;
+    state.flags.storySkills76=true;
+    state.flags.autoSkillsMigrated=true;
   }
 
-  normalizeMemory(state);
   const backup = state.lastTurn;
   if (backup !== undefined) {
     const valid =
@@ -944,6 +957,7 @@ export function ensureStateDefaults(state) {
   if (lastAssistant?.content) syncRealmFromNarration(state, lastAssistant.content);
   openFront(state);
   syncQuests(state);
+  ensureTempest(state);
   return state;
 }
 
@@ -970,7 +984,7 @@ function mergeInventoryByName(state) {
   for (const entry of state.inventory) {
     const def = getItemDef(state, entry.id);
     // 同名本命法宝的温养进度按物品 ID 独立记录。
-    if (def?.slot === 'natal') {
+    if (def?.slot === 'natal' || state.player.guild?.stock?.[entry.id]?.art==='forge' || def?.formulaId) {
       kept.push(entry);
       continue;
     }
@@ -1010,6 +1024,7 @@ export function removeItem(state, id, qty = 1, action = '消耗', detail = '') {
   const found = state.inventory.find((item) => item.id === id);
   if (!found || found.qty < amount) return false;
   found.qty -= amount;
+  if (action!=='装备') reduceWorks(state,id,found.qty);
   chronicle(state,id,action,-amount,detail);
   if (found.qty <= 0) state.inventory = state.inventory.filter((item) => item.id !== id);
   if(action!=='任务交付') syncQuests(state);
@@ -1487,7 +1502,7 @@ export function gainExp(state, amount) {
   const root = ROOTS.find((item) => item.id === player.roots) || ROOTS[2];
   const tired = staminaOf(player) < 20;
   const gained = Math.round(
-    (Number(amount) || 0) * (root.exp || 1) * (tired ? 0.6 : 1) * ((state.opening?.rules?.exp || 100)/100)
+    (Number(amount) || 0) * (player.daoTitle==='life_100'?1.1:1) * (root.exp || 1) * (tired ? 0.6 : 1) * ((state.opening?.rules?.exp || 100)/100)
   );
   const events = [];
   if (gained <= 0) return events;
@@ -1665,12 +1680,38 @@ export function advanceTime(state, days, { onRoad = false } = {}) {
   if (totalDays <= 0) return [];
   const events = [];
   const player = state.player;
+  if (!state.tempest) ensureTempest(state);
   const previousPeriod=period(state.time);
+  const newsOfPeople = advanceLives(state, totalDays);
   const roll = addDays(state.time, totalDays);
+  guildDay(state,events);
+  const outcomes=advanceTempest(state,totalDays);
+  if (outcomes.length) {
+    const summary='天地风云 · '+(outcomes.length>1 ? outcomes.length+' 场纷争落幕。最近一场：' : '')+outcomes.at(-1);
+    addLog(state,'world',summary);
+    events.push(summary);
+  }
+  const echoes = turnWheel(state);
+  if (echoes.length) {
+    const message = echoes.length > 2 ? '因果簿有 '+echoes.length+' 则新消息。' : echoes.join(' ');
+    addLog(state,'world',message);
+    events.push(message);
+  }
+  if (newsOfPeople.length) {
+    const summary = newsOfPeople.slice(0,3).join('') +
+      (newsOfPeople.length > 3 ? '另有' + (newsOfPeople.length-3) + '则消息，详见人物志。' : '');
+    addLog(state, 'world', summary);
+    events.push(summary);
+  }
   tickFronts(state);
   if (previousPeriod!==period(state.time)) {
     const news=newsSummary(state);
     if (news) addLog(state,'world',news);
+  }
+  for (const id of Object.keys(state.player.pillTolerance || {})) {
+    const left = state.player.pillTolerance[id] - totalDays*5;
+    if (left > 0) state.player.pillTolerance[id] = left;
+    else delete state.player.pillTolerance[id];
   }
   if (state.player.pillToxicity) state.player.pillToxicity = Math.max(0,state.player.pillToxicity - totalDays*5);
   for (const weather of advanceWeather(state, totalDays)) {
@@ -1749,6 +1790,13 @@ export function useItem(state, id) {
   const def = getItemDef(state, id);
   if (!def) return { ok: false, message: '此物来历不明，无法使用。' };
   if (countItem(state, id) <= 0) return { ok: false, message: `你身上没有${def.name}。` };
+  if (def.type === 'detox' && def.effect?.detox > 0) {
+    const n = Math.min(state.player.pillToxicity || 0,def.effect.detox);
+    if (!n) return {ok:false,message:'丹毒已清，无需服用。'};
+    removeItem(state,id,1);
+    state.player.pillToxicity -= n;
+    return {ok:true,message:'服下'+def.name+'，消解丹毒 '+n+' 点。'};
+  }
   if (def.insight) {
     if (state.player.insightBonus) return {ok:false,message:'上一枚悟道丹药力尚存。'};
     removeItem(state,id,1);
@@ -1766,7 +1814,7 @@ export function useItem(state, id) {
   const spirit = Number(def.effect?.spirit ?? (def.type === 'spirit' ? def.value : 0));
   if (heal > 0 || spirit > 0) {
     const p = state.player;
-    const rate = healingMultiplier(state) * (def.toxicity ? pillFactor(p) : 1);
+    const rate = healingMultiplier(state) * doseFactor(p,def);
     const gains = [];
     for (const [key,base,limit,label] of [['hp',heal,maxHp(p,state),'气血'],['spirit',spirit,maxSpirit(p,state),'灵力']]) {
       if (!(base > 0) || p[key] >= limit) continue;
@@ -1875,6 +1923,21 @@ export function unequipItem(state, slot) {
   state.player.hp = Math.min(state.player.hp, maxHp(state.player, state));
   state.player.spirit = Math.min(state.player.spirit, maxSpirit(state.player, state));
   return { ok: true, message: `你卸下了${def.name}。` };
+}
+
+// 从旧版角色演化回执恢复的定义，仅在已确认学成且原档无技能定义时使用。
+function restoredSkill(name){
+  if(name!=='裂空雷指') return null;
+  return storySkill({name,kind:'active',desc:'凝炼紫电于指尖，破空而出，穿透护体灵光。',
+    element:'thunder',power:35,cost:18,mechanic:'sunder',hits:1,
+    choreography:{circle:'rune',path:'straight',residue:'embers',accent:'#B8A6FF'}});
+}
+
+// 不重放剧情中的资源、任务、时间或熟练度变化。
+export function confirmedSkillDelta(state,story){
+  const delta={};
+  reconcileSkills(delta,state,story,{completedOnly:true});
+  return delta;
 }
 
 export function addSkill(state, name) {
@@ -2584,8 +2647,21 @@ export function applyStateDelta(state, delta, {narrative='',journey=delta,commis
     Object.assign(state.flags, delta.flags);
     changes.push('心境有所变化');
   }
-  for (const npc of delta.npcs || []) {
-    const existed = state.npcs.some((item) => item.name === npc.name);
+  if (delta.npcEpisode) {
+    const subject=episodeCandidate(state);
+    if (subject && writeEpisode(state,subject,delta.npcEpisode)) {
+      changes.push('众生有命「'+subject.name+'」');
+      addLog(state,'world',subject.destiny.episode.text);
+    }
+  }
+  for (const raw of delta.npcs || []) {
+    const npc={...raw};
+    const existed = state.npcs.find((item) => item.name === npc.name);
+    if (existed) {
+      if (existed.realm && !/^(未知|不详|不明|境界不详)$/.test(existed.realm)) delete npc.realm;
+      if (Number.isFinite(existed.age)) delete npc.age;
+      if (Object.keys(npc).length===1) continue;
+    }
     if (upsertNpc(state, npc)) changes.push(existed ? `人物近况「${npc.name}」` : `结识「${npc.name}」`);
   }
   for (const raw of delta.beasts || []) {

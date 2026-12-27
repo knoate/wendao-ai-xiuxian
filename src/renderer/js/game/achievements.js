@@ -1,3 +1,4 @@
+import {expand,collection,milestones} from './marks.js';
 import { REALMS, realmTitle } from './stats.js';
 
 function completedQuests(state) {
@@ -140,6 +141,7 @@ export const ACHIEVEMENTS = [
   }
 ];
 
+expand(ACHIEVEMENTS);
 export const ACHIEVEMENT_MAP = Object.fromEntries(ACHIEVEMENTS.map((item) => [item.id, item]));
 
 /**
@@ -185,9 +187,10 @@ export function evaluateAchievements(state) {
   if (!state || typeof state !== 'object') return [];
   if (!Array.isArray(state.achievements)) state.achievements = [];
   const unlocked = new Set(state.achievements.map((item) => item?.id).filter(Boolean));
+  const past=collection(state);
   const newly = [];
   for (const item of ACHIEVEMENTS) {
-    if (unlocked.has(item.id)) continue;
+    if (unlocked.has(item.id) || past.has(item.id)) continue;
     let passed = false;
     try {
       passed = Boolean(item.check(state));
@@ -195,11 +198,12 @@ export function evaluateAchievements(state) {
       passed = false;
     }
     if (!passed) continue;
+    if(state.daoQuiet) (state.daoSkipped??=[]).push(item.id);
     const record = {
       id: item.id,
       name: item.name,
       desc: item.desc,
-      points: item.points,
+      points: state.daoQuiet ? 0 : item.points,
       turn: Math.max(0, Number(state.turn) || 0),
       at: new Date().toISOString()
     };
@@ -207,6 +211,13 @@ export function evaluateAchievements(state) {
     unlocked.add(item.id);
     newly.push(record);
   }
+  const size=collection(state).size;
+  if(state.daoQuiet){
+    for(const [n] of milestones){
+      if(past.size<n && size>=n) (state.daoSkipped??=[]).push('m'+n);
+    }
+  }
+  if(size>=80 && !state.daoSkipped?.includes('m80')) state.player.daoFate=true;
   return newly;
 }
 

@@ -1,3 +1,14 @@
+import { liteEffects } from './ui/battle-quality.js';
+import { settleDao,gifts } from './game/dao.js';
+import { play as daoSound } from './sfx.js';
+import { count as tally, equip } from './game/marks.js';
+import { inheritLife } from './game/lives.js';
+import { openLives } from './ui/lives.js';
+import { gates } from './game/tribulation.js';
+import { intervene } from './game/tempest.js';
+import { tempestPanel } from './ui/tempest.js';
+import { answer } from './game/causality.js';
+import { ledger } from './ui/causality.js';
 import { exploreSite, settleSiteHunt } from './game/exploration.js';
 import { ambush, settleHunt } from './game/relic-history.js';
 import { choiceLimit, cleanChoices, lengthRange } from './game/narration.js';
@@ -8,7 +19,7 @@ import { extractSpeakerNames } from './util/dialogue.js';
 import { getApi } from './core/api.js';
 import { getState, setState, newGame as startGameState } from './core/state.js';
 import {
-  saveNow,
+  saveNow as persistSave,
   getActiveSaveId,
   setActiveSaveId,
   getActivePresetId,
@@ -106,12 +117,13 @@ import {
 import {
   LEGACY_BOONS,
   endingOf,
-  evaluateAchievements,
+  ACHIEVEMENT_MAP,
   legacyAward
 } from './game/achievements.js';
 import { ensureSectBoard, exchangeSectItem, acceptSectMission } from './game/sect.js';
 import { createDungeon } from './game/dungeon.js';
 import { weatherOf } from './game/weather.js';
+import { worldNewsPrompt, writeWorldNews } from './game/world-news.js';
 import { advanceWorldPulse } from './game/world-pulse.js';
 import {
   gatherAtNode,
@@ -128,7 +140,7 @@ import {
 } from './game/map.js';
 import { startSceneFromWorldStart } from './game/worldstart.js';
 import {
-  applyStateDelta,
+  applyStateDelta, confirmedSkillDelta,
   addLog,
   addTimeline,
   advanceHours,
@@ -212,7 +224,8 @@ async function boot() {
       const target = saves.find((save) => save.id === activeId) || saves[0];
       const full = await api.saves.get(target.id);
       if (full) {
-        setState(full);
+        if(full.fromBackup) toast('主存档损坏，已恢复上次完整进度','warn',5000);
+        loadWithSkills(full);
         setActiveSaveId(full.id);
         syncPresetSelection(full);
         renderAll();
@@ -241,9 +254,10 @@ function bindEvents() {
     const anchor = [...story.children].find(node => node.getBoundingClientRect().bottom > top);
     const offset = anchor?.getBoundingClientRect().top;
     const active = $('.workspace').classList.toggle('reading-only');
+    document.body.classList.toggle('story-focus',active);
     readingToggle.setAttribute('aria-pressed', String(active));
     readingToggle.textContent = active ? '退出静读' : '静读';
-    readingToggle.title = active ? '展开两侧面板' : '收起两侧面板';
+    readingToggle.title = active ? '退出静读' : '静读正文';
     if (atEnd) story.scrollTop = story.scrollHeight;
     else if (anchor) story.scrollTop += anchor.getBoundingClientRect().top - offset;
   });
@@ -406,7 +420,7 @@ function applyReadingSettings(reading = {}) {
     body.classList.add(`bg-${reading.background}`);
   }
   body.classList.toggle('reduce-motion', Boolean(reading.reduceMotion));
-  body.classList.toggle('fx-lite', localStorage.getItem('wendao:fx-lite') === '1');
+  body.classList.toggle('fx-lite', liteEffects());
 }
 
 function switchRightTab(tab) {
@@ -441,17 +455,28 @@ function chooseVisibleOption(index) {
   return true;
 }
 
+function loadWithSkills(full){
+  const known=new Set(full.player?.skills||[]);
+  const migrate=!full.flags?.storySkills76;
+  setState(full);
+  const added=full.player.skills.filter(name=>!known.has(name));
+  if(added.length) toast('旧档补录技能：'+added.join('、'),'success',5500);
+  if(awardDao(full)||migrate) persistSave(full).catch(e=>toast('补录存档失败：'+e.message,'error'));
+}
+
 function openSavesDialog() {
   openSaves({
     currentState: getState(),
     onLoad: async (full) => {
       clearTurnStack(full.id);
-      setState(full);
+      loadWithSkills(full);
       setActiveSaveId(full.id);
       syncPresetSelection(full);
       renderAll();
       renderNarrativeFromState();
-      toast('存档已读取', 'success');
+      if(full.fromBackup) toast('主存档损坏，已恢复上次完整进度','warn',5000);
+      else toast('存档已读取', 'success');
+      void maybeTriggerEnding(full);
     },
     onChanged: () => renderAll()
   });
@@ -524,7 +549,7 @@ function forgetMemoryEntry(key, id) {
   toast('已从忆海中抹去', 'success');
 }
 
-async function openNewGameDialog() {
+async function openNewGameDialog(rebirth) {
   const state = getState();
   if (state && state.history?.length) {
     const ok = await confirmDialog({
@@ -540,10 +565,10 @@ async function openNewGameDialog() {
   } catch {
     /* 无传承数据时按零处理 */
   }
-  openNewGame({ legacy, onStart: startNewGame });
+  openNewGame({ legacy, quiet:!!rebirth?.previous?.daoQuiet, onStart: config=>startNewGame(config,rebirth?.previous===state && state?.ending ? rebirth : null) });
 }
 
-async function startNewGame(config) {
+async function startNewGame(config,rebirth) {
   let legacyBoonId = '';
   if (config.legacyBoonId) {
     const boon = LEGACY_BOONS.find((item) => item.id === config.legacyBoonId);
@@ -553,7 +578,7 @@ async function startNewGame(config) {
         if (spent?.ok) legacyBoonId = boon.id;
         else toast('传承点不足，未能带入遗泽。', 'warn', 4000);
       } catch {
-        /* 传承存储不可用时忽略 */
+        toast('传承点扣除未确认，本局未带入遗泽。','warn',5000);
       }
     }
   }
@@ -571,8 +596,11 @@ async function startNewGame(config) {
     presetId: resolvePresetId(presets, getActivePresetId())
   });
   syncPresetSelection(state);
+  const echo=rebirth && inheritLife(rebirth.previous,state,rebirth.seal);
+  if(echo) state.lineage.echo=echo;
+  state.daoQuiet=!!config.daoQuiet;
   const opening=localOpening(state);
-  pushHistory(state,'assistant',opening.text);
+  pushHistory(state,'assistant',echo ? echo+'\n\n'+opening.text : opening.text);
   const first=state.history.at(-1);
   first.choices=opening.choices;
   state.opening.source='local';
@@ -611,7 +639,7 @@ async function personalizeOpening(state,first){
     if(!valid()) return;
     const draft=response?.ok && parseOpening(response.text);
     if(!draft) return toast('序章推演未完成，已保留本地开场。','warn');
-    Object.assign(first,{content:draft.text,choices:draft.choices});
+    Object.assign(first,{content:[state.lineage?.echo,draft.text].filter(Boolean).join('\n\n'),choices:draft.choices});
     const starter=state.quests.find(q=>q.id===state.trackedQuestId);
     if(starter && starter.status==='active'){
       if(draft.title) starter.title=draft.title;
@@ -1026,6 +1054,16 @@ async function runEvolutionStages(ctx, tracker) {
     events.push(...applied.events);
     changes.push(...applied.changes);
   }
+  // 角色路未返回有效结果时，仍以已落版正文中的明确习得为准。
+  if(!results[EVOLUTION_STAGES.findIndex(stage=>stage.key==='character')]){
+    const fallback=confirmedSkillDelta(ctx.state,ctx.narrative);
+    if(Object.keys(fallback).length){
+      const applied=applyStateDelta(ctx.state,fallback,{narrative:ctx.narrative});
+      Object.assign(ctx.delta,fallback);
+      changes.push(...applied.changes);
+      events.push(...applied.events);
+    }
+  }
   const quests=ctx.commissionBatch;
   delete ctx.commissionBatch;
   if(quests.length){
@@ -1043,7 +1081,7 @@ function settleStoryTime({ state, since, narrative, delta, encounter }) {
   }
   if (state.flags?.dead || state.flags?.ascended) return;
   const reserved = [encounter, ...(encounter?.enemies || []), ...(delta.npcs || [])].map(n => n?.name);
-  for (const pulse of advanceWorldPulse(state, { since, reserved })) {
+  for (const pulse of advanceWorldPulse(state, { since, reserved:reserved.concat(delta.npcEpisode?.name), worldNews:delta.worldNews })) {
     addLog(state, 'world', pulse.text, { pulseKind: pulse.kind, location: pulse.location });
   }
 }
@@ -1221,6 +1259,7 @@ async function sendAction(rawText, { extraInstruction = '' } = {}) {
   if (lastMessage) lastMessage.narrativeMs = narrativeMs;
 
   const realmBefore = realmTitle(state.player);
+  const previousSkills=new Set(state.player.skills);
   const ctx = { state, input: text, narrative: body || '', turn: state.turn, battlePending,
     previousBattle, since: { ...state.time }, delta: parsed.delta, mapReady: !staged, encounter };
   if (!staged) parsed.warnings.push(...reconcileStory(parsed.delta,ctx));
@@ -1319,11 +1358,10 @@ async function sendAction(rawText, { extraInstruction = '' } = {}) {
   busy = false;
   currentReqId = null;
   updateComposerState();
+  awardDao(state);
   renderAll();
-
-  for (const item of evaluateAchievements(state)) {
-    toast(`成就「${item.name}」 +${item.points} 传承点`, 'success', 3600);
-  }
+  const learned=state.player.skills.filter(name=>!previousSkills.has(name));
+  if(learned.length) toast('新习得「'+learned.join('」「')+'」 · 角色 → 技能','success',4200);
   checkSectRankUp(state, sectRankBefore);
 
   try {
@@ -1961,10 +1999,11 @@ function runLocationAction(action) {
   }
 }
 
-function openBagDialog() {
+function openBagDialog(initialMode) {
   const state = getState();
   if (!state) return;
   openBag({
+    initialMode: ['guild','alchemy', 'forge', 'talisman'].includes(initialMode) ? initialMode : 'items',
     state,
     onChanged: () => {
       renderAll();
@@ -2071,7 +2110,7 @@ function depart(state,target,mode) {
   if (!result.ok) return result;
   appendSystem(result.message,'good');
   if (result.event) appendSystem(result.event.text,result.event.encounter?'warn':'info');
-  for (const item of evaluateAchievements(state)) toast('成就「'+item.name+'」 +'+item.points+' 传承点','success',3600);
+  awardDao(state);
   renderAll();
   saveNow(state).catch(error=>toast('存档失败：'+error.message,'error'));
   if (result.event?.encounter) window.setTimeout(()=>{
@@ -2215,8 +2254,11 @@ const pendingStories = new WeakMap();
 function recordBattleOutcome(state, result, battle) {
   if (!state || !result?.narrative || battle.testMode) return;
   if (result.winner === 'player') {
+    tally(state,'win_'+battle.path);
+    if(battle.playerHp===1) tally(state,'narrow');
     state.flags.battlesWon = (Number(state.flags.battlesWon) || 0) + 1;
   }
+  if(battle.formCount) tally(state,'form',battle.formCount);
   const report = battleReport(state, battle, result);
   pushHistory(state, 'assistant', report.conclusion);
   const message = state.history.at(-1);
@@ -2227,9 +2269,7 @@ function recordBattleOutcome(state, result, battle) {
   const bubble = appendBattleCard(message);
   if (!terminal) presentChoices(message.choices);
   const entry = addTimeline(state, { kind: 'battle', title: report.title, text: report.facts });
-  for (const item of evaluateAchievements(state)) {
-    toast(`成就「${item.name}」 +${item.points} 传承点`, 'success', 3600);
-  }
+  awardDao(state);
   touch(state);
   void saveAndTellBattle(state, message, bubble, entry, !terminal);
   void maybeTriggerEnding(state);
@@ -2300,9 +2340,7 @@ function handleSectExchange(entryId) {
   const result = exchangeSectItem(state, entryId);
   toast(result.message, result.ok ? 'success' : 'warn', 3600);
   if (!result.ok) return;
-  for (const item of evaluateAchievements(state)) {
-    toast(`成就「${item.name}」 +${item.points} 传承点`, 'success', 3600);
-  }
+  awardDao(state);
   renderAll();
   saveNow(state).catch((error) => toast(`存档失败：${error.message}`, 'error'));
 }
@@ -2326,21 +2364,31 @@ async function maybeTriggerEnding(state) {
 
   endingPending = true;
   try {
-    for (const item of evaluateAchievements(state)) {
-      toast(`成就「${item.name}」 +${item.points} 传承点`, 'success', 3600);
-    }
+    awardDao(state);
     const award = legacyAward(state);
-    let total = award.points;
+    // 先保存终局事实，异常退出后读档可安全重试。
+    let total;
+    try {
+      await saveNow(state);
+      if(getState()!==state) return false;
+    } catch(error){
+      toast('结局尚未保存，请重试：'+error.message,'error');
+      return false;
+    }
     try {
       const result = await getApi().legacy.award({
+        runId: state.id,
         points: award.points,
         realm: state.player?.realm || 0,
         unlocked: (state.achievements || []).map((item) => item.id)
       });
-      if (result?.ok) total = result.points;
-    } catch {
-      /* 传承存储失败不影响结局展示 */
+      if (!result?.ok) throw new Error('传承记录未写入');
+      total=result.points;
+    } catch(error) {
+      toast('传承尚未结算，可在世界 · 道途重试：'+error.message,'error',5000);
+      return false;
     }
+    if(getState()!==state) return false;
     state.ending = {
       type: ending.type,
       title: ending.title,
@@ -2358,7 +2406,7 @@ async function maybeTriggerEnding(state) {
       toast(`存档失败：${error.message}`, 'error');
     }
     renderAll();
-    openEnding({ state, onRestart: openNewGameDialog });
+    if(getState()===state) openEnding({ state, onRestart: openNewGameDialog });
     return true;
   } finally {
     endingPending = false;
@@ -2401,11 +2449,19 @@ function openSkillBookDialog(initialFilter = 'all') {
 function openBreakthroughDialog() {
   const state = getState();
   if (!state) return;
-  if (!isReadyToBreakthrough(state.player)) {
-    toast('修为未至圆满，尚不能冲击瓶颈', 'warn');
-    return;
-  }
-
+  const ready = isReadyToBreakthrough(state.player);
+  const choices = [0,0,0];
+  const summary = el('div',{class:'trial-summary','aria-live':'polite'});
+  const trialBox = el('div',{class:'trial-box'});
+  const rows = gates.map(([name,...options],i)=>{
+    const hint = el('small',{class:'muted'});
+    const buttons = options.map(([title],j)=>el('button',{class:'ghost',onclick:()=>{
+      choices[i]=j;
+      updateInfo();
+    }},title));
+    trialBox.append(el('div',{},el('strong',{},name),...buttons),hint);
+    return {buttons,hint,options};
+  });
   let useElixir = false;
   const infoBox = el('div', { class: 'breakdown' });
   const elixirBox = el('input', { type: 'checkbox' });
@@ -2414,7 +2470,14 @@ function openBreakthroughDialog() {
     best ? '服用' + best.name + '（成功率 +' + best.bonus + '%）' : '无破境丹');
 
   const updateInfo = () => {
-    const info = breakthroughInfo(state, { useElixir });
+    const info = breakthroughInfo(state, { useElixir, choices });
+    rows.forEach(({buttons,hint,options},i)=>{
+      buttons.forEach((btn,j)=>btn.setAttribute('aria-pressed',String(choices[i]===j)));
+      hint.textContent=options[choices[i]][1];
+    });
+    const t=info.trial;
+    summary.textContent=`破境 ${info.chance}% · ${t.blocked || ((t.spirit?'耗灵 '+t.spirit+' · ':'')+'败则气血减半，折寿至多 '+t.years+' 年，留 '+t.keep+'% 修为，心魔 +'+t.demon)}`;
+    footer.querySelector('.primary').disabled=!ready || Boolean(t.blocked);
     clear(infoBox);
     infoBox.append(
       ...[
@@ -2427,6 +2490,8 @@ function openBreakthroughDialog() {
         info.formation ? breakdownRow('阵法加成', `+${info.formation}%`) : null,
         info.cave ? breakdownRow('洞府加成', `+${info.cave}%`) : null,
         breakdownRow('丹药加成', `+${info.elixir}%`),
+        info.dao ? breakdownRow('道途加成','+'+info.dao+'%') : null,
+        breakdownRow('三劫取舍', info.trial.bonus+'%'),
         breakdownRow('合计成功率', `${info.chance}%`, true)
       ].filter(Boolean)
     );
@@ -2437,14 +2502,13 @@ function openBreakthroughDialog() {
     useElixir = elixirBox.checked;
     updateInfo();
   });
-  updateInfo();
 
   const body = el(
     'div',
     { class: 'form' },
-    el('p', { class: 'muted' }, `当前境界：${realmTitle(state.player)}。失败将折损寿元与修为，并滋生心魔。`),
-    infoBox,
-    elixirLabel
+    el('p', { class: 'muted' }, `当前境界：${realmTitle(state.player)}。${ready?"三劫各择一法。":"修为未满，仅供预演，不消耗资源。"}`),
+    trialBox, elixirLabel, summary,
+    el('details',{},el('summary',{},'查看成功率明细'),infoBox)
   );
 
   const footer = el(
@@ -2456,7 +2520,7 @@ function openBreakthroughDialog() {
       {
         class: 'primary',
         onclick: async () => {
-          const result = attemptBreakthrough(state, { useElixir });
+          const result = attemptBreakthrough(state, { useElixir, choices });
           if (!result.ok) {
             toast(result.message, 'warn');
             return;
@@ -2470,9 +2534,7 @@ function openBreakthroughDialog() {
             appendSystem(message, result.success ? 'good' : 'error');
           }
           touch(state);
-          for (const item of evaluateAchievements(state)) {
-            toast(`成就「${item.name}」 +${item.points} 传承点`, 'success', 3600);
-          }
+          awardDao(state);
           renderAll();
           try {
             await saveNow(state);
@@ -2486,7 +2548,8 @@ function openBreakthroughDialog() {
     )
   );
 
-  openModal({ title: '冲击瓶颈', body, footer, width: '560px' });
+  updateInfo();
+  openModal({ title: '逆天问道 · 三劫破境', body, footer, width: '560px' });
 }
 function breakdownRow(label, value, highlight = false) {
   return el(
@@ -2549,6 +2612,9 @@ async function handleQuest(state,q,action,modal=false){
 function renderQuestTrack(state){
   const bar=$('#quest-track');
   const q=state && tracked(state);
+  const waiting=state?.threads?.some(r=>r.status==='ready');
+  $('#right-tabs [data-tab="world"]').classList.toggle('karma-ready',Boolean(waiting));
+  document.querySelector('#mobile-nav [data-view="world"]')?.classList.toggle('karma-ready',Boolean(waiting));
   bar.hidden=!state;
   if(!state) return;
   bar.textContent=q?'◆ '+q.title+' · '+nextGoal(q)+(q.deadline?' · 余'+(q.deadline-questDay(state))+'日':'')
@@ -2559,8 +2625,130 @@ function renderQuestTrack(state){
   if(notices.length) toast(notices.join(' · '),'info',4800);
 }
 
+function openTempest(state) {
+  if (getState()!==state || busy) return toast('请等待回合结束','warn');
+  const round=state.tempest.round;
+  const body=tempestPanel(state,async action=>{
+    if (getState()!==state || busy) return;
+    const ok=await confirmDialog({
+      title:action.label, message:action.hint+'。'+(action.cost?'花费 '+action.cost+' 灵石。':'')+
+        (['aid','0','1'].includes(action.id)?'本轮定下立场后不能改选。':''),
+      okText:'确定',cancelText:'返回'
+    });
+    if (getState()!==state || busy) return;
+    if (!ok) return openTempest(state);
+    const result=intervene(state,round,action.id);
+    if (result.ok) {
+      addLog(state,'world',result.message);
+      touch(state);
+      renderAll();
+      saveNow(state).catch(error=>toast('存档失败：'+error.message,'error'));
+    }
+    openTempest(state);
+    toast(result.message,result.ok?'success':'warn');
+  });
+  openModal({title:'天地风云',body,width:'620px'});
+}
+
+function openLedger(state) {
+  if (!state || getState()!==state || busy) return toast('请等待回合结束','warn');
+  const body=ledger(state,async (id,index,description)=>{
+    if (getState()!==state || busy) return toast('请等待回合结束','warn');
+    const confirmed=await confirmDialog({
+      title:'落笔无悔', message:description+'。回信后不能改选。', okText:'确认回信', cancelText:'再想想'
+    });
+    if (getState()!==state || busy) return;
+    if (!confirmed) return openLedger(state);
+    const result=answer(state,id,index);
+    if (!result.ok) return toast(result.message,'warn');
+    addLog(state,'world',result.message);
+    touch(state);
+    renderAll();
+    openLedger(state);
+    toast(result.message,'success');
+    saveNow(state).catch(error=>toast('存档失败：'+error.message,'error'));
+  });
+  openModal({title:'因果簿',body,width:'600px'});
+}
+
+async function saveNow(state){
+  if(state && !state.ending && !busy) {
+    const changed=awardDao(state);
+    if(changed && state===getState()) renderAll();
+  }
+  return persistSave(state);
+}
+
+function awardDao(state){
+  const items=settleDao(state);
+  if(!items.length) return false;
+  const best=items.sort((a,b)=>b.points-a.points)[0];
+  const grade=ACHIEVEMENT_MAP[best.id].grade;
+  if(state.daoQuiet){
+    toast('已记录「'+best.name+'」'+(items.length>1?' 等 '+items.length+' 项':'')+' · 不领奖励','info',3200);
+    return true;
+  }
+  const text='「'+best.name+'」 · '+gifts[grade][0]+(items.length>1?' 等 '+items.length+' 项成就':' · 成就点 +'+best.points);
+  if(grade>=3){
+    daoSound('victory');
+    const flash=el('div',{class:'dao-flash',role:'status'},text);
+    document.body.append(flash);
+    setTimeout(()=>flash.remove(),3200);
+  }else toast(text,'success',3200);
+  return true;
+}
+
+const newsPending = new WeakSet();
+async function requestWorldNews(state) {
+  const turn=state.turn;
+  const unavailable=()=>busy || getState()!==state || state.turn!==turn || state.battle?.active ||
+    state.flags?.dead || state.flags?.ascended || state.worldPulse.some(e=>e.ai && e.turn===turn);
+  if (newsPending.has(state) || unavailable()) return toast('请在空闲回合推演','warn');
+  newsPending.add(state);
+  try {
+    const story=state.history.filter(m=>m.role==='assistant').at(-1)?.content || '';
+    const result=await getApi().llm.chat(uid('news'),[
+      {role:'system',content:'只返回含 worldNews 的 JSON 对象。'+worldNewsPrompt(state)},
+      {role:'user',content:'近期正文：'+story.slice(-1200)}
+    ],{route:'summary',temperature:0.6,maxTokens:550});
+    if (unavailable()) return toast('回合已变化，未写入动态','warn');
+    const entry=writeWorldNews(state,parseEvolutionDelta('map',result.text).delta.worldNews);
+    if (!entry) return toast('暂无可信的新进展','warn');
+    addLog(state,'world',entry.text,{pulseKind:entry.kind,location:entry.location});
+    touch(state);
+    renderAll();
+    await saveNow(state);
+  } catch (error) {
+    toast('世界动态更新失败：'+error.message,'error');
+  } finally {
+    newsPending.delete(state);
+  }
+}
+
 function rightPanelHandlers(state) {
   return {
+    onWorldNews:()=>requestWorldNews(state),
+    onRetryEnding:()=>{if(!busy && getState()===state) void maybeTriggerEnding(state);},
+    onQuiet:quiet=>{
+      if(getState()!==state || busy || state.ending || state.battle?.active){
+        toast('请在回合结束后设置','warn');
+        return false;
+      }
+      state.daoQuiet=quiet;
+      touch(state);
+      renderAll();
+      saveNow(state).catch(e=>toast('存档失败：'+e.message,'error'));
+      return true;
+    },
+    onTitle:key=>{
+      if(busy || getState()!==state || state.ending || state.battle?.active) return toast('当前无法更换称号','warn');
+      if(!equip(state,key)) return;
+      touch(state);
+      renderAll();
+      saveNow(state).catch(e=>toast(e.message,'error'));
+    },
+    onLedger:()=>openLedger(state),
+    onTempest:()=>openTempest(state),
     onLead:lead=>pursueLead(state,lead),
     onSaga:offer=>handleQuest(state,offer,'accept'),
     onQuest:(q,action)=>handleQuest(state,q,action),
@@ -2580,7 +2768,9 @@ function rightPanelHandlers(state) {
 function renderAll() {
   const state = getState();
   if (state) ensureSectBoard(state);
+
   renderLeftPanel($('#left-panel'), state, {
+    onLives:()=>openLives(state),
     onBreakthrough: openBreakthroughDialog,
     onBag: openBagDialog,
     onSkills: openSkillBookDialog,
