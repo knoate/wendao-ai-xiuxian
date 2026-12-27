@@ -1,3 +1,4 @@
+import {syncFactions,registerFactions,npcFactionBlock,restoreFactions} from './faction-book.js';
 import {ELEMENT_CHOICES,holds,studyBan,noBond,limitBond,studyRate} from './legend.js';
 import {hasGift,rescue,shopBalance} from './mythic.js';
 import {createSkillManual} from './learning.js';
@@ -1016,6 +1017,7 @@ export function ensureStateDefaults(state) {
   syncQuests(state);
   ensureTempest(state);
   if(state.opening.rules || state.birthWorld) initEnsemble(state,state.birthWorld?.societySeed);
+  restoreFactions(state);
   return state;
 }
 
@@ -1501,6 +1503,7 @@ export function upsertSect(state, raw) {
       text: `${sect.name || '门派'}贡献已达 ${sect.contribution}。`
     });
   }
+  if(state.factionBook) syncFactions(state);
   return { sect, actual, rankChanged, previousRank };
 }
 
@@ -1538,6 +1541,7 @@ export function upsertFaction(state, raw) {
     });
     addLog(state, 'quest', `与${faction.name}声望 ${signed(actual)}，现有 ${faction.reputation}。`);
   }
+  if(state.factionBook) syncFactions(state);
   return { faction, created, delta: actual };
 }
 
@@ -1560,6 +1564,7 @@ export function touch(state) {
   }
   if(hasGift(state,'world_trade')) state.player.stones=shopBalance;
   observeDepartures(state);
+  syncFactions(state);
   syncQuests(state);
   state.updatedAt = new Date().toISOString();
 }
@@ -1778,6 +1783,7 @@ export function advanceTime(state, days, { onRoad = false } = {}) {
   const newsOfPeople = advanceLives(state, totalDays);
   for(const news of newsOfPeople.slice(-3)) storyEvent(state,'npc:'+news.split(/突破至|冲击/)[0],news);
   const roll = addDays(state.time, totalDays);
+  syncFactions(state);
   guildDay(state,events);
   const outcomes=advanceTempest(state,totalDays);
   if (outcomes.length) {
@@ -1845,6 +1851,7 @@ export function advanceTime(state, days, { onRoad = false } = {}) {
     }
   }
   syncQuests(state);
+  syncFactions(state);
   return events;
 }
 
@@ -2100,6 +2107,7 @@ export function upsertNpc(state, npc) {
   const name = String(npc.name).trim().slice(0, 40);
   if (!name) return false;
   const found = state.npcs.find((item) => item.name === name);
+  if(state.factionBook && npcFactionBlock(state,npc,found)) return false;
   if (found) {
     const former=found.relationship;
     for (const key of NPC_FIELDS) {
@@ -2135,6 +2143,7 @@ export function upsertNpc(state, npc) {
     if (found.companion && state.location) found.location = state.location;
     found.updatedAt = new Date().toISOString();
     found.updatedTurn = state.turn;
+    if(state.factionBook) syncFactions(state);
     return true;
   }
   if (state.npcs.length >= 60 || state.ensemble?.archive.some(n=>n.name===name)) return false;
@@ -2177,6 +2186,7 @@ export function upsertNpc(state, npc) {
   limitBond(state.player,next);
   next.companion = false;
   state.npcs.push(next);
+  if(state.factionBook) syncFactions(state);
   return true;
 }
 
@@ -2801,6 +2811,7 @@ export function applyStateDelta(state, delta, {narrative='',journey=delta,commis
       addLog(state,'world',subject.destiny.episode.text);
     }
   }
+  if(narrative||delta.factionProfiles||delta.npcs||delta.factions) registerFactions(state,narrative,delta);
   for (const raw of delta.npcs || []) {
     const npc={...raw};
     const existed = state.npcs.find((item) => item.name === npc.name);
@@ -2809,6 +2820,8 @@ export function applyStateDelta(state, delta, {narrative='',journey=delta,commis
       if (Number.isFinite(existed.age)) delete npc.age;
       if (Object.keys(npc).length===1) continue;
     }
+    const blocked=npcFactionBlock(state,npc,existed);
+    if(blocked){events.push(blocked);continue;}
     if (upsertNpc(state, npc)) changes.push(existed ? `人物近况「${npc.name}」` : `结识「${npc.name}」`);
   }
   for (const raw of delta.beasts || []) {
@@ -2934,5 +2947,6 @@ export function applyStateDelta(state, delta, {narrative='',journey=delta,commis
   }
 
   syncQuests(state);
+  syncFactions(state);
   return { changes, events };
 }

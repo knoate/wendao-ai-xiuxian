@@ -1,3 +1,4 @@
+import {factionContext} from './faction-book.js';
 import {legendaryContext} from './legend.js';
 import {stoneText,mythicContext} from './mythic.js';
 import {ensembleContext,societyRules} from './ensemble.js';
@@ -129,7 +130,7 @@ export function localOpening(s){
 import {pastLifeContext} from './memory.js';
 export function openingMessages(s){
   return [{role:'system',content:societyRules+'为仙侠文字游戏写一个第二人称中文开场，约250至450字。依据给定人物、出生地、前半生和已知羁绊，以具体动作引出起始任务。若有众生近况，可借街谈或见闻让一位修士带着自己的目的经过，不必与玩家结缘。境界和身份必须准确，不预设玩家行动、战果、物品增减或未有的亲缘。未在场的故人只能回忆。停在选择前。若有引子，沿用其具体线索、人物与地点，以首要行动作为第一个选项，沿用任务名。否则给既定任务起一个独特的短标题和一句缘由，禁止更改实际目标和奖励。仅输出 JSON {"title":"任务名","hook":"任务缘由","text":"正文","choices":["具体行动","具体行动","具体行动"]}。不要输出状态块。'},
-    {role:'user',content:JSON.stringify({...openingFacts(s),传说:legendaryContext(s),神迹:mythicContext(s),众生:ensembleContext(s),前尘:pastLifeContext(s)||undefined})}];
+    {role:'user',content:JSON.stringify({...openingFacts(s),势力志:factionContext(s),传说:legendaryContext(s),神迹:mythicContext(s),众生:ensembleContext(s),前尘:pastLifeContext(s)||undefined})}];
 }
 export function parseOpening(raw){
   try{

@@ -1,3 +1,4 @@
+import {recordFactionContest} from './faction-book.js';
 import { familyLetter, storyEvent } from './story-events.js';
 import { familyOutcome } from './birth-world.js';
 import { count } from './marks.js';
@@ -158,6 +159,7 @@ function settle(s,w,r,day) {
     return name+signed(rank.power-before);
   });
   const outcome=r.sides[win]+tale.prize+'。';
+  recordFactionContest(s,r.sides,win,outcome,dateOf(day));
   let reward='你未介入。';
   if (r.choice==='aid') {
     const before=s.player.reputation || 0;

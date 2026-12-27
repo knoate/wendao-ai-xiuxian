@@ -1226,3 +1226,32 @@
 .miracle-controls :is(select,button) { min-width:0; max-width:100%; width:100%; min-height:36px; }
 .miracle-controls select { padding:6px; color:inherit; background:var(--panel,#202b29); border:1px solid #ad955d69; border-radius:6px; }
 @media(max-width:680px){.miracle-controls :is(select,button){min-height:42px}}
+
+/* 势力志 */
+.faction-register { display:grid; grid-template-columns:minmax(168px,1fr) minmax(0,2.7fr); gap:18px; line-height:1.65; }
+.faction-register aside { min-width:0; position:sticky; top:0; align-self:start; display:grid; gap:9px; }
+.faction-register .input { min-width:0; width:100%; }
+.register-list { display:grid; gap:5px; max-height:55vh; overflow:auto; }
+.register-list button { display:grid; gap:2px; padding:10px; text-align:left; color:var(--text); background:var(--panel); border:1px solid var(--border); border-radius:6px; }
+.register-list [aria-pressed="true"] { border-color:var(--gold); color:var(--gold-strong); background:var(--panel-3); }
+.faction-register .register-picker { display:none; }
+.faction-register small { color:var(--muted); font-size:12px; }
+.register-page { overflow-wrap:anywhere; }
+.register-page header { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px; padding:16px; background:linear-gradient(115deg,#253c34,var(--panel)); border:1px solid var(--jade-dim); border-radius:8px; color:var(--jade); }
+.register-page h3 { color:var(--text-strong); letter-spacing:.12em; font-size:24px; margin:0; }
+.register-page header small { color:#bdcfc4; }
+.register-page section { padding:12px 0; border-bottom:1px solid var(--border); }
+.register-page h4 { color:var(--gold-strong); font-size:15px; margin:0 0 6px; }
+.register-page p, .register-page ul { margin:5px 0; }
+.register-page ul { padding-left:1.3em; }
+.register-ranks { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(127px,100%),1fr)); gap:6px; margin-bottom:6px; }
+.register-ranks div { display:grid; border:1px solid var(--border-2); border-radius:6px; padding:8px; }
+.register-ranks .highest { color:var(--gold-strong); background:var(--panel-3); border-color:var(--gold-dim); }
+.register-people { display:flex; gap:6px; flex-wrap:wrap; align-items:center; }
+.register-people span, .register-people button { padding:6px 8px; background:var(--panel-2); border-radius:5px; font-size:13px; white-space:normal; }
+@media(max-width:680px){
+  .faction-register { grid-template-columns:minmax(0,1fr); gap:10px; }
+  .faction-register aside { position:static; }
+  .register-list { display:none; }
+  .faction-register .register-picker:not([hidden]) { display:block; }
+}

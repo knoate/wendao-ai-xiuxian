@@ -1,3 +1,4 @@
+import {factionConflict} from './faction-book.js';
 import { uid } from '../util/id.js';
 import { tempestContext } from './tempest.js';
 
@@ -39,7 +40,7 @@ export function fingerprint(entry) {
 
 export function writeWorldNews(s,raw) {
   const news=readWorldNews(raw);
-  if (!news || !places(s).includes(news.location)) return null;
+  if (!news || !places(s).includes(news.location) || factionConflict(s,news.text)) return null;
   const list=s.worldPulse ||= [];
   if (list.some(e=>e.ai && e.turn===s.turn) ||
       list.slice(-12).some(e=>fingerprint(e)===fingerprint(news) || e.title===news.title)) return null;

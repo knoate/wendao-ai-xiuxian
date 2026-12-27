@@ -1,3 +1,5 @@
+import {openFactionBook} from './ui/faction-book.js';
+import {syncFactions,factionConflict,registerFactions,factionContext,profileRule,factionEvidence} from './game/faction-book.js';
 import {invokeLegend} from './game/legend-actions.js';
 import {configuredFor} from '../../shared/model-routes.js';
 import {planStoryAction,performStoryAction,actionMessages,actionProse,localActionProse,ruleChoices} from './game/story-actions.js';
@@ -605,6 +607,7 @@ async function startNewGame(config,rebirth) {
   if(echo) state.lineage.echo=echo;
   state.daoQuiet=!!config.daoQuiet;
   const opening=localOpening(state);
+  registerFactions(state,opening.text);
   pushHistory(state,'assistant',echo ? echo+'\n\n'+opening.text : opening.text);
   const first=state.history.at(-1);
   first.choices=opening.choices;
@@ -643,7 +646,7 @@ async function personalizeOpening(state,first){
     ]);
     if(!valid()) return;
     const draft=response?.ok && parseOpening(response.text);
-    if(!draft) return toast('序章推演未完成，已保留本地开场。','warn');
+    if(!draft||factionConflict(state,draft.text)) return toast('序章推演未完成，已保留本地开场。','warn');
     const starter=state.quests.find(q=>q.id===state.opening.firstQuestId);
     const choices=starter?.arc?[...new Set([first.choices[0],...draft.choices])].slice(0,3):draft.choices;
     Object.assign(first,{content:[state.lineage?.echo,draft.text].filter(Boolean).join('\n\n'),choices});
@@ -651,6 +654,7 @@ async function personalizeOpening(state,first){
       if(draft.title) starter.title=draft.title;
       if(draft.hook) starter.desc=draft.hook+' '+starter.desc;
     }
+    registerFactions(state,draft.text);
     state.opening.source='ai';
     touch(state);
     renderAll();
@@ -871,6 +875,8 @@ async function regenerateLastTurn() {
       const reply=await getApi().llm.chat(currentReqId,messages,{route:'action',temperature:0.7,maxTokens:450});
       const prose=reply?.ok && !reply.aborted && actionProse(reply.text);
       if(!prose || current!==getState() || current.history.at(-1)!==last) return;
+      if(factionConflict(current,prose)) return toast('重写与势力志冲突，已保留原文','warn');
+      registerFactions(current,prose);
       last.content=prose;
       renderNarrativeFromState();
       await persistSave(current);
@@ -1157,6 +1163,8 @@ async function playRuleAction(state,text,planned){
       for(const pulse of advanceWorldPulse(draft,{since})) addLog(draft,'world',pulse.text);
     }
     pushHistory(draft,'user',text);
+    if(prose&&factionConflict(draft,prose)) prose='';
+    if(prose) registerFactions(draft,prose);
     pushHistory(draft,'assistant',prose||localActionProse(draft,plan.kind,result));
     const last=draft.history.at(-1);
     last.actionFacts=result.facts;
@@ -1275,7 +1283,20 @@ async function sendAction(rawText, { extraInstruction = '' } = {}) {
       result = { ok: false, error: error.message };
     }
     if (result.aborted) break;
-    if (result.ok && String(result.text || '').trim()) break;
+    if (result.ok && String(result.text || '').trim()){
+      const prose=extractChoices(splitResponse(result.text).narrative||'').body||'';
+      const issue=factionConflict(state,prose);
+      if(!issue) break;
+      if(attempt===1){
+        messages.push({role:'system',content:'本轮草稿与势力志冲突，请按原格式重新生成。'+issue});
+        runTracker?.note('narrative','名册冲突，正在重写正文');
+        streamText='';
+        updateStream('（正在按势力志校正正文……）');
+        continue;
+      }
+      result={ok:false,error:'正文与势力志冲突，未结算。'+issue};
+      break;
+    }
     const waitSeconds = rateLimitDelay(result.error);
     if (!waitSeconds || attempt === 3) break;
     runTracker?.note('narrative', `限流，${waitSeconds} 秒后自动重试（第 ${attempt + 1} 次）`);
@@ -2405,6 +2426,9 @@ async function saveAndTellBattle(state, message, bubble, entry, playable) {
     const messages = storyMessages(state, report, settings.gen?.choicePrompt, prefs);
     const story = await requestBattleStory(getApi().llm, request, messages, report, 25000, prefs);
     if (!story || !current()) return;
+    const prose=story.scene+'。'+story.aftermath;
+    if(factionConflict(state,prose)) return;
+    registerFactions(state,prose);
 
     const reader = $('#narrative');
     const atEnd = reader.scrollHeight - reader.scrollTop - reader.clientHeight < 100;
@@ -2807,6 +2831,35 @@ function awardDao(state){
   return true;
 }
 
+const factionPending=new WeakSet();
+async function inferFaction(state,row){
+  const turn=state.turn;
+  const stamp=state.updatedAt;
+  const stale=()=>busy||rewinding||getState()!==state||state.turn!==turn||state.updatedAt!==stamp||
+    state.battle?.active||state.ending||row.source!=='local'||!state.factionBook.includes(row);
+  if(stale()||factionPending.has(state)) return toast('请在空闲回合推演势力','warn');
+  factionPending.add(state);
+  try{
+    const recent=state.history.filter(m=>m.role==='assistant'&&m.content?.includes(row.name)).slice(-2);
+    const result=await getApi().llm.chat(uid('faction'),[
+      {role:'system',content:'只返回含 factionProfiles 的 JSON 对象，仅推演指定势力。'+profileRule+'\n'+factionContext(state,row.name,true)},
+      {role:'user',content:JSON.stringify({指定势力:row.name,地图依据:factionEvidence(state,row),近期正文:recent.map(m=>m.content.slice(-650))})}
+    ],{route:'character',temperature:0.25,maxTokens:550});
+    if(stale()) return toast('回合已变化，未改动势力志','warn');
+    if(!result?.ok) return toast('推演未完成，保留已有名册','warn');
+    const profiles=parseEvolutionDelta('character',result.text).delta.factionProfiles;
+    const profile=profiles?.find(f=>f.name===row.name);
+    if(!profile) return toast('未得到该势力的有效编制，保留已有名册','warn');
+    registerFactions(state,row.name,{factionProfiles:[profile]});
+    touch(state);
+    renderAll();
+    await saveNow(state);
+    toast(row.name+'已收入势力志');
+  }catch(error){
+    toast('势力志更新失败：'+error.message,'error');
+  }finally{factionPending.delete(state);}
+}
+
 const newsPending = new WeakSet();
 async function requestWorldNews(state) {
   const turn=state.turn;
@@ -2817,7 +2870,7 @@ async function requestWorldNews(state) {
   try {
     const story=state.history.filter(m=>m.role==='assistant').at(-1)?.content || '';
     const result=await getApi().llm.chat(uid('news'),[
-      {role:'system',content:'只返回含 worldNews 的 JSON 对象。'+worldNewsPrompt(state)},
+      {role:'system',content:'只返回含 worldNews 的 JSON 对象。'+worldNewsPrompt(state)+'\n'+factionContext(state,story)},
       {role:'user',content:'近期正文：'+story.slice(-1200)}
     ],{route:'news',temperature:0.6,maxTokens:550});
     if (unavailable()) return toast('回合已变化，未写入动态','warn');
@@ -2897,6 +2950,10 @@ function rightPanelHandlers(state) {
     onLead:lead=>pursueLead(state,lead),
     onSaga:offer=>handleQuest(state,offer,'accept'),
     onQuest:(q,action)=>handleQuest(state,q,action),
+    onFactions:initial=>{
+      syncFactions(state);
+      openFactionBook(state,{initial,onNpc:openNpcDetailDialog,onMap:openMapDialog,onInfer:r=>inferFaction(state,r)});
+    },
     onOpenMap: openMapDialog,
     onOpenWorldMap: () => showAtlas(state),
     onOpenNpc: openNpcDetailDialog,

@@ -1,3 +1,4 @@
+import {factionContext} from './faction-book.js';
 import { plant } from './causality.js';
 import { choiceLimit, choiceRules, cleanChoices, voiceRules, narrativePrefs } from './narration.js';
 import { addMemory } from './memory.js';
@@ -118,6 +119,7 @@ export function storyMessages(state, report, prompt = '', narration) {
   const prefs = narrativePrefs(narration);
   const enabled = choiceLimit(prefs) > 0;
   const facts = {
+    势力志:factionContext(state,String(report.foes)),
     主角: state.name, 地点: report.location, 对手: report.foes, 回合: report.rounds,
     流派: report.path, 协战: report.companion, 交手经过: report.moments, 主角施术实录: report.spells || [],
     结局: report.outcome, 已结算: report.facts, 人物关系: report.relation,

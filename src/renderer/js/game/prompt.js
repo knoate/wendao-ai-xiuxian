@@ -1,3 +1,4 @@
+import {profileRule,factionContext} from './faction-book.js';
 import {legendaryContext} from './legend.js';
 import {mythicContext,stoneText} from './mythic.js';
 import {ensembleContext,societyRules} from './ensemble.js';
@@ -433,6 +434,7 @@ export function buildSnapshot(state,focus='') {
     legendaryContext(state),
     mythicContext(state),
     ensembleContext(state,focus),
+    factionContext(state,focus),
     state.lifePath?.choices?.length
       ? `前半生：${state.lifePath.choices
           .map((choice) => `${choice.age}岁${choice.title}（${choice.desc}）`)
@@ -587,7 +589,7 @@ export function buildMessages({
     narrativeOnly
       ? '【战斗协议】不可避免的交手或玩家明确开战时，写明敌方原名，停在出手前，末尾独占一行写 [[交手]]。禁止预写交锋、结果、奖励或选项。口角、威慑、点到为止或历练寻敌不触发。'
       : BATTLE_RULES,
-    ...(narrativeOnly ? [] : [QUEST_RULES, `【可用物品 id】${availableItemIdList(state)}`]),
+    ...(narrativeOnly ? [] : [QUEST_RULES,profileRule, `【可用物品 id】${availableItemIdList(state)}`]),
     `【功法】${
       arts
         .map((name) => {

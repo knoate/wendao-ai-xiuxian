@@ -1,3 +1,4 @@
+import {factionContext} from './faction-book.js';
 import {voiceRules} from './narration.js';
 import {npcAtPlayerLocation,toggleCompanion,learnFromNpc} from './npc-actions.js';
 import {societyRules} from './ensemble.js';
@@ -245,7 +246,7 @@ export function localActionProse(s,kind,result){
 
 export function actionMessages(s,input,result,batch,narration){
   return [{role:'system',content:'将已结算的行动写成一段约百字的仙侠正文。延续前文的人称和文风。只描写这次行动、环境和切身感受，保留事实，不罗列数值，不续写下一步，不添加对话、人物、物品、路程或战果，不输出选项、标签或状态块。'+societyRules+voiceRules(narration,s.name)+'\n'+eventContext(batch)},
-    {role:'user',content:JSON.stringify({前文:s.history.at(-1)?.content.slice(-350),行动:input,结果:result.facts,所在:s.location,境界:realmTitle(s.player)})}];
+    {role:'user',content:JSON.stringify({势力志:factionContext(s,input),前文:s.history.at(-1)?.content.slice(-350),行动:input,结果:result.facts,所在:s.location,境界:realmTitle(s.player)})}];
 }
 
 export function actionProse(raw){

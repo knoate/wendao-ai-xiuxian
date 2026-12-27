@@ -1,3 +1,4 @@
+import {parseProfiles} from './faction-book.js';
 import { readWorldNews } from './world-news.js';
 import { readEpisode } from './npc-episode.js';
 import { storyItem } from './story-items.js';
@@ -60,6 +61,7 @@ const KNOWN_KEYS = new Set([
   'quests',
   'sect',
   'factions',
+  'factionProfiles',
   'timelineAdd'
 ]);
 
@@ -493,6 +495,8 @@ export function parseStateDelta(raw, options = {}) {
     if (sect) delta.sect = sect;
   }
 
+  const profiles=parseProfiles(obj.factionProfiles);
+  if(profiles.length) delta.factionProfiles=profiles;
   if (Array.isArray(obj.factions)) {
     const factions = [];
     for (const raw of obj.factions.slice(0, 3)) {

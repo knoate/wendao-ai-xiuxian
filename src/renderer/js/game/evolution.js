@@ -1,3 +1,4 @@
+import {profileRule,factionContext} from './faction-book.js';
 import {stoneText} from './mythic.js';
 import {ensembleContext} from './ensemble.js';
 import { worldOriginText } from './birth-world.js';
@@ -40,6 +41,7 @@ export const EVOLUTION_FIELDS = {
     'beasts',
     'quests',
     'factions',
+    'factionProfiles',
     'sect',
     'memoryAdd',
     'memoryResolve',
@@ -79,6 +81,7 @@ function characterSnapshot(state,focus) {
     biographyText(state),
     worldOriginText(state),
     ensembleContext(state,focus),
+    factionContext(state,focus,true),
     commissionContext(state),
     `进行中任务：${quests || '无'}`
   ].join('\n');
@@ -109,6 +112,8 @@ const STAGE_SYSTEM = {
     OUTPUT_RULE,
     '可用字段：',
     MEMORY_RULES,
+    profileRule,
+    '势力声望变化另用 factions:[{"name":"势力名","type":"sect","reputation":5,"note":"近况"}]，声望填增减值。',
     '"exp": 修为增量（整数，寻常修炼约为本层需求的 5%-10%，苦修或机缘最多 30%；正文未写修炼则为 0 或省略）',
     '"hp"/"spirit": 气血、灵力变化量（整数，可为负；受伤、施法、恢复都要对应正文）',
     '年岁由日历结算，禁止自行增龄',
@@ -161,6 +166,7 @@ export function buildEvolutionMessages(kind, { state, input, narrative, battlePe
       kind==='character' && commissionRule,
       kind==='character' && episodePrompt(state),
       kind==='map' && worldNewsPrompt(state),
+      kind==='map' && factionContext(state,story),
       kind==='items' && '委托中约定的谢礼、报酬与交付物由任务簿结算，不可因提及或承诺而写入物品增减。',
       '赶路时间、精力、御剑灵力与飞舟或传送的费用均由地图系统计算，勿重复扣除。',
       battlePending && '仅结算交手前已经发生的事，禁止预扣战斗消耗或发放奖励。',

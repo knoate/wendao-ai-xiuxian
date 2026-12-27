@@ -606,7 +606,7 @@ export function openMap({
   });
 }
 
-export function renderMapTab(container, state, { onOpen, onOpenWorld } = {}) {
+export function renderMapTab(container, state, { onOpen, onOpenWorld, onFactions } = {}) {
   clear(container);
   if (!state?.map) {
     container.append(el('div', { class: 'empty-hint' }, '尚未开局。'));
@@ -670,6 +670,7 @@ export function renderMapTab(container, state, { onOpen, onOpenWorld } = {}) {
         { class: 'ghost small map-open-btn', onclick: () => onOpenWorld?.() },
         '世界地图'
       )
-    )
+    ),
+    el('button',{class:'ghost small map-open-btn',onclick:()=>onFactions?.(current?.name)},'势力志')
   );
 }

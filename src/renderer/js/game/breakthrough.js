@@ -1,3 +1,4 @@
+import {syncFactions} from './faction-book.js';
 import { storyEvent } from './story-events.js';
 import { count } from './marks.js';
 import { trialPlan } from './tribulation.js';
@@ -142,6 +143,7 @@ export function attemptBreakthrough(state, { useElixir = false, choices } = {}) 
     player.hp = maxHp(player, state);
     player.spirit = maxSpirit(player, state);
     messages.unshift(`灵力冲开窍穴，你由${before}踏入${realmTitle(player)}。`);
+    syncFactions(state);
     storyEvent(state,'realm',messages[0],{priority:3,scene:messages[0]});
     addLog(state, 'breakthrough', `突破成功：${before} → ${realmTitle(player)}（掷出 ${roll}，成功率 ${info.chance}%）。`);
     syncQuests(state);

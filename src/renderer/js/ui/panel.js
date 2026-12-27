@@ -99,7 +99,8 @@ export function renderRightPanel(container, state, tab, handlers = {}) {
   if (tab === 'map') {
     renderMapTab(container, state, {
       onOpen: handlers.onOpenMap,
-      onOpenWorld: handlers.onOpenWorldMap
+      onOpenWorld: handlers.onOpenWorldMap,
+      onFactions: handlers.onFactions
     });
     return;
   }
@@ -138,6 +139,8 @@ export function renderRightPanel(container, state, tab, handlers = {}) {
 function renderWorld(container, state, handlers) {
   container.append(tempestEntry(state,handlers.onTempest));
   container.append(ensembleEntry(state,handlers.onEnsemble));
+  container.append(el('button',{class:'karma-entry',id:'faction-open',onclick:()=>handlers.onFactions?.()},
+    el('strong',{},'势力志'),el('span',{},(state.factionBook?.length||0)+' 方势力 ›')));
   const ready=(state.threads || []).filter(r=>r.status==='ready').length;
   const active=(state.threads || []).filter(r=>r.status!=='done').length;
   container.append(el('button',{class:'karma-entry',onclick:handlers.onLedger},
@@ -382,7 +385,8 @@ function renderQuests(container, state, handlers = {}) {
     }
   }
 
-  container.append(el('h4', { class: 'right-title' }, '势力声望'));
+  container.append(el('h4', { class: 'right-title' }, '势力声望'),
+    el('button',{class:'ghost small',onclick:()=>handlers.onFactions?.()},'查看势力志'));
   const factions = state.factions || [];
   if (!factions.length) {
     container.append(el('div', { class: 'empty-hint' }, '尚未与任何势力打交道。'));
@@ -400,7 +404,7 @@ function renderQuests(container, state, handlers = {}) {
             el(
               'div',
               { class: 'faction-name-row' },
-              el('b', {}, faction.name),
+              el('button',{class:'ghost small',onclick:()=>handlers.onFactions?.(faction.name)},faction.name),
               el('span', { class: 'tag mini' }, FACTION_TYPES[faction.type] || '势力'),
               el('span', { class: `tag mini faction-standing ${standing.kind}` }, standing.label)
             ),
