@@ -1,3 +1,5 @@
+import {studyBan} from './legend.js';
+import {SKILLS} from './stats.js';
 import { createRng } from '../util/rng.js';
 import { SECT_RANKS, rankForContribution } from './quests.js';
 import { addItem, addLog, addSkill, addTimeline, upsertQuest } from './state.js';
@@ -228,6 +230,8 @@ export function exchangeSectItem(state, entryId) {
   if ((Number(sect.contribution) || 0) < cost) {
     return { ok: false, message: `贡献不足，还需 ${cost - (Number(sect.contribution) || 0)} 点。` };
   }
+  const ban=entry.kind==='skill' && studyBan(state.player,entry.skill,SKILLS[entry.skill]);
+  if(ban) return {ok:false,message:ban};
   sect.contribution -= cost;
   if (entry.kind === 'skill') {
     addSkill(state, entry.skill);

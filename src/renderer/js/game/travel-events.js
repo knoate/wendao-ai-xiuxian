@@ -8,17 +8,25 @@ export function travelRisk(danger,weather) {
   return Math.min(0.65,(0.18+danger*0.06)*(weather?.travel || 1));
 }
 
-export function rollTravelEvent({ from, to, weather, routeDanger, random = Math.random } = {}) {
+export function rollTravelEvent({ from, to, weather, routeDanger, player, random = Math.random } = {}) {
   const danger = routeDanger ?? Math.max(Number(from?.danger) || 0, Number(to?.danger) || 0);
-  const chance = travelRisk(danger,weather);
+  const lucky=player?.traits?.includes('fortune_child');
+  const chance = travelRisk(danger,weather)*(lucky?1.8:1);
   if (random() > chance) return null;
 
+  const blessed=player?.traits?.includes('world_child');
+  if(!blessed && player?.traits?.includes('wheel_return') && random()<.2){
+    return {kind:'ambush',text:'一名黑衣修士认出你前世的气息，追索旧债而来。',
+      encounter:{name:'轮回宿敌',tier:1,desc:'循着前世因果，已追寻你多载。'}};
+  }
   const pool = [
     { kind: 'ambush', weight: 4 + danger * 2 },
     { kind: 'find', weight: 4 },
     { kind: 'spring', weight: 2 },
     { kind: 'traveler', weight: 3 }
   ];
+  if(blessed) pool.shift();
+  else if(lucky) pool[0].weight*=.5;
   const total = pool.reduce((sum, item) => sum + item.weight, 0);
   let pick = random() * total;
   let kind = 'find';
@@ -30,6 +38,7 @@ export function rollTravelEvent({ from, to, weather, routeDanger, random = Math.
     }
   }
 
+  if(!blessed && player?.traits?.includes('ill_star')) kind='ambush';
   if (kind === 'ambush') {
     const beast = danger >= 3 && random() < 0.45;
     const names = beast ? BEAST_NAMES : BANDIT_NAMES;

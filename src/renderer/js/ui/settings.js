@@ -1,3 +1,4 @@
+import {routeEditor} from './model-routes.js';
 import { liteEffects,setLiteEffects } from './battle-quality.js';
 import { narrationSettings } from './narration-settings.js';
 import { el, clear } from '../util/dom.js';
@@ -81,6 +82,7 @@ export async function openSettings({ onSaved } = {}) {
             class: 'model-menu-item',
             onclick: () => {
               model.value = id;
+              model.dispatchEvent(new Event('input'));
               modelMenu.classList.add('hidden');
             }
           },
@@ -1252,6 +1254,7 @@ export async function openSettings({ onSaved } = {}) {
     choicePrompt: choicePrompt.value.trim()
   });
 
+  const routes=routeEditor({settings,isAndroid,model,summaryModel,baseURL,summaryBase});
   const collectSummary = () => ({
     enabled: summaryEnabled.checked,
     baseURL: summaryBase.value.trim(),
@@ -1397,6 +1400,7 @@ export async function openSettings({ onSaved } = {}) {
     updateURL.value = next.update?.checkURL || '';
     setKeyPlaceholder(next);
     setSummaryKeyPlaceholder(next);
+    routes.refresh();
     applyImageForm(next.image);
   };
 
@@ -1407,6 +1411,7 @@ export async function openSettings({ onSaved } = {}) {
       gen: collectGen(),
       reading: collectReading(),
       summary: collectSummary(),
+      modelRoutes:routes.collect(),
       update: collectUpdate(),
       image: collectImage()
     };
@@ -1428,6 +1433,7 @@ export async function openSettings({ onSaved } = {}) {
   };
 
   const renderProfiles = (list) => {
+    routes.setProfiles(list);
     clear(profileListBox);
     if (!list?.length) {
       profileListBox.append(el('div', { class: 'empty-hint' }, '还没有保存的方案。'));
@@ -1478,7 +1484,7 @@ export async function openSettings({ onSaved } = {}) {
                 onclick: async () => {
                   const ok = await confirmDialog({
                     title: '删除方案',
-                    message: `确定删除「${profile.name}」吗？当前接口设置不会被改变。`,
+                    message: `确定删除「${profile.name}」吗？使用该方案的功能将暂停调用，直到重新指定接口。`,
                     okText: '删除',
                     danger: true
                   });
@@ -1547,7 +1553,8 @@ export async function openSettings({ onSaved } = {}) {
         onclick: async () => {
           const next = await api.settings.clearKey();
           setKeyPlaceholder(next);
-          status.textContent = '密钥已清除（已保存的方案不受影响）。';
+          setSummaryKeyPlaceholder(next);
+          status.textContent = '正文与摘要密钥已清除。已保存的方案及使用这些方案的功能仍然有效。';
           status.className = 'status-line';
           onSaved?.(next);
         }
@@ -1561,17 +1568,18 @@ export async function openSettings({ onSaved } = {}) {
         onclick: async () => {
           const saved = await save();
           if (!saved) return;
-          status.textContent = '正在测试连接……';
+          const testName=routes.testRoute.selectedOptions[0].textContent;
+          status.textContent = '正在测试'+testName+'……';
           const result = await api.llm.chat(
             uid('test'),
             [{ role: 'user', content: '只回复四个字：连接成功' }],
-            { maxTokens: 32, temperature: 0 }
+            { route:routes.testRoute.value, maxTokens: 32, temperature: 0 }
           );
           if (result.ok) {
-            status.textContent = `连接成功：${(result.text || '').trim().slice(0, 40) || '（空回复）'}`;
+            status.textContent = `${testName}连接成功：${(result.text || '').trim().slice(0, 40) || '（空回复）'}`;
             status.className = 'status-line ok';
           } else {
-            status.textContent = `连接失败：${result.error}`;
+            status.textContent = `${testName}连接失败：${result.error}`;
             status.className = 'status-line error';
           }
         }
@@ -1728,8 +1736,9 @@ export async function openSettings({ onSaved } = {}) {
       'label',
       { class: 'checkbox-field' },
       summaryEnabled,
-      '每 5 回合自动整理前情提要（由摘要模型执行）'
+      '每 5 回合自动整理前情提要'
     ),
+    routes.root,
     el('h4', { class: 'form-title' }, '接口方案'),
     el(
       'div',

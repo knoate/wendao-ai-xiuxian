@@ -1,3 +1,4 @@
+import {stoneText} from '../game/mythic.js';
 import { el } from '../util/dom.js';
 import { letter, options } from '../game/causality.js';
 import { questDay } from '../game/quest-progress.js';
@@ -43,7 +44,7 @@ export function ledger(state, onAnswer) {
     class:'ghost',onclick:()=>show(i)
   },title+' '+items.length)));
   body.append(el('div',{class:'karma-heading'},el('strong',{},'因果轮转'),
-    el('span',{},'灵石 '+state.player.stones+' · 声望 '+state.player.reputation+' · 心魔 '+state.player.heartDemon)),
+    el('span',{},'灵石 '+stoneText(state.player)+' · 声望 '+state.player.reputation+' · 心魔 '+state.player.heartDemon)),
     tabs,list,el('small',{},'随游戏时间推进。回信后另一选择关闭，数值以实际上下限为准。'));
   const first = pages.findIndex(([,items])=>items.length);
   show(first < 0 ? 1 : first);

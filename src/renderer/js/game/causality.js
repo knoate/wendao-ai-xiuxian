@@ -1,3 +1,4 @@
+import {limitBond} from './legend.js';
 import { count } from './marks.js';
 import { questDay } from './quest-progress.js';
 import { npcAffinity, normalizeAffinity, relationForAffinity, npcRelationKind } from './npcs.js';
@@ -156,10 +157,11 @@ export function answer(s,id,index) {
   const reputation=p.reputation || 0, demon=p.heartDemon || 0;
   p.stones=(p.stones || 0)+(c.stones || 0);
   p.reputation=Math.max(-999,Math.min(999,reputation+(c.reputation || 0)));
-  p.heartDemon=Math.max(0,Math.min(100,demon+(c.demon || 0)));
+  p.heartDemon=p.traits?.includes('no_emotion')?0:Math.max(0,Math.min(100,demon+(c.demon || 0)));
   if (npc && c.affinity) {
     npc.affinity=normalizeAffinity(before+c.affinity);
     npc.relationship=relationForAffinity(npc.affinity,npc.relationship);
+    limitBond(p,npc);
     if (npcRelationKind(npc.relationship)==='bad') npc.companion=false;
   }
   const delta=effects({stones:c.stones,reputation:p.reputation-reputation,

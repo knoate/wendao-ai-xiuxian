@@ -8,7 +8,7 @@ export function pushHistory(state, role, content) {
 export function buildRecentHistory(state, limit = 8) {
   return state.history.slice(-limit).map((message) => ({
     role: message.role === 'assistant' ? 'assistant' : 'user',
-    content: message.content
+    content: [message.content,...(Array.isArray(message.interludes)?message.interludes:[])].join('\n\n')
   }));
 }
 

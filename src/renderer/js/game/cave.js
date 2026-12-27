@@ -121,6 +121,7 @@ export function normalizeCave(raw) {
         !Number.isFinite(Number(field.plantedDay))
           ? null
           : Math.max(0, Math.round(Number(field.plantedDay))),
+      ...(Number.isInteger(field.plantedHour)?{plantedHour:field.plantedHour}:{}),
       crop: typeof field.crop === 'string' && field.crop ? field.crop.slice(0, 20) : 'spirit_herb'
     },
     lastRaidDay: Math.max(0, Math.round(Number(raw.lastRaidDay) || 0)),
@@ -212,6 +213,13 @@ export function caveDefenseLabel(score) {
   return '形同虚设';
 }
 
+export function fieldSpeed(state){
+  return state.player?.traits?.includes('sky_vial') && state.inventory?.some(i=>i.id==='heaven_vial' && i.qty>0)?500:1;
+}
+export function fieldWait(status){
+  return status.remainingHours ? status.remainingHours+' 小时' : status.remaining+' 日';
+}
+
 /** 灵田当前状态：空地、生长中或可收获。 */
 export function caveFieldStatus(state) {
   const cave = normalizeCave(state?.cave);
@@ -224,10 +232,14 @@ export function caveFieldStatus(state) {
       yield: caveFieldYield(state)
     };
   }
-  const elapsed = Math.max(0, dayNumber(state.time) - cave.field.plantedDay);
-  const remaining = Math.max(0, CAVE_FIELD_DAYS - elapsed);
+  const days = Math.max(0, dayNumber(state.time) - cave.field.plantedDay);
+  const speed=fieldSpeed(state);
+  const hours=Math.max(0,days*24+(state.time.hour??0)-(cave.field.plantedHour??0));
+  const elapsed=speed===1?days:Math.floor(hours*speed/24);
+  const remaining=Math.max(0,Math.ceil((CAVE_FIELD_DAYS-elapsed)/speed));
   return {
     state: remaining > 0 ? 'growing' : 'mature',
+    ...(speed>1?{remainingHours:Math.max(0,Math.ceil(CAVE_FIELD_DAYS*24/speed)-hours)}:{}),
     remaining,
     elapsed,
     yield: caveFieldYield(state)
@@ -237,7 +249,7 @@ export function caveFieldStatus(state) {
 /** 灵田一次成熟的基础产量（不含种植熟练度加成）。 */
 export function caveFieldYield(state) {
   const cave = normalizeCave(state?.cave);
-  return Math.max(1, 2 + cave.rooms.field * 2 + cave.vein);
+  return Math.max(1, 2 + cave.rooms.field * 2 + cave.vein + (state.player?.traits?.includes('natural_dao')?2:0));
 }
 
 export function caveSummary(state) {

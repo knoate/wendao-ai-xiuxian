@@ -1,3 +1,6 @@
+import {stoneText} from './mythic.js';
+import {ensembleContext} from './ensemble.js';
+import { worldOriginText } from './birth-world.js';
 import { worldNewsPrompt } from './world-news.js';
 import { episodePrompt } from './npc-episode.js';
 import { heritageText } from './heritage.js';
@@ -7,6 +10,7 @@ import { ITEM_RULE } from './story-items.js';
 import { MEMORY_RULES, memoryText } from './memory.js';
 import { parseStateDelta } from './protocol.js';
 import { getItemDef, realmTitle, stageNeed, maxHp, maxSpirit } from './stats.js';
+import { biographyText } from './biography.js';
 import { commissionContext, commissionRule } from './quest-director.js';
 import { questSnapshot } from './quests.js';
 import { npcAffinity, npcTraitNames } from './npcs.js';
@@ -72,6 +76,9 @@ function characterSnapshot(state,focus) {
     `已会功法：${(player.skills || []).join('、') || '无'}`,
     `门派：${player.sect?.name || '无门无派'}${player.sect?.rank ? `（${player.sect.rank}）` : ''}`,
     `在场与相识人物：${npcs || '无'}`,
+    biographyText(state),
+    worldOriginText(state),
+    ensembleContext(state,focus),
     commissionContext(state),
     `进行中任务：${quests || '无'}`
   ].join('\n');
@@ -93,7 +100,7 @@ function itemSnapshot(state, story) {
     .slice(0, 80)
     .map((entry) => `${getItemDef(state, entry.id)?.name || entry.id}(id=${entry.id}，${entry.qty}件)`)
     .join('、');
-  return `法宝与传承：${heritageText(state)}\n境界：${realmTitle(state.player)}，丹毒：${state.player.pillToxicity || 0}，灵石：${state.player?.stones || 0}\n储物袋：${items || '空'}`;
+  return `法宝与传承：${heritageText(state)}\n境界：${realmTitle(state.player)}，丹毒：${state.player.pillToxicity || 0}，灵石：${stoneText(state.player)}\n储物袋：${items || '空'}`;
 }
 
 const STAGE_SYSTEM = {
@@ -113,7 +120,7 @@ const STAGE_SYSTEM = {
     '"sect": {"name":"门派名","rank":"身份","contribution":0} 门派身份变化时给出',
     '"reputation": 声望增减，"karma": ["因果记录"]，"timelineAdd": [{"title":"大事记","text":"…"}] 按需给出',
     '"flags": {"dead":true} 仅当正文明确写主角死亡；飞升用 {"ascended":true}',
-    '正文未提及的变化不要编造；修为数值必须与正文所写的修炼强度相称。'
+    '旁人所得、修炼和战果不得结给玩家，旁观不增加修为。正文未提及的变化不要编造；修为数值必须与正文所写的修炼强度相称。'
   ].join('\n'),
   map: [
     '你负责回合结算中的【地图更新】。根据玩家行动与本轮正文，计算地点位移、地点增改与行动耗时。',

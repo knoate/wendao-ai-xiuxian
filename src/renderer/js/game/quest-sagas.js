@@ -1,3 +1,4 @@
+import { storyEvent } from './story-events.js';
 import { plant } from './causality.js';
 import { bulletin } from './regional-events.js';
 import { weatherOf } from './weather.js';
@@ -11,6 +12,7 @@ import { addLog, addTimeline, upsertFaction } from './state.js';
 
 export function sagaRewards(a){
   const rewards={stones:a.key==='treasure'?100:35,exp:80,reputation:a.faction?3:0};
+  if(a.key==='heirloom') rewards.gift=a.dark?{kind:'artifact',name:'照怨镜'}:{kind:'jade',name:'守真玉简',skillName:'守真诀'};
   if(a.key==='legacy') rewards.gift=a.dark?{kind:'jade',name:'蚀血祖印玉简',skillName:'蚀血封魂诀'}:{kind:'jade',name:'归元祖印玉简',skillName:'归元印诀'};
   if(a.key==='front'){
     rewards.stones+=Math.max(0,a.power||0)*5;
@@ -60,6 +62,7 @@ function resolveFront(s,map,won,actor){
     if(f.sect || name!==f.issuer) power[name]=limit((Number(power[name])||0)+sign*(won?1:-1));
   }
   f.result=won?actor+'守住'+f.target+'，'+f.issuer+'声势渐盛。':f.target+'失守，'+f.opponent+'占据要道。';
+  storyEvent(s,'front:'+f.issuer,f.result);
   record(s,f.result);
 }
 
@@ -104,6 +107,23 @@ export function sagaOffers(s){
   if(!here) return [];
   const known=m.nodes.filter(n=>n.discovered!==false && n.status!=='ruined');
   const other=known.find(n=>n!==here && roadRoute(m,n,{travel:1})) || here;
+  const b=s.biography;
+  const world=s.birthWorld;
+  if(world?.result && !world.ending && zone===b.zone){
+    const steps=world.prevailed?[step('dig',b.home,'在'+b.home+'开封家门分得的宝匣')]:
+      [step('battle',b.home,'在'+b.home+'击退趁乱劫掠的修士')];
+    list.push(mission('familyFate','家门余波',world.result+steps[0].text+'，决定如何处置这笔资财。',steps,{enemy:'趁乱劫修'}));
+  }
+  if(b && zone===b.zone && !stories.oldDebt && !s.quests.some(q=>q.arc?.key==='oldDebt' && pending(q))){
+    list.push(mission('oldDebt',b.quest,b.story+' 线索与'+b.contact+'有关。先回'+b.home+'，再返'+b.site+'迎战。',
+      [step('travel',b.home,'走访'+b.home+'的旧宅'),step('battle',b.site,'返回'+b.site+'，击退'+b.enemy)],
+      {enemy:b.enemy,npc:b.contact,past:b.past}));
+  }
+  if(b && zone===b.zone && stories.oldDebt?.unlock && !stories.heirloom){
+    list.push(mission('heirloom','经年故物',stories.oldDebt.ending+'。约定满一年后，在'+b.home+'接取家门留下的信物。',
+      [step('wait','','等候故人来信'),step('travel',b.home,'回到'+b.home+'取信物')],
+      {unlock:stories.oldDebt.unlock,dark:stories.oldDebt.choice==='dark'}));
+  }
   if(!stories.origin && known.some(n=>n.exploration?.scanned)){
     list.push(mission('origin','残谱寻亲','探查时拾得半枚家印。循印访故地，决定将家传心法交还族人，还是炼作血契。',
       [step('travel',other.name),step('battle',other.name,'击退夺印人')],{enemy:'夺印人',days:60}));
@@ -172,6 +192,12 @@ export function sagaChoices(s,q){
     if(goal.type==='dig') return [['dig','循图开匣']];
     return [];
   }
+  if(a.key==='familyFate') return [['restore','资助家门 · 家门声望 +12'],['keep','留作盘缠 · 灵石 +60，家门声望 −5']];
+  if(a.key==='oldDebt'){
+    const branches={rescue:['归还竹哨，守住旧约','售出竹哨，独吞酬金'],rival:['公开原页，化解旧怨','扣下原页，以怨报怨'],seal:['印记证实你是守谱一脉后人，交还族谱，认祖归宗','印记证实你是守谱一脉后人，带走族谱，隐姓埋名']};
+    const [light,dark]=branches[a.past];
+    return [['light',light+' · 声望 +5'],['dark',dark+' · 声望 −5，灵石 +60']];
+  }
   if(['origin','remedy','mentor','bond','enemy'].includes(a.key)){
     const labels={origin:['归还家印','炼成血契'],remedy:['护送族老','索取禁术'],mentor:['敬奉师门','自立门户'],bond:['同守誓约','斩断情缘'],enemy:['化解旧怨','以怨报怨']};
     const [good,evil]=labels[a.key];
@@ -192,13 +218,20 @@ export function closeSaga(s,q,choice){
       history.shrine=currentMapNode(s.map).name;
     }
   }
+  if(a.key==='heirloom' && won) history.heirloom=true;
   if(!won){
     q.feedback=a.key==='origin'?'家印失落，族老被囚。「失印余波」已开启。':'此行未果。';
     addLog(s,'quest',q.feedback);
     return;
   }
   const dark=choice==='dark';
-  if(['dark','light'].includes(choice)){
+  if(a.key==='familyFate'){
+    const restore=choice==='restore';
+    if(!restore) s.player.stones+=60;
+    upsertFaction(s,{name:s.biography.clan,type:'clan',reputation:restore?12:-5});
+    q.feedback=s.birthWorld.ending=restore?'资财送回家门，家门声望 +12。':'留下盘缠，灵石 +60，家门声望 −5。';
+    s.player.karma.push(q.title+' · '+q.feedback);
+  } else if(['dark','light'].includes(choice)){
     const sign=dark?-1:1;
     history.path=(history.path||0)+sign;
     if(dark) s.player.stones+=60;
@@ -206,10 +239,18 @@ export function closeSaga(s,q,choice){
     const npc=s.npcs.find(n=>n.name===a.npc);
     if(npc){
       npc.affinity=normalizeAffinity(npcAffinity(npc)+sign*20);
-      if(a.key==='enemy' && !dark) npc.affinity=Math.max(0,npc.affinity);
-      if(dark || a.key==='enemy') npc.relationship=relationForAffinity(npc.affinity,'陌生');
+      if((a.key==='enemy'||a.past==='rival') && !dark) npc.affinity=Math.max(0,npc.affinity);
+      if((dark && a.key!=='oldDebt') || a.key==='enemy'||a.past==='rival') npc.relationship=relationForAffinity(npc.affinity,'陌生');
     }
     q.feedback=sagaChoices(s,q).find(([id])=>id===choice)[1];
+    if(a.key==='oldDebt'){
+      const b=s.biography;
+      history.oldDebt={choice,ending:q.feedback.split(' · ')[0],unlock:today(s)+360};
+      const change=b.vow==='study'||s.player.traits?.includes('no_emotion')?0:(b.vow==='vengeance'?-1:1)*sign;
+      s.player.heartDemon=Math.max(0,Math.min(100,s.player.heartDemon-change*3));
+      upsertFaction(s,{name:b.clan,type:'clan',reputation:5*sign});
+      q.feedback+=' · '+(change>0?'践诺，心魔减轻':change<0?'违愿，心魔加重':'旧事已明')+' · 九州榜开启「经年故物」';
+    }
     plant(s,choice,q.title+' · '+q.feedback.split(' · ')[0]);
     s.player.karma.push(q.title+' · '+q.feedback);
   } else q.feedback='功成 · '+q.title;

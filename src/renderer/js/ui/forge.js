@@ -61,7 +61,7 @@ function spirit(state,b,run) {
       const context='你是修仙游戏中'+b.def.name+'的器灵'+b.spirit+'，性情'+b.trait+'，信赖'+b.trust+
         '。只用器灵口吻回复主人，限80字，不给奖励，不改变游戏状态。旧忆：'+b.memory.join('；');
       const result=await getApi().llm.chat(uid('spirit'),[{role:'system',content:context},{role:'user',content:text}],
-        {maxTokens:300,temperature:.75});
+        {route:'spirit',maxTokens:300,temperature:.75});
       if (!chat.isConnected) return;
       if (!result.ok || !result.text?.trim()) throw Error();
       run(spiritTalk(state,b.id,text,result.text));

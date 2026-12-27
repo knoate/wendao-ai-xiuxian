@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {createLlm} from '../src/renderer/js/mobile/llm.js';
+import {modelTasks} from '../src/shared/model-routes.js';
 import { createStore } from '../src/renderer/js/mobile/store.js';
 
 function memoryFs() {
@@ -211,4 +213,85 @@ test('传承首次写入中断后能重新结算',async()=>{
   await assert.rejects(store.awardLegacy(payload));
   fs.writeText=write;
   assert.equal((await store.awardLegacy(payload)).points,7);
+});
+
+test('按功能分配模型，默认沿用原接口，同一接口可只替换模型名', async () => {
+  const {store,fs}=await freshStore();
+  await store.setSettings({baseURL:'https://main.invalid',model:'large',apiKey:'primary-secret',
+    summary:{baseURL:'https://light.invalid',model:'small',apiKey:'aux-secret'}});
+  assert.equal((await store.getApiConfig('action')).model,'large');
+  assert.equal((await store.getApiConfig('map')).model,'small');
+  const saved=await store.setSettings({modelRoutes:{
+    action:{source:'summary',model:'tiny'},
+    items:{source:'narrative'},
+    map:{model:'geo'},
+    unknown:{model:'bad'},
+    narrative:{model:'bad'},
+    choices:{source:'narrative',apiKey:'plain-secret',baseURL:'https://unknown.invalid'}
+  }});
+  assert.equal((await store.getApiConfig()).model,'large');
+  assert.equal((await store.getApiConfig('items')).apiKey,'primary-secret');
+  const action=await store.getApiConfig('action');
+  assert.equal(action.apiKey,'aux-secret');
+  assert.equal(action.baseURL,'https://light.invalid');
+  assert.equal(action.model,'tiny');
+  assert.equal((await store.getApiConfig('map')).model,'geo');
+  assert.equal((await store.getApiConfig('character')).model,'small');
+  assert.equal(saved.modelRoutes.unknown,undefined);
+  assert.ok(!JSON.stringify(saved.modelRoutes).includes('secret'));
+  assert.ok(!fs.files.get('settings.json').includes('plain-secret'));
+  await store.setSettings({reading:{theme:'ink'}});
+  assert.deepEqual((await store.getSettings()).modelRoutes,saved.modelRoutes);
+  await store.setSettings({modelRoutes:{}});
+  assert.equal((await store.getApiConfig('action')).model,'large');
+});
+
+test('独立方案使用自己的接口和密钥，方案失效不回退正文',async()=>{
+  const {store}=await freshStore();
+  await store.setSettings({model:'big',apiKey:'key-main'});
+  const other=await store.saveProfile({name:'测试',model:'little',baseURL:'https://other.invalid',apiKey:'key-other'});
+  const source='profile:'+other.id;
+  await store.setSettings({modelRoutes:{choices:{source},npc:{source,model:'tiny'}}});
+  const selected=await store.getApiConfig('choices');
+  assert.equal(selected.model,'little');
+  assert.equal(selected.apiKey,'key-other');
+  assert.equal(selected.baseURL,'https://other.invalid');
+  assert.equal((await store.getApiConfig('npc')).model,'tiny');
+  await store.applyProfile(other.id);
+  assert.equal((await store.getSettings()).modelRoutes.choices.source,source);
+  await store.deleteProfile(other.id);
+  const missing=await store.getApiConfig('choices');
+  assert.ok(missing.error);
+  assert.equal(missing.apiKey,undefined);
+});
+
+test('功能请求使用所选模型，三路并行演化日志保留独立用途且不写入密钥',async t=>{
+  const {store,fs}=await freshStore();
+  const requests=[];
+  const original=globalThis.Capacitor;
+  t.after(()=>{globalThis.Capacitor=original;});
+  globalThis.Capacitor={Plugins:{Wendao:{
+    chat:async payload=>{requests.push(payload);return {ok:true,text:'收到'};}
+  }}};
+  const profile=await store.saveProfile({name:'经济',baseURL:'https://eco.invalid',model:'eco',apiKey:'profile-secret'});
+  await store.setSettings({model:'writer',apiKey:'writer-secret',summary:{model:'helper'},modelRoutes:{
+    character:{source:'narrative'},map:{source:'profile:'+profile.id},items:{model:'items-only'}
+  }});
+  const llm=createLlm({store,fs});
+  await Promise.all(['character','map','items'].map(route=>llm.chat('evo-'+route+'_abc',[{role:'user',content:'测试'}],{route})));
+  const byId=id=>requests.find(r=>r.reqId==='evo-'+id+'_abc');
+  assert.equal(byId('character').model,'writer');
+  assert.equal(byId('map').model,'eco');
+  assert.equal(byId('map').apiKey,'profile-secret');
+  assert.equal(byId('items').model,'items-only');
+  const {logs}=await llm.logs();
+  assert.equal(logs.length,3);
+  for(const log of logs){
+    assert.equal(log.model,byId(log.route).model);
+    assert.equal(log.label,modelTasks.find(task=>task.id===log.route).label);
+  }
+  assert.ok(!JSON.stringify(logs).includes('-secret'));
+  await store.deleteProfile(profile.id);
+  assert.equal((await llm.chat('missing',[],{route:'map'})).ok,false);
+  assert.equal(requests.length,3);
 });

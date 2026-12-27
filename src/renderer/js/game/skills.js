@@ -1,3 +1,4 @@
+import {studyBan} from './legend.js';
 import { designSkill } from './skill-design.js';
 import { SKILLS } from './stats.js';
 import { normalizeSkillVisual, SKILL_VISUALS } from './skill-visuals.js';
@@ -614,6 +615,8 @@ export function learnNpcSkill(state, skill, sourceName = '') {
     return { ok: false, message: `「${name}」已在你的功法或技能中。` };
   }
   const def = npcSkillToPlayerDef({ ...skill, name });
+  const ban=studyBan(state.player,name,def);
+  if(ban) return {ok:false,message:ban};
   if (!def) return { ok: false, message: `「${name}」无法化为你的功法。` };
   state.customSkills = state.customSkills || {};
   if (!state.customSkills[name] && Object.keys(state.customSkills).length >= 120) {

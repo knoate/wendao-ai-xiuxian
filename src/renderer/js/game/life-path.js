@@ -747,6 +747,7 @@ export function completeLifePath(fields, choices, { strategy = 'manual' } = {}) 
 
   return {
     strategy,
+    includesTalent:true,
     fields: { ...fields, rootElements },
     choices: picked.map((choice) => ({
       age: choice.age,
@@ -765,7 +766,7 @@ export function completeLifePath(fields, choices, { strategy = 'manual' } = {}) 
     reputation,
     heartDemon,
     talent,
-    bonds: [...bonds.values()].slice(0, 3),
+    bonds: [...bonds.values()],
     startSceneId,
     summary,
     tags

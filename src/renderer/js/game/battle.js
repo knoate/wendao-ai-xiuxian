@@ -1,3 +1,5 @@
+import {studyBan} from './legend.js';
+import {hasGift,rescue,mythicVictory} from './mythic.js';
 import { arrayPlan } from './runes.js';
 import { inscription } from './forge.js';
 import { finisher, buildFlow, follows } from './battle-flow.js';
@@ -174,6 +176,7 @@ export function createBattle(state, enemy, extraEnemies = []) {
     });
   }
   const battle = {
+    annihilation:hasGift(state,'end_body'),
     enemy,
     targets,
     allies,
@@ -207,6 +210,13 @@ export function createBattle(state, enemy, extraEnemies = []) {
     stats: { dealt: 0, taken: 0, maxHit: 0, crits: 0 }
   };
   prepareTrial(battle);
+  battle.golden=hasGift(state,'gold_body');
+  const bonded=name=>state.beasts?.some(b=>b.name===name && b.status==='bonded');
+  if(hasGift(state,'puppet_lord') && bonded('玄铁傀儡')) grantWard(battle,log,'玄铁傀儡',Math.ceil(battle.playerMaxHp*.25),3);
+  if(hasGift(state,'gu_master') && bonded('碧鳞蛊')){
+    for(const t of targets) applyStatus(statusOf(battle,t),'poison',{value:Math.ceil(battle.playerMaxHp*.05),turns:3});
+    log.push({kind:'good',text:'碧鳞蛊出，群敌中毒三回合。'});
+  }
   return battle;
 }
 
@@ -344,7 +354,19 @@ export function battleTools(state, battle, target) {
     const qty = countItem(state, id);
     if (qty || battle.testMode) tools.push({ ...scroll, id, qty, cost: 0, scroll: true });
   }
-  return tools.map(tool => {
+  const arts=[];
+  if(hasGift(state,'true_word')){
+    const cost=Math.ceil(battle.playerMaxSpirit*.4);
+    const blocked=battle.playerSpirit<cost?'灵力不足':'';
+    arts.push({key:'decree_stop',name:'言出法随 · 止戈',cost,blocked,effect:'本轮群敌无法出手'},
+      {key:'decree_heal',name:'言出法随 · 复原',cost,blocked:blocked||(battle.playerHp>=battle.playerMaxHp?'气血已满':''),effect:'气血全复'});
+  }
+  if(hasGift(state,'dao_copy') && battle.imprint){
+    const hpCost=Math.ceil(battle.playerMaxHp*.2);
+    arts.push({key:'imprint',name:'摹写 · '+battle.imprint.name,cost:0,hpCost,
+      blocked:battle.playerHp<=hpCost?'气血不足':'',effect:'消耗 '+hpCost+' 气血，复现上次目睹的神通'});
+  }
+  return arts.concat(tools.map(tool => {
     if (!tool.scroll && follows(battle,'skill')) tool.cost = Math.max(0,tool.cost-2);
     const key = tool.slot || tool.id;
     const scale = tool.scroll && battle.path === 'rune' ? 1.35 : 1;
@@ -367,7 +389,7 @@ export function battleTools(state, battle, target) {
     if (tool.rune) effect += ' · '+tool.rune;
     if (tool.awake && !battle.spiritAssists?.[tool.id]) effect += ' · 器灵护主';
     return { ...tool, key, blocked, effect, skill, value };
-  });
+  }));
 }
 
 function grantWard(battle, events, source, value, turns = 1) {
@@ -381,6 +403,31 @@ function grantWard(battle, events, source, value, turns = 1) {
 }
 
 function useTool(state, battle, tool, target, rng, events, plans, spread) {
+  if(tool.key==='decree_stop'||tool.key==='decree_heal'){
+    battle.playerSpirit-=tool.cost;
+    if(tool.key==='decree_stop') plans.clear();
+    else battle.playerHp=battle.playerMaxHp;
+    events.push({kind:'good',text:tool.name+'，'+tool.effect+'。'});
+    return;
+  }
+  if(tool.key==='imprint'){
+    const skill=battle.imprint;
+    delete battle.imprint;
+    battle.playerHp-=tool.hpCost;
+    const turns=skill.turns||2;
+    const value=skill.value||skill.power||20;
+    events.push({kind:'good',text:'耗费 '+tool.hpCost+' 气血，摹写「'+skill.name+'」。'});
+    if(skill.type==='heal') battle.playerHp=Math.min(battle.playerMaxHp,battle.playerHp+value);
+    else if(skill.type==='shield') grantWard(battle,events,skill.name,value,turns);
+    else if(skill.type==='enrage') battle.imprintRage={value,turns};
+    else if(skill.type==='stun'||skill.type==='poison') applyStatus(statusOf(battle,target),skill.type,{turns,value});
+    else {
+      const hit=dealTargetDamage(battle,target,Math.round(magicAttackOf(state.player,state)*(1+value/100)));
+      trackHit(battle,hit);
+      events.push({kind:'good',target:'enemy',...hit,text:skill.name+'反噬其主，造成 '+hit.damage+' 点伤害。'});
+    }
+    return;
+  }
   if (tool.scroll) {
     if (!battle.testMode) removeItem(state, tool.id, 1);
     if (battle.path === 'rune') battle.playerSpirit = Math.min(battle.playerMaxSpirit, battle.playerSpirit + 4);
@@ -540,6 +587,10 @@ function resolveAction(state, battle, actionId, skillNameOverride, itemId, targe
 
   const player = state.player;
   const enemy = battle.enemy;
+  if(!battle.testMode && actionId==='skill' && skillNameOverride){
+    const ban=studyBan(player,skillNameOverride,getSkillDef(state,skillNameOverride));
+    if(ban) return {events:[{kind:'bad',text:ban}]};
+  }
   const chosenTarget = targetName
     ? (battle.targets || [battle.enemy]).find((target) => target?.name === targetName && target.hp > 0)
     : null;
@@ -640,6 +691,7 @@ function resolveAction(state, battle, actionId, skillNameOverride, itemId, targe
         : firstActiveSkill(state);
     const skillName = active?.name;
     const skill = practicedSkill(player, skillName, active?.def || null);
+    const physical=skill?.physical && !hasGift(state,'arcane_master');
     if (!skill) {
       events.push({ kind: 'bad', text: '你尚未习得可催动的术法，只得挥拳上前。' });
       playerAttack(state, battle, rng, events, atk, enemy);
@@ -702,8 +754,8 @@ function resolveAction(state, battle, actionId, skillNameOverride, itemId, targe
             action: skillName,
             attacker: { realm: battle.playerRealm, stage: player.stage },
             target,
-            offense: mAtk,
-            defense: target.mDef ?? target.def
+            offense: physical ? atk : mAtk,
+            defense: physical ? target.def : target.mDef ?? target.def
           });
           if (!check.success) {
             events.push({
@@ -749,8 +801,8 @@ function resolveAction(state, battle, actionId, skillNameOverride, itemId, targe
             action: skillName,
             attacker: { realm: battle.playerRealm, stage: player.stage },
             target,
-            offense: mAtk,
-            defense: target.mDef ?? target.def
+            offense: physical ? atk : mAtk,
+            defense: physical ? target.def : target.mDef ?? target.def
           });
           if (check.success) {
             const { affinity, counter, ...dealt } = strike(state, battle, target, skill, charge, rng, check, events, pendingSpread);
@@ -823,6 +875,14 @@ function resolveAction(state, battle, actionId, skillNameOverride, itemId, targe
     coordinate(state, battle, focus, events);
   }
   if (!battle.over) allyAssist(battle, rng, events);
+  const m=player.miracles;
+  const prey=activeTarget(battle);
+  if(prey && !battle.over && hasGift(state,'shadow_lord') && m?.shadows && !m.resting){
+    const hit=dealTargetDamage(battle,prey,Math.ceil(atk*.15*m.shadows));
+    trackHit(battle,hit);
+    events.push({kind:'good',target:'enemy',...hit,text:m.shadows+' 道暗影合击，造成 '+hit.damage+' 点伤害。'});
+  }
+  if(battle.imprintRage && --battle.imprintRage.turns<=0) delete battle.imprintRage;
 
   const guarding = battle.defending;
   if (battle.mode === 'ambush' && enemy.hp <= 0) {
@@ -855,6 +915,11 @@ function resolveAction(state, battle, actionId, skillNameOverride, itemId, targe
     tickCooldowns(battle);
   }
 
+  if(!battle.over && hasGift(state,'nano_core') && battle.playerHp<battle.playerMaxHp){
+    const heal=Math.min(battle.playerMaxHp-battle.playerHp,Math.ceil(battle.playerMaxHp*.05));
+    battle.playerHp+=heal;
+    events.push({kind:'good',target:'player',heal,text:'纳米战甲修复，气血 +'+heal+'。'});
+  }
   if (!battle.over && inscription(state)==='聚灵' && battle.playerSpirit<battle.playerMaxSpirit) {
     const gain=Math.min(3,battle.playerMaxSpirit-battle.playerSpirit);
     battle.playerSpirit+=gain;
@@ -927,6 +992,7 @@ function useBattleItem(state, battle, itemId, events) {
 }
 
 function absorbPlayerShield(battle, raw) {
+  if(battle.golden) raw*=.5;
   let damage = Math.max(0, Math.round(raw));
   const shield = battle.playerStatus?.shield;
   let absorbed = 0;
@@ -969,6 +1035,8 @@ function hitChance(offense, defense, floor = 25, cap = 95) {
 
 /** 境界压制：越阶攻击的伤害会被压低，且单次伤害不能超过目标气血的一定比例。 */
 function suppressOutgoing(battle, target, amount) {
+  if(battle.annihilation) amount*=2;
+  if(battle.imprintRage) amount=Math.round(amount*(1+battle.imprintRage.value/100));
   const gap = realmGap(battle, target);
   if (!gap) return amount;
   const factor = 0.85 ** gap;
@@ -1071,23 +1139,29 @@ function strikeProfile(state, battle, target, skill, charge, split) {
   const affinity = rootSkillMultiplier(player, element);
   const counter = elementMult(element, target.element);
   const spread = skill && skillTarget(skill) === 'all' && split ? 0.7 : 1;
-  const martial = skill?.source==='finisher' && skill.physical;
+  const arcane=hasGift(state,'arcane_master');
+  const martial = skill?.physical && !arcane;
+  const magical = !martial && (skill || arcane);
   const base = martial ? attackOf(player,state)*(1+skill.active.power/100)*counter : skill
     ? magicAttackOf(player, state) * (1 + (Number(skill.active.power) || 0) / 100)
       * affinity * counter * spread * skillGrowthMultiplier(battle.playerRealm)
-    : attackOf(player, state);
-  const defense = skill && !martial ? target.mDef ?? target.def : target.def;
-  const pen = skill && !martial ? player.combat?.penMagic : player.combat?.penPhys;
+    : arcane ? magicAttackOf(player,state) : attackOf(player, state);
+  const defense = magical ? target.mDef ?? target.def : target.def;
+  const pen = magical ? player.combat?.penMagic : player.combat?.penPhys;
   let pathBonus = skill ? domainBonus(battle,skill) : 1;
   if (skill && !skill.source && follows(battle,'relic')) pathBonus *= 1.2;
   if (battle.path === 'sword' && !skill && battle.swordIntent === 2) pathBonus = 1.75;
   if (battle.path === 'mage' && skill && !skill.source && reaction) pathBonus *= 1.25;
   if (battle.path === 'rune' && skill?.source === 'scroll') pathBonus = 1.35;
   if (battle.path === 'blood' && !skill?.source && battle.playerHp < battle.playerMaxHp * 0.4) pathBonus *= 1.3;
+  if(hasGift(state,'nano_core') && player.miracles?.assault) pathBonus*=1.25;
   const rune=inscription(state);
   if (rune==='引雷' && element==='thunder') pathBonus*=1.2;
   if (rune==='藏锋' && charge) pathBonus*=1.25;
   if (rune==='破法' && status.shield?.value>0) pathBonus*=1.3;
+  if(!magical && hasGift(state,'blade_bone')) pathBonus*=1.5;
+  if(hasGift(state,'beast_king')) pathBonus*=.7;
+  if(hasGift(state,'ill_star')) pathBonus*=1+Math.min(10,battle.turn)*.1;
   const raw = (swing, level = 'success') => {
     const hit = Math.round(damageThrough(base * bonus * pathBonus * (chain ? 1.1 : 1), defense, pen, target.realm, swing) * CHECK_DAMAGE[level]);
     const detonation = reaction === '毒爆' ? Math.min(hit, (status.poison.value || 0) * status.poison.turns) : 0;
@@ -1105,7 +1179,7 @@ function isRestoration(skill) {
 export function previewStrike(state, battle, target, skill = null) {
   if (skill?.name) skill = practicedSkill(state.player, skill.name, skill);
   if (isRestoration(skill)) {
-    const power = skill.active.power * skillGrowthMultiplier(battle.playerRealm) * domainBonus(battle,skill);
+    const power = skill.active.power * skillGrowthMultiplier(battle.playerRealm) * domainBonus(battle,skill) * (hasGift(state,'benevolent_healer')?2:1);
     const value = Math.max(1, Math.round(power * (skill.mechanic === 'cleanse' ? 0.7 : 1)));
     return { heal: Math.max(0, Math.min(value, battle.playerMaxHp - battle.playerHp)) };
   }
@@ -1203,8 +1277,8 @@ function playerAttack(state, battle, rng, events, atk, enemy) {
     action: '欺身直取',
     attacker: { realm: battle.playerRealm, stage: player.stage },
     target: enemy,
-    offense: atk,
-    defense: enemy.def
+    offense: hasGift(state,'arcane_master')?magicAttackOf(player,state):atk,
+    defense: hasGift(state,'arcane_master')?(enemy.mDef??enemy.def):enemy.def
   });
   // 蓄势只对出手有效：命中与否都会耗尽
   const charge = battle.charge;
@@ -1430,17 +1504,50 @@ function enemyTurn(state, battle, rng, events, playerDef, actor, wasDefending, s
     return;
   }
   if (skill) {
-    castEnemySkill(state, battle, skill, events, playerDef, wasDefending, actor);
+    castEnemySkill(state, battle, skill, events, playerDef, wasDefending, actor, rng);
     return;
   }
   enemyBasicAttack(state, battle, rng, events, playerDef, wasDefending, actor);
 }
 
-function castEnemySkill(state, battle, skill, events, playerDef = 0, wasDefending = false, actor = battle.enemy) {
+function resistElement(state,battle,element,events){
+  if(!element) return false;
+  if(hasGift(state,'element_body') && element===state.player.immuneElement){
+    const gain=Math.min(battle.playerMaxSpirit-battle.playerSpirit,Math.ceil(battle.playerMaxSpirit*.1));
+    battle.playerSpirit+=gain;
+    events.push({kind:'good',text:'元素圣体吸收攻势，恢复 '+gain+' 点灵力。'});
+    return true;
+  }
+  if(element==='fire' && hasGift(state,'phoenix_line')){
+    events.push({kind:'good',text:'凤凰血脉不惧烈火。'});
+    return true;
+  }
+  return false;
+}
+function incomingFactor(player,element){
+  if(player.traits?.includes('element_body') && elementMult(element,player.immuneElement)>1) return 2;
+  return elementMultAgainstPlayer(player,element);
+}
+
+function castEnemySkill(state, battle, skill, events, playerDef, wasDefending, actor, rng) {
   const enemy = actor;
   const name = skill.name || STATUS_LABELS[skill.type] || '妖术';
   events.push({ kind: 'system', text: `${enemy.name}催动「${name}」。` });
   startCooldown(enemyCooldownGroup(battle, actor), skill.name || skill.type, skill);
+  if(hasGift(state,'dao_copy')) battle.imprint={...skill,name};
+  if(hasGift(state,'spell_eye') && (/幻|迷魂/.test(name)||rng.next()<.3)){
+    events.push({kind:'good',text:'破法之瞳看穿了「'+name+'」，术法消散。'});
+    return;
+  }
+  if(skill.type==='stun' && hasGift(state,'no_emotion')){
+    events.push({kind:'good',text:'太上忘情，心神不动。'});
+    return;
+  }
+  if(['attack','stun','poison'].includes(skill.type) && resistElement(state,battle,skill.element,events)) return;
+  if(hasGift(state,'primordial_body') && ['poison','stun'].includes(skill.type)){
+    events.push({kind:'good',text:'洪荒之体震散了「'+name+'」。'});
+    return;
+  }
   if (skill.type === 'attack') {
     const check = attackCheck(battle, {
       title: `妖术·${name}`,
@@ -1465,7 +1572,7 @@ function castEnemySkill(state, battle, skill, events, playerDef = 0, wasDefendin
       return;
     }
     const base = (Number(enemy.mAtk) || enemy.atk) * (1 + (Number(skill.power) || 20) / 100);
-    const counter = elementMultAgainstPlayer(state.player, skill.element) * (inscription(state)==='镇魂' ? 0.85:1);
+    const counter = incomingFactor(state.player, skill.element) * (inscription(state)==='镇魂' ? 0.85:1);
     let damage = Math.round(
       damageThrough(base, magicDefenseOf(state.player, state), enemy.penMagic, battle.playerRealm) *
         CHECK_DAMAGE[check.level] *
@@ -1473,6 +1580,8 @@ function castEnemySkill(state, battle, skill, events, playerDef = 0, wasDefendin
     );
     if (wasDefending) damage = Math.max(1, Math.round(damage * 0.5));
     damage = Math.max(1, Math.round(amplifyIncoming(battle, enemy, damage)));
+    if(hasGift(state,'primordial_body')) damage=Math.round(damage*.1);
+    if(hasGift(state,'nano_core') && !state.player.miracles?.assault) damage=Math.round(damage*.75);
     const shielded = absorbPlayerShield(battle, damage);
     damage = shielded.damage;
     check.damage = damage;
@@ -1606,15 +1715,21 @@ function enemyBasicAttack(state, battle, rng, events, playerDef, wasDefending = 
     return;
   }
   const enrage = Number(statusOf(battle, actor).enrage?.value) || 0;
-  const elementFactor = elementMultAgainstPlayer(state.player, enemy.element);
+  if(resistElement(state,battle,enemy.element,events)) return;
+  const elementFactor = incomingFactor(state.player, enemy.element);
+  const fragile=hasGift(state,'paint_immortal');
   let raw =
     damageThrough(enemy.atk, playerDef, enemy.penPhys, battle.playerRealm, rng.float(0.85, 1.15)) *
     CHECK_DAMAGE[check.level] *
-    elementFactor;
+    elementFactor*(fragile?1.5:1);
   if (enrage > 0) raw *= 1 + enrage / 100;
   let damage = Math.max(1, Math.round(raw));
   if (wasDefending) damage = Math.max(1, Math.round(damage * 0.5));
   damage = Math.max(1, Math.round(amplifyIncoming(battle, enemy, damage)));
+  if(hasGift(state,'nano_core')){
+    events.push({kind:'good',target:'player',text:'纳米战甲化解了物理攻击。'});
+    return;
+  }
   const shielded = absorbPlayerShield(battle, damage);
   damage = shielded.damage;
   check.damage = damage;
@@ -1641,7 +1756,7 @@ function enemyBasicAttack(state, battle, rng, events, playerDef, wasDefending = 
     kind: 'enemy',
     text: `${enemy.name}还击，造成 ${damage} 点伤害${
       shielded.absorbed ? `（护盾抵消 ${shielded.absorbed}）` : ''
-    }${enrage > 0 ? '（煞气增伤）' : ''}${
+    }${fragile?'（画中仙肉身脆弱）':''}${enrage > 0 ? '（煞气增伤）' : ''}${
       elementFactor > 1 ? '（属性相克）' : elementFactor < 1 ? '（为你灵根所抑）' : ''
     }。`,
     target: 'player',
@@ -1653,6 +1768,18 @@ function enemyBasicAttack(state, battle, rng, events, playerDef, wasDefending = 
 
 function tryTalisman(state, battle, events, damage) {
   if (battle.testMode || battle.mode === 'spar') return false;
+  const gift=rescue(state,battle);
+  if(gift){
+    const rewrite=gift==='剧本篡改者';
+    if(gift==='凤凰血脉') battle.playerSpirit=battle.playerMaxSpirit;
+    battle.playerHp=rewrite||gift==='凤凰血脉'?battle.playerMaxHp:Math.ceil(battle.playerMaxHp*.3);
+    if(rewrite){
+      battle.playerSpirit=battle.playerMaxSpirit;
+      grantWard(battle,events,gift,battle.playerMaxHp,3);
+    }
+    events.push({kind:'good',target:'player',text:gift+'逆转死局，气血恢复至 '+battle.playerHp+'。'});
+    return true;
+  }
   if (!battle.runeSaved && inscription(state)==='护主') {
     battle.runeSaved=true;
     battle.playerHp=1;
@@ -1676,7 +1803,7 @@ function tryTalisman(state, battle, events, damage) {
 function tickStatuses(state, battle, events) {
   const poison = battle.playerStatus?.poison;
   if (poison && poison.turns > 0) {
-    const damage = Math.max(1, Math.round(Number(poison.value) || 1));
+    const damage = Math.max(1, Math.round((Number(poison.value) || 1)*(battle.golden ? .5:1)));
     battle.playerHp = Math.max(0, battle.playerHp - damage);
     trackTaken(battle, damage);
     events.push({
@@ -1809,12 +1936,12 @@ function settleBattle(state, battle, choice) {
     if (battle.mode === 'ordeal') state.player.heartDemon = Math.max(0, (state.player.heartDemon || 0) - 5);
     if (battle.mode === 'race') addItem(state, 'beast_core', 1);
     const totalExp = targets.reduce((sum, target) => sum + (Number(target.exp) || 0), 0);
-    const rate = !extra ? 1 : ['levy', 'plunder'].includes(choice) ? 1.5 : 0;
+    const rate = !extra || (bond && hasGift(state,'natural_dao')) ? 1 : ['levy', 'plunder'].includes(choice) ? 1.5 : 0;
     const totalStones = Math.round(rate * targets.reduce((sum, target) => sum + (Number(target.stones) || 0), 0));
     const events = gainExp(state, totalExp);
     state.player.stones += totalStones;
     const rng = createRng((battle.seed ^ 0x9e3779b9) >>> 0);
-    const allowDrop = !bond && !['spar', 'escort', 'ordeal'].includes(battle.mode);
+    const allowDrop = !bond && !(extra && choice==='enslave') && !['spar', 'escort', 'ordeal'].includes(battle.mode);
     const manual = allowDrop && dropSkillManual(state, enemy, () => rng.next());
     let drop = manual ? manual.id : null;
     if (allowDrop && !drop && rng.next() < 0.5) drop = 'beast_core';
@@ -1838,7 +1965,11 @@ function settleBattle(state, battle, choice) {
       : `你击败了${foeText}，得修为 ${totalExp}、灵石 ${totalStones}${
           dropName ? `、${dropName}×1` : ''
         }。`;
-    const practice = settlePractice(state, battle);
+    const practice = [...settlePractice(state, battle),...mythicVictory(state,battle,extra?choice:'normal')];
+    if(hasGift(state,'fortune_thief') && !['spar','ordeal'].includes(battle.mode) && state.player.luck<60 && rng.next()<.3){
+      state.player.luck++;
+      practice.push('窃天者窃得一缕气运，气运 +1。');
+    }
     for (const id of Object.keys(battle.bondsUsed || {})) {
       const note = nourishRelic(state,id);
       rememberSpirit(state,id,'第'+state.turn+'回，与主人合力击败'+foeText+'。',5);
@@ -1890,7 +2021,7 @@ function settleBattle(state, battle, choice) {
     state.player.hp = 1;
     // 败北代价：气血只余一线，慌乱中遗失部分灵石与修为
     const stones = Math.max(0, Math.round(Number(state.player.stones) || 0));
-    const lostStones = Math.min(stones, Math.max(5, Math.round(stones * 0.1)));
+    const lostStones = hasGift(state,'world_trade')?0:Math.min(stones, Math.max(5, Math.round(stones * 0.1)));
     state.player.stones = stones - lostStones;
     const exp = Math.max(0, Math.round(Number(state.player.exp) || 0));
     const lostExp = Math.min(exp, Math.max(2, Math.round(stageNeed(state.player) * 0.2)));

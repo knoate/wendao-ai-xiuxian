@@ -1,3 +1,4 @@
+import {stoneText} from '../game/mythic.js';
 import { runeRecipes } from '../game/runes.js';
 import { runeRoom } from './runes.js';
 import { forgeRoom } from './forge.js';
@@ -106,7 +107,7 @@ export function workshop(state, kind, selection, changed, switchMode) {
       dan && el('details',{},el('summary',{},'凡品 · '+pillDef(recipe,'common').desc),
         ...order.filter(q=>q!=='common').map(q=>note(gradeName(q)+' · '+pillDef(recipe,q).desc))),
       el('div', { class: 'atelier-cost' }, ...needs.map(([name, have, need]) =>
-        el('span', { class: have < need ? 'short' : '' }, `${name} ${have}/${need}`))),
+        el('span', { class: have < need ? 'short' : '' }, `${name} ${name==='灵石'?stoneText(state.player):have}/${need}`))),
       row(note(actual ? `可制 ${max} 次 · 本批至少得 ${actual * (recipe.fixed?.qty || 1)}` : '所列为单次用量'), submit),
       record && note(`累计制作 ${record.times} 次 · 收获 ${record.total} 件`)));
   }

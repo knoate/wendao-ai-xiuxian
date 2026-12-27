@@ -1,3 +1,4 @@
+import { normalizeRoutes, modelRoute, profileConfig } from '../../../shared/model-routes.js';
 import {
   DEFAULT_SETTINGS,
   BUILTIN_LORE,
@@ -211,6 +212,7 @@ export function createStore({ fs, cipher } = {}) {
     return {
       baseURL: raw.api.baseURL,
       model: raw.api.model,
+      modelRoutes: normalizeRoutes(raw.modelRoutes),
       gen: raw.gen,
       reading,
       hasKey: Boolean(key),
@@ -370,7 +372,7 @@ export function createStore({ fs, cipher } = {}) {
       if (patch.image.clearKey === true) image.keyCipher = '';
     }
 
-    await writeJson('settings.json', { api, gen, summary, update, reading, image });
+    await writeJson('settings.json', { api, gen, summary, update, reading, image, modelRoutes: normalizeRoutes(patch.modelRoutes ?? raw.modelRoutes) });
     return getSettings();
   }
 
@@ -395,14 +397,20 @@ export function createStore({ fs, cipher } = {}) {
 
   async function getApiConfig(route = 'narrative') {
     const raw = await readSettingsRaw();
-    if (route === 'summary') {
+    const {source,model}=modelRoute(raw.modelRoutes,route);
+    if(source.startsWith('profile:')){
+      const profile=(await readProfiles()).find(p=>p.id===source.slice(8));
+      const key=profile?.api?.keyCipher ? await secrets.decrypt(profile.api.keyCipher) : '';
+      return profileConfig(profile,key,model);
+    }
+    if (source === 'summary') {
       const summary = { ...DEFAULT_SETTINGS.summary, ...(raw.summary || {}) };
       const summaryKey = await secrets.decrypt(summary.keyCipher);
       const hasOverride = Boolean(summary.baseURL || summary.model || summaryKey);
       if (hasOverride) {
         return {
           baseURL: summary.baseURL || raw.api.baseURL,
-          model: summary.model || raw.api.model,
+          model: model || summary.model || raw.api.model,
           apiKey: summaryKey || (await secrets.decrypt(raw.api.keyCipher)),
           temperature: summary.temperature ?? raw.gen.temperature,
           topP: raw.gen.topP,
@@ -412,7 +420,7 @@ export function createStore({ fs, cipher } = {}) {
     }
     return {
       baseURL: raw.api.baseURL,
-      model: raw.api.model,
+      model: model || raw.api.model,
       apiKey: await secrets.decrypt(raw.api.keyCipher),
       ...raw.gen
     };
@@ -494,6 +502,7 @@ export function createStore({ fs, cipher } = {}) {
         keyCipher: profile.api?.keyCipher || ''
       },
       gen: { ...DEFAULT_SETTINGS.gen, ...(profile.gen || {}) },
+      modelRoutes: normalizeRoutes(raw.modelRoutes),
       summary: { ...DEFAULT_SETTINGS.summary, ...(raw.summary || {}) },
       update: { ...DEFAULT_SETTINGS.update, ...(raw.update || {}) },
       reading: { ...DEFAULT_SETTINGS.reading, ...(raw.reading || {}) },

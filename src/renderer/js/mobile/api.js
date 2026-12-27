@@ -106,7 +106,7 @@ export async function installMobileApi() {
         result = await llm.chat(
           `nai-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
           messages,
-          { temperature: attempt === 0 ? 0.3 : 0.5, maxTokens: 500 }
+          { route:'mobileTags', temperature: attempt === 0 ? 0.3 : 0.5, maxTokens: 500 }
         );
       } catch {
         return text;

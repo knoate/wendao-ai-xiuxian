@@ -1,3 +1,4 @@
+import {stoneText} from '../game/mythic.js';
 import { guildPanel } from './guild.js';
 import { workshop } from './workshop.js';
 import { evolutionJournal } from './relic-history.js';
@@ -566,7 +567,7 @@ export function openBag({ state, onChanged, initialMode = 'items' } = {}) {
   const render = () => {
     const atMarket = isAtMarket(state);
     const body = el('div', { class: 'form' });
-    body.append(el('div', { class: 'bag-head' }, el('span', {}, '灵石'), el('b', {}, state.player.stones)));
+    body.append(el('div', { class: 'bag-head' }, el('span', {}, '灵石'), el('b', {}, stoneText(state.player))));
     if (mode === 'items') body.append(renderItems());
     else if (mode === 'guild') body.append(guildPanel(state,selection,changed,next=>{mode=next;selection.result='';render();}));
     else if (mode === 'journal') body.append(evolutionJournal(state,changed));

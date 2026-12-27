@@ -49,17 +49,19 @@ export function createLlm({ store, fs }) {
     await fs.writeText(LOG_PATH, JSON.stringify(list, null, 2));
   }
 
-  async function appendLog(entry) {
-    try {
+  // 三路演化可能同时完成，依次写入以免同一份旧日志覆盖其他请求。
+  let logWrites=Promise.resolve();
+  function appendLog(entry) {
+    logWrites=logWrites.then(async()=>{
       await writeLogs(mergeLlmLog(entry, await readLogs(), LLM_LOG_LIMIT));
-    } catch {
-      /* 日志写入失败不影响对话 */
-    }
+    }).catch(()=>{ /* 日志写入失败不影响对话 */ });
+    return logWrites;
   }
 
   async function chat(reqId, messages, opts = {}) {
     const route = opts.route || 'narrative';
     const cfg = await store.getApiConfig(route);
+    if (cfg.error) return {ok:false,error:cfg.error};
     if (!cfg.apiKey) {
       return { ok: false, error: '尚未配置 API Key，请先在「设置」中填写。' };
     }
@@ -142,6 +144,7 @@ export function createLlm({ store, fs }) {
     onDelta,
     logs: async () => ({ ok: true, logs: await readLogs() }),
     clearLogs: async () => {
+      await logWrites;
       await fs.remove(LOG_PATH);
       return { ok: true, logs: [] };
     }

@@ -1,3 +1,4 @@
+import {taskLabel} from './model-routes.js';
 /**
  * 模型调用日志的纯数据处理：桌面端与手机端共用，不依赖任何文件系统。
  */
@@ -19,6 +20,7 @@ const PREFIX_LABELS = {
 export function llmCallLabel(reqId, route = '') {
   const prefix = String(reqId || '').split('_')[0];
   if (PREFIX_LABELS[prefix]) return PREFIX_LABELS[prefix];
+  if(taskLabel(route)) return taskLabel(route);
   return route === 'summary' ? '摘要模型' : '模型调用';
 }
 

@@ -1,0 +1,182 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createGameState,advanceTime,advanceHours,ensureStateDefaults,applyStateDelta,addItem,countItem,removeItem,upsertNpc,travelTo} from '../src/renderer/js/game/state.js';
+import {makeEnemy,traitTierOf,TRAITS,traitSummary,advanceCombat,maxHp} from '../src/renderer/js/game/stats.js';
+import {createRng} from '../src/renderer/js/util/rng.js';
+import {MYTHIC_TRAITS,mythicContext} from '../src/renderer/js/game/mythic.js';
+import {invokeGift,systemQuest} from '../src/renderer/js/game/mythic-actions.js';
+import {createBattle,battleTools,battleAction,finishBattle,previewStrike} from '../src/renderer/js/game/battle.js';
+import {caveFieldStatus,caveFieldYield} from '../src/renderer/js/game/cave.js';
+import {plantCaveField,harvestCaveField} from '../src/renderer/js/game/cave-actions.js';
+import {artSuccessRate} from '../src/renderer/js/game/proficiency.js';
+import {rollTravelEvent} from '../src/renderer/js/game/travel-events.js';
+import {studyManual} from '../src/renderer/js/game/learning.js';
+import {studyBlock} from '../src/renderer/js/game/story-study.js';
+import {isAtMarket,marketStock,buyItem,sellItem} from '../src/renderer/js/game/economy.js';
+import {hiddenTruth,publicPath} from '../src/renderer/js/game/ensemble.js';
+const start=(...traitIds)=>createGameState({name:'方越',gender:'男',rootId:'dual',backgroundId:'rogue',
+  startSceneId:'qixuanmen_gate',traitIds,creation:{mode:'free'},worldSettings:{societySeed:'world13'}});
+const load=s=>ensureStateDefaults(JSON.parse(JSON.stringify(s)));
+const foe=(skills=[])=>({...makeEnemy(0,0,7),skills,hp:2000,maxHp:2000,exp:0,stones:5});
+
+test('新命格每项 50 点，原有神迹保留，负魅力和属性正确显示',()=>{
+  assert.equal(MYTHIC_TRAITS.length,24);
+  assert.equal(TRAITS.filter(t=>t.tier==='mythic').length,26);
+  assert.equal(new Set(TRAITS.map(t=>t.id)).size,TRAITS.length);
+  for(const t of MYTHIC_TRAITS){
+    assert.equal(traitTierOf(t).points,50);
+    const s=load(start(t.id));
+    assert.ok(s.player.traits.includes(t.id));
+    assert.ok(mythicContext(s).includes(t.name));
+  }
+  assert.match(traitSummary(TRAITS.find(t=>t.id==='end_body')),/魅力 -10/);
+  assert.equal(mythicContext(start()),'');
+});
+
+test('轮回者与金榜赠物只发一次，残篇可学，金榜额外成长',()=>{
+  const s=load(start('wheel_return','origin_roll'));
+  const manuals=Object.values(s.customItems).filter(d=>d.kind==='manual');
+  assert.equal(manuals.length+countItem(s,'old_sword'),2);
+  const id=manuals.find(d=>d.name==='鸿蒙开天经残篇').id;
+  assert.ok(studyManual(s,id).ok);
+  const t=load(s);
+  assert.ok(t.player.skills.includes('鸿蒙开天经'));
+  assert.equal(countItem(t,id),0);
+  const p=t.player, other=structuredClone(p);
+  other.traits=[];
+  advanceCombat(p,createRng(1));advanceCombat(other,createRng(1));
+  for(const k of Object.keys(p.combat)) assert.ok(p.combat[k]>other.combat[k],k);
+});
+
+test('世界之子只遇善缘并可反复保命，剧本篡改者跨存档仅一次',()=>{
+  const s=start('rewrite_fate');
+  const suffer=t=>applyStateDelta(t,{hp:-99999,flags:{dead:true}});
+  suffer(s);
+  assert.ok(!s.flags.dead && s.player.hp===maxHp(s.player,s));
+  const b=load(s);
+  suffer(b);
+  assert.ok(b.flags.dead);
+  const hero=start('world_child');
+  suffer(hero);suffer(hero);
+  assert.ok(!hero.flags.dead);
+  assert.equal(rollTravelEvent({player:hero.player,random:()=>0}).kind,'find');
+  assert.equal(rollTravelEvent({player:start('wheel_return').player,random:()=>0}).encounter.name,'轮回宿敌');
+  hero.player.age=hero.player.lifespan-1;
+  advanceTime(hero,360);
+  assert.ok(hero.flags.dead);
+});
+
+test('道法自然、掌天瓶按灵田实际时间生效，采收后可复种',()=>{
+  const s=start('natural_dao','sky_vial'), plain=start();
+  for(const key of ['alchemy','talisman','forge']) assert.ok(artSuccessRate(s,key)>artSuccessRate(plain,key));
+  assert.ok(caveFieldYield(s)>caveFieldYield(plain));
+  s.cave.owned=true; addItem(s,'spirit_herb',1);
+  assert.match(plantCaveField(s).message,/1 小时/);
+  assert.equal(caveFieldStatus(s).state,'growing');
+  const t=load(s); advanceHours(t,1);
+  assert.ok(harvestCaveField(t).ok);
+  assert.ok(plantCaveField(t).ok);
+  assert.equal(caveFieldStatus(t).state,'growing');
+});
+
+test('与道合真按日增长，虚空行者跨越阻隔，三千大道仍需残卷',()=>{
+  const s=start('dao_union','void_walker','all_paths');
+  advanceTime(s,3);
+  assert.ok(s.player.exp>0);
+  const n=s.map.nodes.find(n=>n.id!==s.map.currentId);
+  n.discovered=false;
+  assert.ok(travelTo(s,n.id,'blink').ok);
+  assert.equal(s.map.currentId,n.id);
+  assert.notEqual(n.discovered,false);
+  assert.equal(studyBlock(s,{realm:7,root:'ice',prerequisite:'先天功'}),'');
+  assert.match(studyBlock(s,{requiresManual:true}),/残卷/);
+});
+
+test('唯一神性招致敌视，观测者能够辨认奇命',()=>{
+  const s=start('sealed_god','seer');
+  assert.equal(countItem(s,'sealed_seal'),1);
+  upsertNpc(s,{name:'渡真',identity:'佛门僧人'});
+  assert.ok(s.npcs.find(n=>n.name==='渡真').affinity<0);
+  const n=s.ensemble.strangers.find(n=>n.way.fate==='modern');
+  assert.equal(hiddenTruth(n),true);
+  assert.match(publicPath(n,s),/现世穿越者/);
+});
+
+test('创世、剑制、熔炉校验来源和消耗，所得可读档',()=>{
+  const s=start('creation_blood','sword_domain','all_furnace','pangu_heir');
+  assert.equal(invokeGift(s,'sword_domain','iron_sword').ok,false);
+  const hp=s.player.hp;
+  assert.ok(invokeGift(s,'creation_blood','iron_sword').ok);
+  assert.ok(s.player.hp<hp);
+  removeItem(s,'iron_sword',1);
+  assert.ok(invokeGift(s,'sword_domain','iron_sword').ok);
+  assert.ok(invokeGift(s,'sword_domain','iron_sword').ok);
+  assert.equal(countItem(s,'iron_sword'),2);
+  assert.ok(invokeGift(s,'all_furnace',s.player.skills[0],'血脉·盘古遗泽').ok);
+  const t=load(s);
+  assert.ok(t.customSkills[t.player.skills.at(-1)].active);
+  t.player.hp=1;
+  assert.equal(invokeGift(t,'creation_blood','heal_pill').ok,false);
+  assert.equal(invokeGift(t,'world_trade').ok,false);
+});
+
+test('系统任务交付一次，万界商铺可随地交易并补充灵石',()=>{
+  const s=start('quest_system','world_trade');
+  const q=systemQuest(s);
+  addItem(s,q.id,q.qty);
+  assert.ok(invokeGift(s,'quest_system').ok);
+  assert.equal(countItem(s,q.id),0);
+  assert.equal(invokeGift(s,'quest_system').ok,false);
+  assert.equal(load(s).player.miracles.missions,1);
+  assert.ok(isAtMarket(s));
+  const cash=s.player.stones;
+  assert.ok(marketStock(s).some(row=>row.id==='iron_sword'));
+  assert.ok(buyItem(s,'iron_sword').ok);
+  assert.ok(sellItem(s,'iron_sword').ok);
+  assert.equal(s.player.stones,cash);
+});
+
+test('噬魂、影军和盘古遗泽不重复结算，切磋不计击杀',()=>{
+  const s=start('soul_lord','shadow_lord','pangu_heir');
+  const b=createBattle(s,foe());
+  b.enemy.hp=0; b.over=true;b.winner='player';
+  finishBattle(s,b);finishBattle(s,b);
+  const t=load(s);
+  assert.equal(t.player.miracles.shadows,1);
+  assert.deepEqual(t.player.miracles.growth,{atk:2,mAtk:1,mp:1,hp:5,def:1});
+  const spar=createBattle(t,foe());
+  spar.mode='spar';spar.enemy.hp=0;spar.over=true;spar.winner='player';
+  finishBattle(t,spar);
+  assert.deepEqual(t.player.miracles,s.player.miracles);
+  const next=createBattle(t,foe());
+  battleAction(t,next,'defend');
+  assert.ok(next.enemy.hp<next.enemy.maxHp);
+});
+
+test('言出法随消耗法力止戈，洪荒之体抗毒，摹写神通只消耗一次气血',()=>{
+  const s=start('true_word','primordial_body','dao_copy');
+  const b=createBattle(s,foe([{name:'腐骨',type:'poison',value:10,turns:3,chance:100}]));
+  const before=b.playerSpirit;
+  battleAction(s,b,'tool',null,'decree_stop');
+  assert.ok(b.playerSpirit<before && !b.imprint);
+  battleAction(s,b,'defend');
+  assert.equal(b.imprint.name,'腐骨');
+  assert.ok(!b.playerStatus.poison);
+  b.enemy.skills=[];
+  const hp=b.playerHp;
+  battleAction(s,b,'tool',null,'imprint');
+  assert.ok(b.playerHp<hp && b.enemyStatus.poison);
+  assert.ok(!battleTools(s,b,b.enemy).some(t=>t.key==='imprint'));
+});
+
+test('终焉魔体预览伤害翻倍，纳米战甲物免且可自愈',()=>{
+  const s=start('nano_core','end_body');
+  const b=createBattle(s,foe());
+  const hit=previewStrike(s,b,b.enemy);
+  b.annihilation=false;
+  assert.equal(hit.max,2*previewStrike(s,b,b.enemy).max);
+  b.playerHp=1;b.enemy.atk=999999;
+  for(let i=0;i<8;i++) battleAction(s,b,'defend');
+  assert.ok(b.playerHp>1&&!b.over);
+  assert.ok(b.log.some(e=>e.text.includes('纳米战甲化解')));
+});

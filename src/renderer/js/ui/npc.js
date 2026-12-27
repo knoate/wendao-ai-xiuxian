@@ -2,6 +2,7 @@ import { episodePrompt, waitDays, writeEpisode } from '../game/npc-episode.js';
 import { living } from '../game/npc-destiny.js';
 import { extractJsonText } from '../game/evolution.js';
 import { getState } from '../core/state.js';
+import {publicPath} from '../game/ensemble.js';
 import { lifePlan, bondLabel, progressText, rapidRise, correctRise } from '../game/npc-destiny.js';
 import { knownFacts } from '../game/memory.js';
 import { el, clear } from '../util/dom.js';
@@ -377,7 +378,7 @@ function renderNpcProfile(container, state, npc, ctx) {
       const result=await getApi().llm.chat(uid('npc-life'),[
         {role:'system',content:'你是修仙世界的人物志执笔人。仅输出一个 JSON 对象，唯一字段为 npcEpisode。'},
         {role:'user',content:input}
-      ],{route:'summary',temperature:0.75,maxTokens:500});
+      ],{route:'npc',temperature:0.75,maxTokens:500});
       if (!predict.isConnected || state!==getState() || state.turn!==turn || input!==episodePrompt(state,npc)) {
         status.textContent='人物状态已变化，请重新打开人物页。';
         return;
@@ -409,6 +410,7 @@ function renderNpcProfile(container, state, npc, ctx) {
     interact,
     el('section',{class:'npc-destiny'},
       el('h4',{},'众生有命'),
+      npc.way && el('p',{},publicPath(npc,state)),
       el('strong',{},lifePlan(npc,state.time)),
       progress && el('p',{},progress),
       el('p',{},'每旬记事，月末结交。'),

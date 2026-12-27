@@ -1,10 +1,17 @@
+import {ELEMENT_CHOICES,holds,studyBan,noBond,limitBond,studyRate} from './legend.js';
+import {hasGift,rescue,shopBalance} from './mythic.js';
+import {createSkillManual} from './learning.js';
+import {initEnsemble} from './ensemble.js';
+import { storyEvent, observeDepartures } from './story-events.js';
 import { readWorldNews } from './world-news.js';
 import { episodeCandidate, writeEpisode } from './npc-episode.js';
 import { guildDay, reduceWorks } from './guild.js';
+import { birthWorld, worldOriginText } from './birth-world.js';
 import { ensureTempest, advanceTempest } from './tempest.js';
 import { restoreThreads, turnWheel } from './causality.js';
 import { advanceLives, normalizeDestiny } from './npc-destiny.js';
-import { creationRules, setupOpening } from './opening.js';
+import { buildBiography } from './biography.js';
+import { creationRules, setupOpening, prologueOffer } from './opening.js';
 import { sagaOffers, sagaChoices, checkStage, closeSaga, tickFronts, openFront, sagaRewards } from './quest-sagas.js';
 import { prepareCommission } from './quest-director.js';
 import { measure, pending, tracked, questDay, deliveryIssue } from './quest-progress.js';
@@ -120,6 +127,7 @@ export function createGameState({
   rootId,
   rootElement,
   rootElements,
+  immuneElement,
   backgroundId,
   traitId,
   traitIds,
@@ -131,7 +139,7 @@ export function createGameState({
   startSceneId,
   startScene: providedScene,
   creation,
-  lifePath
+  lifePath, lifeSettings, prologue, worldSettings
 }) {
   const root = ROOTS.find((item) => item.id === rootId) || ROOTS[2];
   const bg = backgroundOf(backgroundId);
@@ -316,7 +324,7 @@ export function createGameState({
     state.flags.lifePathDone = true;
     state.opening.lifeTalentName = path.talent?.name || '';
     state.opening.lifeSummary = path.summary || '';
-    for (const bond of path.bonds || []) upsertNpc(state, bond);
+
     player.hp = maxHp(player, state);
     player.spirit = maxSpirit(player, state);
   }
@@ -337,11 +345,13 @@ export function createGameState({
   }
   // 命格、传承与前半生附带的属性，最后统一叠在开局属性之上
   ensureCombat(player);
+  // 旧版五轮人生模板也已把天赋计入合计值。
+  const mergedTalent=path?.includesTalent || (path?.choices?.length===5 && path?.fields);
   const bonusList = [
     ...traits.map((trait) => trait.combat || {}),
     boon?.combat || {},
     path?.combat || {},
-    path?.talent?.combat || {}
+    mergedTalent?{}:path?.talent?.combat || {}
   ];
   for (const bonus of bonusList) {
     for (const [key, value] of Object.entries(bonus)) {
@@ -353,13 +363,33 @@ export function createGameState({
     baseLuck +
       Math.round(Number(boon?.luck) || 0) +
       Math.round(Number(path?.luck) || 0) +
-      Math.round(Number(path?.talent?.luck) || 0),
+      (mergedTalent?0:Math.round(Number(path?.talent?.luck) || 0)),
     1,
     60
   );
-  player.hp = maxHp(player, state);
-  player.spirit = maxSpirit(player, state);
-
+  if(holds(player,'element_body')) player.immuneElement=Object.hasOwn(ELEMENT_CHOICES,immuneElement)?immuneElement:elements[0]||'metal';
+  if(holds(player,'long_blood')){
+    player.lifespan*=2;
+    player.desire=20;
+  }
+  if(holds(player,'spirit_link')){
+    player.relicBonds={...player.relicBonds,heart_mirror:{level:0,trust:0,memory:[]}};
+    player.desire??=10;
+  }
+  if(holds(player,'puppet_lord')) upsertBeast(state,{name:'玄铁傀儡',kind:'puppet',status:'bonded',location:state.location});
+  if(holds(player,'gu_master')) upsertBeast(state,{name:'碧鳞蛊',kind:'spirit',species:'灵蛊',status:'bonded',location:state.location});
+  player.skills=player.skills.filter(name=>!studyBan(player,name,SKILLS[name]));
+  player.hp=maxHp(player,state);
+  player.spirit=maxSpirit(player,state);
+  if(creation || path || lifeSettings){
+    const bio=state.biography=buildBiography(state,path,lifeSettings);
+    if(worldSettings){
+      state.birthWorld=birthWorld(state,worldSettings);
+    }
+    for(const bond of bio.bonds) upsertNpc(state,bond);
+    upsertFaction(state,{name:bio.clan,type:'clan',reputation:state.birthWorld?.initial??10,note:'少时家门 · '+bio.home});
+    addTimeline(state,{kind:'event',title:'少年立志 · '+bio.temper,text:bio.story});
+  }
   for (const item of state.inventory) recordCodexItem(state, item.id, 0);
 
   addLog(state, 'system', `你以${root.name}之资、${bg.name}之身，踏入仙途。`, {
@@ -385,8 +415,31 @@ export function createGameState({
       text: path.summary
     });
   }
+  if(hasGift(state,'wheel_return')){
+    if(createRng(player.rngSeed).next()<0.5) addItem(state,'old_sword',1);
+    else createSkillManual(state,{name:'宿世归元诀',type:'attack',element:'water',power:35},'前世');
+  }
+  if(hasGift(state,'origin_roll')){
+    const manual=createSkillManual(state,{name:'鸿蒙开天经',type:'attack',element:'light',power:40},'鸿蒙金榜');
+    state.customItems[manual.id].desc='神级功法残篇。循金榜留下的道纹，可研习鸿蒙开天经。';
+  }
   if(creation) setupOpening(state,creationRules(creation),traits);
-  return ensureStateDefaults(state);
+  ensureStateDefaults(state);
+  if(state.birthWorld){
+    const {power,order,sides}=state.birthWorld;
+    const m=state.map;
+    m.order=order;
+    m.sectPower=Object.fromEntries([[sides[0],power],[sides[1],-power]]);
+    if(m.front?.sect && m.front.issuer===sides[0]) m.front.opponent=sides[1];
+    addTimeline(state,{kind:'world',title:'初入世局',text:worldOriginText(state)});
+  }
+  if(creation){
+    const offer=prologue && prologue!=='origin' && prologueOffer(sagaOffers(state),prologue);
+    const branch=offer && acceptSaga(state,offer).quest;
+    state.opening.prologue=branch?prologue:'origin';
+    state.opening.firstQuestId=(branch||state.quests[0]).id;
+  }
+  return state;
 }
 
 /**
@@ -513,9 +566,9 @@ export function ensureStateDefaults(state) {
   player.rootElements = elements;
   player.rootElement = elements[0] || '';
   player.rootAwakened = Boolean(player.rootAwakened);
-  player.heartDemon = Math.max(0, Number(player.heartDemon) || 0);
+  player.heartDemon = holds(player,'no_emotion')?0:Math.max(0, Number(player.heartDemon) || 0);
   player.karma = Array.isArray(player.karma) ? player.karma.filter((entry) => typeof entry === 'string') : [];
-  player.stones = Math.max(0, Math.round(Number(player.stones) || 0));
+  player.stones = hasGift(state,'world_trade')?shopBalance:Math.max(0, Math.round(Number(player.stones) || 0));
   player.reputation = clampInt(player.reputation, -999, 999);
   if (!Array.isArray(state.inventory)) state.inventory = [];
   state.inventory = mergeItems(
@@ -557,6 +610,8 @@ export function ensureStateDefaults(state) {
   player.spirit = clampInt(player.spirit, 0, maxSpirit(player, state));
   player.rngSeed = (Number(player.rngSeed) >>> 0) || (Date.now() >>> 0);
   if (!Array.isArray(state.history)) state.history = [];
+  if(state.storyEvents) state.storyEvents=Array.isArray(state.storyEvents)?
+    state.storyEvents.filter(e=>typeof e?.fact==='string' && Number.isInteger(e.priority)).slice(-24):[];
   // 清理旧存档中由 SillyTavern 预设留下的 XML 包装，避免继续污染上下文
   state.history = state.history
     .filter((message) => message && typeof message.content === 'string')
@@ -605,6 +660,7 @@ export function ensureStateDefaults(state) {
       if (next.updatedTurn !== undefined) next.updatedTurn = Math.max(0, Number(next.updatedTurn) || 0);
       next.affinity = npcAffinity(next);
       next.companion = Boolean(next.companion);
+      limitBond(player,next);
       if (next.lastInteractTurn !== undefined) {
         next.lastInteractTurn = Number.isFinite(Number(next.lastInteractTurn))
           ? Math.max(0, Math.round(Number(next.lastInteractTurn)))
@@ -638,7 +694,7 @@ export function ensureStateDefaults(state) {
   state.opening = {};
   if(opening.rules) state.opening.rules=creationRules(opening.rules);
   for (const key of [
-    'legacyBoonName','lifeTalentName','source',
+    'legacyBoonName','lifeTalentName','source','prologue','firstQuestId',
     'backgroundId',
     'backgroundName',
     'traitId',
@@ -925,6 +981,7 @@ export function ensureStateDefaults(state) {
         const def=SKILLS[name] || state.customSkills[name] || player.skillStudy?.[name]?.def ||
           restoredSkill(name) || delta.skillDefs?.find(d=>d.name===name);
         if(!def || (!SKILLS[name] && !state.customSkills[name] && Object.keys(state.customSkills).length>=120)) continue;
+        if(studyBan(player,name,def)) continue;
         if(!SKILLS[name]) state.customSkills[name]=def;
         player.skills.push(name);
         if(player.skillStudy) delete player.skillStudy[name];
@@ -954,10 +1011,11 @@ export function ensureStateDefaults(state) {
   }
   // 旧存档：正文已写到更高境界而数值没跟上时，按最近一段正文对齐一次
   const lastAssistant = [...state.history].reverse().find((message) => message?.role === 'assistant');
-  if (lastAssistant?.content) syncRealmFromNarration(state, lastAssistant.content);
+  if (lastAssistant?.content && !lastAssistant.actionFacts) syncRealmFromNarration(state, lastAssistant.content);
   openFront(state);
   syncQuests(state);
   ensureTempest(state);
+  if(state.opening.rules || state.birthWorld) initEnsemble(state,state.birthWorld?.societySeed);
   return state;
 }
 
@@ -1016,6 +1074,14 @@ export function addItem(state, id, qty = 1, action = '获得', location = state.
   if (found) found.qty += amount;
   else state.inventory.push({ id, qty: amount });
   chronicle(state,id,action,amount,'',location);
+  const def=getItemDef(state,id);
+  if(hasGift(state,'sword_domain') && def?.slot && def.name.includes('剑')){
+    const m=state.player.miracles??={};
+    m.swords=[...new Set([...(m.swords||[]),id])];
+  }
+  if(!found && state.history?.length && def && (['superior','exquisite'].includes(def.quality)||['artifact','jade'].includes(def.kind))){
+    storyEvent(state,'relic:'+id,'在'+location+'得到「'+def.name+'」（'+action+'）。',{priority:2});
+  }
   syncQuests(state);
 }
 
@@ -1023,6 +1089,7 @@ export function removeItem(state, id, qty = 1, action = '消耗', detail = '') {
   const amount = Math.max(1, Math.round(Number(qty) || 1));
   const found = state.inventory.find((item) => item.id === id);
   if (!found || found.qty < amount) return false;
+  if(id==='heart_mirror' && holds(state.player,'spirit_link') && action!=='装备' && found.qty===amount) return false;
   found.qty -= amount;
   if (action!=='装备') reduceWorks(state,id,found.qty);
   chronicle(state,id,action,-amount,detail);
@@ -1215,6 +1282,7 @@ export function acceptSaga(state,offer){
     kind:a.member?'sect':a.key==='front'?'bounty':'event',faction:a.faction,rewards,objectives:a.steps.map(g=>g.text)},true);
   if(!result?.created) return {ok:false,message:'任务簿已满。'};
   const q=result.quest;
+  if(state.history?.length) storyEvent(state,'quest:'+q.id,'接下「'+q.title+'」，'+a.steps[0].text+'。');
   q.arc={...a,index:0,clears:state.flags.dungeonClears||0};
   if(a.key==='front') state.map.front.status='player';
   state.trackedQuestId=q.id;
@@ -1380,6 +1448,17 @@ function updateQuest(state,raw,internal) {
     addLog(state, 'danger', `任务失败「${quest.title}」。`);
   }
 
+  if(statusChanged && ['done','failed','abandoned'].includes(quest.status)){
+    const ending=({done:'已完成',failed:'未能完成',abandoned:'已放弃'})[quest.status];
+    const fact='「'+quest.title+'」'+ending+'。'+(quest.feedback||quest.note||'');
+    let scene='';
+    if(quest.status==='done' && quest.arc?.key==='familyFate'){
+      scene=quest.arc.choice==='restore'?'你把这笔资财留给了'+state.biography.clan+'。账簿翻过一页，家中总算有了周转的余地。':'你收好盘缠。走出旧宅时，身后的门轻轻合上了。';
+    }else if(quest.status==='done' && quest.arc?.key==='oldDebt'){
+      scene=state.chronicles.oldDebt.ending+'。一桩牵挂多年的旧事，至此有了答案。';
+    }
+    storyEvent(state,'quest:'+quest.id,fact,{priority:scene?3:2,scene});
+  }
   return { quest, created, statusChanged, events };
 }
 
@@ -1475,6 +1554,12 @@ export function addLog(state, type, text, meta = {}) {
 }
 
 export function touch(state) {
+  if(holds(state.player,'no_emotion')) state.player.heartDemon=0;
+  if(noBond(state.player)){
+    for(const n of state.npcs||[]) limitBond(state.player,n);
+  }
+  if(hasGift(state,'world_trade')) state.player.stones=shopBalance;
+  observeDepartures(state);
   syncQuests(state);
   state.updatedAt = new Date().toISOString();
 }
@@ -1502,10 +1587,11 @@ export function gainExp(state, amount) {
   const root = ROOTS.find((item) => item.id === player.roots) || ROOTS[2];
   const tired = staminaOf(player) < 20;
   const gained = Math.round(
-    (Number(amount) || 0) * (player.daoTitle==='life_100'?1.1:1) * (root.exp || 1) * (tired ? 0.6 : 1) * ((state.opening?.rules?.exp || 100)/100)
+    (Number(amount) || 0) * studyRate(player) * (player.daoTitle==='life_100'?1.1:1) * (root.exp || 1) * (tired ? 0.6 : 1) * ((state.opening?.rules?.exp || 100)/100)
   );
   const events = [];
   if (gained <= 0) return events;
+  const oldRealm=realmTitle(player);
   if (player.mortal) {
     player.mortal = false;
     player.lifespan = Math.max(player.lifespan, REALMS[player.realm]?.lifespan || 100);
@@ -1537,6 +1623,7 @@ export function gainExp(state, amount) {
       break;
     }
   }
+  if(oldRealm!==realmTitle(player)) storyEvent(state,'realm','修为由'+oldRealm+'晋入'+realmTitle(player)+'。',{priority:2});
   syncQuests(state);
   return events;
 }
@@ -1617,6 +1704,8 @@ function isAdvanceMention(text, start, length) {
 export function syncRealmFromNarration(state, text) {
   const player = state?.player;
   if (!player || typeof text !== 'string' || !text) return [];
+  // 群像世界里旁白中的进境也可能属于他人。角色必须通过实际修炼、突破结算。
+  if(state.ensemble || state.opening?.rules || state.birthWorld) return [];
   let best = null;
   REALM_MENTION.lastIndex = 0;
   let matched = REALM_MENTION.exec(text);
@@ -1681,8 +1770,13 @@ export function advanceTime(state, days, { onRoad = false } = {}) {
   const events = [];
   const player = state.player;
   if (!state.tempest) ensureTempest(state);
+  if(hasGift(state,'dao_union') && !state.flags.dead){
+    const gains=gainExp(state,2*totalDays);
+    if(gains.length) events.push('与道合真 · '+gains.join('，'));
+  }
   const previousPeriod=period(state.time);
   const newsOfPeople = advanceLives(state, totalDays);
+  for(const news of newsOfPeople.slice(-3)) storyEvent(state,'npc:'+news.split(/突破至|冲击/)[0],news);
   const roll = addDays(state.time, totalDays);
   guildDay(state,events);
   const outcomes=advanceTempest(state,totalDays);
@@ -1942,6 +2036,7 @@ export function confirmedSkillDelta(state,story){
 
 export function addSkill(state, name) {
   if (!name || state.player.skills.includes(name)) return false;
+  if(studyBan(state.player,name,SKILLS[name]||state.customSkills?.[name])) return false;
   state.player.skills.push(name);
   if (state.player.skillStudy) delete state.player.skillStudy[name];
   syncQuests(state);
@@ -1988,15 +2083,29 @@ export function recordSkillHistory(state, action, name, def, changes = []) {
   }
 }
 
+export function meetWanderer(state,name){
+  const npc=state.ensemble?.strangers.find(n=>n.name===name);
+  if(!npc || npc.dead) return {ok:false,message:'此人已不在访客名录中。'};
+  if(npc.location!==currentMapNode(state.map)?.name) return {ok:false,message:'请先前往'+npc.location+'。'};
+  if(!upsertNpc(state,npc)) return {ok:false,message:'人物志已满，暂时无法结识。'};
+  const message='你在'+npc.location+'与'+npc.identity+name+'互通了姓名。';
+  storyEvent(state,'meet:'+name,message);
+  addLog(state,'story',message);
+  touch(state);
+  return {ok:true,message};
+}
+
 export function upsertNpc(state, npc) {
   if (!npc?.name) return false;
   const name = String(npc.name).trim().slice(0, 40);
   if (!name) return false;
   const found = state.npcs.find((item) => item.name === name);
   if (found) {
+    const former=found.relationship;
     for (const key of NPC_FIELDS) {
       if (['skills', 'traits', 'life'].includes(key)) continue;
       if (npc[key] === undefined || npc[key] === '') continue;
+      if(found.way && ['realm','age','location','gender','identity','faction'].includes(key)) continue;
       found[key] = key === 'age' ? Math.round(Number(npc.age)) : npc[key];
     }
     // 人物会自己长进：新本领并入旧本领，同名以新数据覆盖
@@ -2009,7 +2118,7 @@ export function upsertNpc(state, npc) {
       found.traits = [...new Set(merged)].slice(0, 3);
     }
     if (npc.life && typeof npc.life === 'object') {
-      found.life = normalizeNpcLife({ ...found.life, ...npc.life });
+      found.life = normalizeNpcLife({ ...found.life, ...npc.life, ...(found.way?{goal:found.life.goal}:{}) });
     }
     Object.assign(found, normalizeNpcProfile(found));
     if (npc.affinity !== undefined) {
@@ -2020,14 +2129,23 @@ export function upsertNpc(state, npc) {
     } else if (npc.relationship !== undefined) {
       found.affinity = affinityForRelation(npc.relationship);
     }
+    limitBond(state.player,found);
+    if(former && former!==found.relationship) storyEvent(state,'bond:'+name,name+'与你的关系由'+former+'变为'+found.relationship+'。');
     if (npcRelationKind(found.relationship) === 'bad') found.companion = false;
     if (found.companion && state.location) found.location = state.location;
     found.updatedAt = new Date().toISOString();
     found.updatedTurn = state.turn;
     return true;
   }
-  if (state.npcs.length >= 60) return false;
+  if (state.npcs.length >= 60 || state.ensemble?.archive.some(n=>n.name===name)) return false;
+  const stranger=state.ensemble?.strangers.find(n=>n.name===name);
+  if(stranger){
+    if(stranger.location!==currentMapNode(state.map)?.name) return false;
+    state.ensemble.strangers=state.ensemble.strangers.filter(n=>n!==stranger);
+    npc={...npc,...stranger};
+  }
   const next = {
+    ...(stranger?{way:stranger.way,destiny:stranger.destiny}:{}),
     id: uid('npc'),
     name,
     firstMetTurn: state.turn,
@@ -2048,6 +2166,15 @@ export function upsertNpc(state, npc) {
   Object.assign(next, normalizeNpcProfile(next));
   next.affinity =
     npc.affinity !== undefined ? normalizeAffinity(npc.affinity) : affinityForRelation(next.relationship);
+  if(hasGift(state,'sealed_god') && /神祇|神明|天神|神族|神灵|神君|魔族|魔修|魔王|魔尊|仙人|仙君|真仙|天仙|仙族|佛门|佛修|罗汉|菩萨|佛陀/.test([next.identity,next.faction,next.realm].join(' '))){
+    next.affinity=Math.min(-60,next.affinity);
+    next.relationship=relationForAffinity(next.affinity,'仇敌');
+  }
+  if(holds(state.player,'ill_star') && !next.affinity){
+    next.affinity=-25;
+    next.relationship=relationForAffinity(-25,'不睦');
+  }
+  limitBond(state.player,next);
   next.companion = false;
   state.npcs.push(next);
   return true;
@@ -2062,6 +2189,7 @@ export function upsertBeast(state, raw) {
   const name = String(raw.name || '').trim().slice(0, 40);
   if (!name) return null;
   const found = state.beasts.find((item) => item.name === name);
+  if(holds(state.player,'beast_king') && (raw.kind||found?.kind)!=='puppet' && (!raw.status||['wild','friendly'].includes(raw.status))) raw={...raw,status:'bonded'};
   if (found) {
     const previousStatus = found.status;
     const next = sanitizeBeast(raw, found);
@@ -2416,6 +2544,11 @@ export function travelTo(state, targetId, mode='foot', {story=false}={}) {
     if (!state.visited.includes(n.id)) state.visited.push(n.id);
     found.push(...revealAround(map,n,state.turn));
   }
+  if(to.discovered===false && mode==='blink' && hasGift(state,'void_walker')){
+    to.discovered=true;
+    to.changedTurn=state.turn;
+    found.push(to.name);
+  }
   map.currentId=to.id;
   map.currentPlaceId=null;
   openFront(state);
@@ -2431,7 +2564,7 @@ export function travelTo(state, targetId, mode='foot', {story=false}={}) {
     (found.length?'新发现「'+found.join('、')+'」。':'');
   addLog(state,'map',message);
   // 剧情旅行的事件由正文给出，避免重复触发第二场遭遇。
-  const event=story || !days || state.flags.dead ? null : rollTravelEvent({from,to,weather:departure,routeDanger:plan.danger});
+  const event=story || !days || state.flags.dead ? null : rollTravelEvent({from,to,player:state.player,weather:departure,routeDanger:plan.danger});
   if (event) {
     applyTravelEvent(state,event);
     events.push(event.text);
@@ -2519,7 +2652,7 @@ export function applyStateDelta(state, delta, {narrative='',journey=delta,commis
     const diff = Math.round(player.spirit - before);
     if (diff !== 0) changes.push(`灵力 ${signed(diff)}`);
   }
-  if (Number.isFinite(delta.stones) && delta.stones !== 0) {
+  if (!hasGift(state,'world_trade') && Number.isFinite(delta.stones) && delta.stones !== 0) {
     const actual = Math.max(-player.stones, Math.round(delta.stones));
     player.stones += actual;
     if (actual) changes.push('灵石 ' + signed(actual));
@@ -2602,6 +2735,8 @@ export function applyStateDelta(state, delta, {narrative='',journey=delta,commis
   applyStudy(state,delta,changes);
   for (const name of delta.skills || []) {
     if (manuals.has(name)) continue;
+    const ban=studyBan(player,name,SKILLS[name]||state.customSkills?.[name]||delta.skillDefs?.find(d=>d.name===name));
+    if(ban){events.push(ban);continue;}
     if (delta.skillDefs?.some(def => def.name === name)) continue;
     state.customSkills = state.customSkills || {};
     if (
@@ -2623,6 +2758,8 @@ export function applyStateDelta(state, delta, {narrative='',journey=delta,commis
   }
   for (const def of delta.skillDefs || []) {
     if (!def?.name || manuals.has(def.name)) continue;
+    const ban=studyBan(player,def.name,SKILLS[def.name]||def);
+    if(ban){events.push(ban);continue;}
     const before = state.customSkills[def.name] || null;
     const isNew = !before;
     if (isNew && Object.keys(state.customSkills).length >= 120) {
@@ -2646,6 +2783,16 @@ export function applyStateDelta(state, delta, {narrative='',journey=delta,commis
   if (delta.flags && typeof delta.flags === 'object') {
     Object.assign(state.flags, delta.flags);
     changes.push('心境有所变化');
+  }
+  if((player.hp<=0 || delta.flags?.dead) && player.age<player.lifespan){
+    const gift=rescue(state);
+    if(gift){
+      state.flags.dead=false;
+      delete state.flags.deathType;
+      player.hp=maxHp(player,state);
+      player.spirit=maxSpirit(player,state);
+      events.push(gift+'逆转死局，气血与灵力尽复。');
+    }
   }
   if (delta.npcEpisode) {
     const subject=episodeCandidate(state);

@@ -172,7 +172,7 @@ export async function requestBattleStory(llm, requestId, messages, report, timeo
   let timer;
   try {
     const response = await Promise.race([
-      llm.chat(requestId, messages, { temperature: 0.72, maxTokens: 900 }),
+      llm.chat(requestId, messages, { route:'battle', temperature: 0.72, maxTokens: 900 }),
       new Promise(resolve => {
         timer = setTimeout(() => {
           resolve(null);

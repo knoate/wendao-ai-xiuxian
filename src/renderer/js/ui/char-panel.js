@@ -1,3 +1,7 @@
+import {legendControls} from './legend.js';
+import {miracleControls} from './mythic.js';
+import {stoneText} from '../game/mythic.js';
+import {lifeRecord} from './biography.js';
 import { workshopDoors } from './workshop.js';
 import { studySummary } from '../game/story-study.js';
 import { el, clear } from '../util/dom.js';
@@ -218,7 +222,7 @@ function renderAttrsTab(body, ctx) {
       'div',
       { class: 'meta-grid' },
       metaChip('寿元', `${player.age} / ${player.lifespan}`),
-      metaChip('灵石', player.stones),
+      metaChip('灵石', stoneText(player)),
       metaChip('声望', player.reputation)
     ),
     el('p', { class: 'panel-note' }, `当前时序：${formatTime(state.time)}`)
@@ -434,6 +438,7 @@ function renderOriginTab(body, ctx) {
       )
     )
   );
+  if(ctx.state.biography) body.append(lifeRecord(ctx.state));
 }
 
 function renderFateTab(body, ctx) {
@@ -475,7 +480,9 @@ function renderFateTab(body, ctx) {
           trait.rarityName ? el('span', { class: 'tag mini' }, trait.rarityName) : null
         ),
         summary ? el('p', { class: 'fate-effect' }, summary) : null,
-        trait.desc ? el('p', { class: 'fate-desc' }, trait.desc) : null
+        trait.desc ? el('p', { class: 'fate-desc' }, trait.desc) : null,
+        trait.tier==='legend' && legendControls(state,trait.id,ctx.handlers.onLegend),
+        trait.tier==='mythic' && miracleControls(state,trait.id,ctx.handlers.onMiracle)
       )
     );
   }

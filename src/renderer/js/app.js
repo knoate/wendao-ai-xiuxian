@@ -1,3 +1,7 @@
+import {invokeLegend} from './game/legend-actions.js';
+import {configuredFor} from '../../shared/model-routes.js';
+import {planStoryAction,performStoryAction,actionMessages,actionProse,localActionProse,ruleChoices} from './game/story-actions.js';
+import {storyBatch,storyEvent,acknowledgeEvents,deliverScenes} from './game/story-events.js';
 import { liteEffects } from './ui/battle-quality.js';
 import { settleDao,gifts } from './game/dao.js';
 import { play as daoSound } from './sfx.js';
@@ -49,6 +53,7 @@ import {
   appendBattleCard,
   updateBattleCard,
   appendSystem,
+  appendActionReceipt,
   startStream,
   updateStream,
   endStream,
@@ -150,7 +155,7 @@ import {
   syncRealmFromNarration,
   touch,
   travelTo,
-  upsertNpc
+  meetWanderer, upsertNpc
 } from './game/state.js';
 import { periodOf } from './game/time.js';
 import { pushHistory } from './game/history.js';
@@ -617,7 +622,7 @@ async function startNewGame(config,rebirth) {
   } catch (error) {
     toast(`存档写入失败：${error.message}`, 'error');
   }
-  if(config.aiOpening && settings?.hasKey){
+  if(config.aiOpening && configuredFor(settings,'opening')){
     void personalizeOpening(state,first);
   }else toast(config.aiOpening?'未配置 AI，已使用本地开场。':'仙途已启，愿道心澄明。','info');
 }
@@ -630,7 +635,7 @@ async function personalizeOpening(state,first){
   let timer;
   try{
     const response=await Promise.race([
-      getApi().llm.chat(request,openingMessages(state),{temperature:0.8,maxTokens:1200}),
+      getApi().llm.chat(request,openingMessages(state),{route:'opening',temperature:0.8,maxTokens:1200}),
       new Promise(resolve=>{timer=setTimeout(()=>{
         resolve(null);
         Promise.resolve(getApi().llm.abort(request)).catch(()=>{});
@@ -639,9 +644,10 @@ async function personalizeOpening(state,first){
     if(!valid()) return;
     const draft=response?.ok && parseOpening(response.text);
     if(!draft) return toast('序章推演未完成，已保留本地开场。','warn');
-    Object.assign(first,{content:[state.lineage?.echo,draft.text].filter(Boolean).join('\n\n'),choices:draft.choices});
-    const starter=state.quests.find(q=>q.id===state.trackedQuestId);
-    if(starter && starter.status==='active'){
+    const starter=state.quests.find(q=>q.id===state.opening.firstQuestId);
+    const choices=starter?.arc?[...new Set([first.choices[0],...draft.choices])].slice(0,3):draft.choices;
+    Object.assign(first,{content:[state.lineage?.echo,draft.text].filter(Boolean).join('\n\n'),choices});
+    if(starter && !starter.arc && starter.status==='active'){
       if(draft.title) starter.title=draft.title;
       if(draft.hook) starter.desc=draft.hook+' '+starter.desc;
     }
@@ -675,6 +681,8 @@ function renderNarrativeFromState() {
       const parsed = extractChoices(message.content);
       const bubble = message.battleReport ? appendBattleCard(message) : appendAssistantCard(parsed.body);
       restoreIllustration(state, message, bubble);
+      if(message.actionFacts && message.actionFacts!==message.content) appendActionReceipt(message.actionFacts);
+      if(Array.isArray(message.interludes)) for(const line of message.interludes) appendSystem(line,'interlude');
       attachIllustrationAction(bubble, () => reillustrateTurn(state, message, bubble));
       if (isLast) {
         lastAssistantBubble = bubble;
@@ -730,7 +738,7 @@ async function requestChoices(state, story) {
     return { choices: [], error: `设置读取失败：${error.message}` };
   }
   if (!choiceLimit(settings.gen?.narration)) return { choices: [], error: '' };
-  if (!settings.hasKey) {
+  if (!configuredFor(settings,'choices')) {
     return { choices: [], error: '尚未配置 API Key，无法生成行动选项' };
   }
   try {
@@ -744,6 +752,7 @@ async function requestChoices(state, story) {
         prompt: settings?.gen?.choicePrompt || ''
       }),
       {
+        route:'choices',
         temperature: Math.min(1.2, Number(settings?.gen?.temperature) || 0.8),
         maxTokens: 600
       }
@@ -769,7 +778,7 @@ async function autoGenerateChoices(state, message, story, turn) {
   setChoicesBusy(true);
   const { choices, error } = await requestChoices(state, story);
   if (getState() !== state || state.turn !== turn || state.history.at(-1) !== message) return;
-  if (busy) {
+  if (busy || message.interludes?.length) {
     setChoicesBusy(false);
     return;
   }
@@ -809,7 +818,7 @@ async function regenerateChoices() {
   if (getState() !== state || state.history.at(-1) !== lastAssistant || busy) return;
   setChoicesBusy(false);
   if (!choices.length) {
-    if (!settings?.hasKey) openSettingsDialog();
+    if (!configuredFor(settings,'choices')) openSettingsDialog();
     toast(error || '未能生成有效的行动选项，请重试或调整提示词', 'warn', 4200);
     return;
   }
@@ -840,7 +849,7 @@ async function regenerateLastTurn() {
   try {
     const next = await getApi().settings.get();
     settings = next;
-    if (!next.hasKey) {
+    if (!configuredFor(next,current.history.at(-1)?.actionFacts?'action':'narrative')) {
       toast('尚未配置 API Key，无法重生成', 'warn', 3600);
       openSettingsDialog();
       return;
@@ -850,6 +859,25 @@ async function regenerateLastTurn() {
     return;
   }
 
+  const last=current.history.at(-1);
+  if(last?.actionFacts){
+    // 重写只改文字。不能重掷途中遭遇、闭关收益或代替玩家再选一次。
+    if(getState()!==current || busy) return;
+    busy=true;
+    currentReqId=uid('rewrite');
+    updateComposerState();
+    try{
+      const messages=actionMessages({...current,history:record.state.history},record.userText,{facts:last.actionFacts},[],settings?.gen?.narration);
+      const reply=await getApi().llm.chat(currentReqId,messages,{route:'action',temperature:0.7,maxTokens:450});
+      const prose=reply?.ok && !reply.aborted && actionProse(reply.text);
+      if(!prose || current!==getState() || current.history.at(-1)!==last) return;
+      last.content=prose;
+      renderNarrativeFromState();
+      await persistSave(current);
+    }catch(error){toast('重写未完成：'+error.message,'warn');}
+    finally{busy=false;currentReqId=null;updateComposerState();}
+    return;
+  }
   rewinding = true;
   try {
     const restored = restoreTurn(current, record);
@@ -963,7 +991,7 @@ async function callEvolutionStage(stage, ctx, tracker) {
     try {
       const messages = buildEvolutionMessages(stage.key, ctx);
       result = await getApi().llm.chat(uid(`evo-${stage.key}`), messages, {
-        route: 'summary',
+        route: stage.key,
         temperature: 0.1,
         maxTokens: 1200
       });
@@ -1086,6 +1114,81 @@ function settleStoryTime({ state, since, narrative, delta, encounter }) {
   }
 }
 
+// 确定性行动只执行一次。先在临时副本上跑规则，模型仅润色，绝不再次运行状态演化。
+async function playRuleAction(state,text,planned){
+  const stamp=state.updatedAt;
+  if(planned.confirm && !await confirmDialog({title:'定下此念',message:planned.confirm,okText:'确定',cancelText:'再想想'})) return;
+  if(getState()!==state || busy || stamp!==state.updatedAt) return;
+  const draft=JSON.parse(JSON.stringify(state,(key,value)=>key==='lastTurn'?undefined:value));
+  const plan=planStoryAction(draft,text);
+  if(!plan || plan.confirm!==planned.confirm) return toast('局势有变，请重新确认行动。','warn');
+  const since={...draft.time};
+  const batch=storyBatch(draft);
+  draft.turn++;
+  const result=performStoryAction(draft,plan);
+  if(!result.ok){
+    appendSystem(result.message,'warn');
+    if(plan.options?.length) presentChoices(plan.options);
+    return;
+  }
+  busy=true;
+  clearTurnActions();
+  clearChoices();
+  $('#action-input').value='';
+  appendBubble('user',text);
+  startStream();
+  updateComposerState();
+  let committed=false;
+  try{
+    const terminal=draft.flags.dead || draft.flags.ascended;
+    let prose='';
+    if(configuredFor(settings,'action') && !terminal && !result.encounter){
+      streamText='';
+      currentReqId=uid('action');
+      try{
+        const reply=await getApi().llm.chat(currentReqId,actionMessages(draft,text,result,batch,settings?.gen?.narration),{route:'action',temperature:0.55,maxTokens:450});
+        if(reply?.aborted) return;
+        if(reply?.ok) prose=actionProse(reply.text);
+      }catch{ /* 失败时使用本地结果，不重做行动。 */ }
+    }
+    if(state!==getState() || stamp!==state.updatedAt) return;
+    if(prose) acknowledgeEvents(draft,batch);
+    if(!terminal && !result.encounter && questDay(draft)!==questDay({time:since})){
+      for(const pulse of advanceWorldPulse(draft,{since})) addLog(draft,'world',pulse.text);
+    }
+    pushHistory(draft,'user',text);
+    pushHistory(draft,'assistant',prose||localActionProse(draft,plan.kind,result));
+    const last=draft.history.at(-1);
+    last.actionFacts=result.facts;
+    if(!terminal && !result.encounter && choiceLimit(settings?.gen?.narration)) last.choices=ruleChoices(draft);
+    addLog(draft,'action','第 '+draft.turn+' 回合：'+text);
+    touch(draft);
+    captureTurn(state,{userText:text});
+    Object.assign(state,draft);
+    committed=true;
+    const bubble=endStream(last.content);
+    if(last.content!==result.facts) appendActionReceipt(result.facts);
+    if(!terminal && !result.encounter){
+      attachTurnActions(bubble,{onRegenerate:regenerateLastTurn,onUndo:undoLastTurn,onIllustrate:()=>reillustrateTurn(state,last,bubble)});
+      presentChoices(last.choices||[]);
+    }
+  }finally{
+    busy=false;
+    currentReqId=null;
+    if(state===getState()){
+      if(!committed){
+        renderNarrativeFromState();
+        $('#action-input').value=text;
+      }
+      renderAll();
+    }
+  }
+  const saving=saveNow(state).catch(error=>toast('自动存档失败：'+error.message,'error'));
+  if(getState()===state && result.encounter) startEncounterBattle(result.encounter);
+  await saving;
+  if(getState()===state && !result.encounter) void maybeTriggerEnding(state);
+}
+
 async function sendAction(rawText, { extraInstruction = '' } = {}) {
   const state = getState();
   const text = String(rawText || '').trim();
@@ -1104,6 +1207,8 @@ async function sendAction(rawText, { extraInstruction = '' } = {}) {
   }
   if (!text) return;
 
+  const planned=planStoryAction(state,text);
+  if(planned) return playRuleAction(state,text,planned);
   const api = getApi();
   try {
     settings = await api.settings.get();
@@ -1111,6 +1216,7 @@ async function sendAction(rawText, { extraInstruction = '' } = {}) {
     toast(`设置读取失败：${error.message}`, 'error');
     return;
   }
+  if (busy || getState()!==state) return;
   if (!settings.hasKey) {
     toast('尚未配置 API Key，请先在设置中填写', 'warn', 3600);
     openSettingsDialog();
@@ -1120,8 +1226,9 @@ async function sendAction(rawText, { extraInstruction = '' } = {}) {
   const preset = pickPreset(presets, syncPresetSelection(state));
   const staged = stagedEvolutionEnabled();
   // 行动检定改为自动：从本轮行动里推断属性与难度，掷骰后直接写进本轮提示词
-  const autoCheck = autoCheckFor(text);
+  const autoCheck = autoCheckFor(text,state);
   const check = autoCheck ? rollCheck(state, autoCheck) : null;
+  const pendingFacts=storyBatch(state);
   const { messages } = buildMessages({
     state,
     loreEntries,
@@ -1254,6 +1361,7 @@ async function sendAction(rawText, { extraInstruction = '' } = {}) {
   const illustrationPlans = illustration.plans;
   const proposedChoices = encounter ? [] :
     mainParsed.choices.length ? mainParsed.choices : extractChoices(split.trailing || '').choices;
+  acknowledgeEvents(state,pendingFacts);
   pushHistory(state, 'assistant', body || '（沉默）');
   const lastMessage = state.history[state.history.length - 1];
   if (lastMessage) lastMessage.narrativeMs = narrativeMs;
@@ -1386,7 +1494,7 @@ async function maybeRefreshSummary(state) {
   state.flags.lastSummaryTurn = state.turn;
   try {
     const result = await getApi().llm.chat(uid('sum'), buildSummaryPrompt(state), {
-      route: 'summary',
+      route: 'digest',
       temperature: settings?.summary?.temperature ?? 0.2,
       maxTokens: settings?.summary?.maxTokens ?? 400
     });
@@ -1456,7 +1564,7 @@ async function requestIllustrationPlans(narrative, limit) {
         { role: 'system', content: system },
         { role: 'user', content: story }
       ],
-      { route: 'summary', temperature: 0.2, maxTokens: novelai ? 1400 : 900 }
+      { route: 'scene', temperature: 0.2, maxTokens: novelai ? 1400 : 900 }
     );
     if (!result.ok) return { error: result.error || '配图解析失败' };
     const parsed = parseIllustrationReply(result.text, story, limit);
@@ -1485,7 +1593,7 @@ async function translateScenePrompt(state, plan) {
         { role: 'system', content: SCENE_PROMPT_TRANSLATE_SYSTEM },
         { role: 'user', content: scene }
       ],
-      { route: 'summary', temperature: 0.3, maxTokens: 600 }
+      { route: 'translate', temperature: 0.3, maxTokens: 600 }
     );
     if (!result.ok) return '';
     const tags = sanitizeEnglishPrompt(result.text);
@@ -1760,7 +1868,7 @@ async function requestStateSupplement(fullText, state, narrative, rawState) {
       }
     ];
     const result = await getApi().llm.chat(uid('supp'), messages, {
-      route: 'summary',
+      route: 'supplement',
       temperature: 0.1,
       maxTokens: 500
     });
@@ -1786,7 +1894,7 @@ async function requestStateFix(fullText, state = null) {
     }
   ];
   const result = await api.llm.chat(uid('fix'), messages, {
-    route: 'summary',
+    route: 'repair',
     temperature: 0.2,
     maxTokens: 320
   });
@@ -1864,7 +1972,7 @@ async function requestStateAudit(narrative, state, issues, baseDelta) {
       }
     ];
     const result = await getApi().llm.chat(uid('audit'), messages, {
-      route: 'summary',
+      route: 'audit',
       temperature: 0.1,
       maxTokens: 400
     });
@@ -2260,6 +2368,7 @@ function recordBattleOutcome(state, result, battle) {
   }
   if(battle.formCount) tally(state,'form',battle.formCount);
   const report = battleReport(state, battle, result);
+  storyEvent(state,'battle:'+state.turn,report.facts,{priority:2});
   pushHistory(state, 'assistant', report.conclusion);
   const message = state.history.at(-1);
   const terminal = state.flags.dead || state.flags.ascended;
@@ -2279,7 +2388,7 @@ async function saveAndTellBattle(state, message, bubble, entry, playable) {
   const turn = state.turn;
   const seed = state.player.rngSeed;
   const report = message.battleReport;
-  const enabled = playable && settings?.hasKey && settings.gen?.battleStory !== false;
+  const enabled = playable && configuredFor(settings,'battle') && settings.gen?.battleStory !== false;
   const request = uid('battle-story');
   const current = () => storyStillCurrent(state, getState(), message, turn, seed) &&
     !busy && !rewinding &&
@@ -2710,7 +2819,7 @@ async function requestWorldNews(state) {
     const result=await getApi().llm.chat(uid('news'),[
       {role:'system',content:'只返回含 worldNews 的 JSON 对象。'+worldNewsPrompt(state)},
       {role:'user',content:'近期正文：'+story.slice(-1200)}
-    ],{route:'summary',temperature:0.6,maxTokens:550});
+    ],{route:'news',temperature:0.6,maxTokens:550});
     if (unavailable()) return toast('回合已变化，未写入动态','warn');
     const entry=writeWorldNews(state,parseEvolutionDelta('map',result.text).delta.worldNews);
     if (!entry) return toast('暂无可信的新进展','warn');
@@ -2723,6 +2832,41 @@ async function requestWorldNews(state) {
   } finally {
     newsPending.delete(state);
   }
+}
+
+import {invokeGift} from './game/mythic-actions.js';
+import {openEnsemble} from './ui/ensemble.js';
+import {initEnsemble} from './game/ensemble.js';
+
+function showEnsemble(state){
+  const ready=()=>getState()===state && !busy && !rewinding && !state.battle?.active && !state.ending;
+  if(!ready()) return toast('请在回合结束后查看众生谱','warn');
+  const save=()=>{
+    renderAll();
+    saveNow(state).catch(e=>toast('存档失败：'+e.message,'error'));
+  };
+  if(!state.ensemble){
+    initEnsemble(state);
+    if(!state.ensemble) return toast('此地尚无行迹','warn');
+    touch(state);
+    save();
+  }
+  openEnsemble(state,{
+    onNpc:openNpcDetailDialog,
+    onLocate:name=>{
+      const node=state.map.nodes.find(n=>n.name===name);
+      if(node) openMapDialog(node.id);
+      else showAtlas(state,name);
+    },
+    onMeet:name=>{
+      if(!ready()) return toast('请在回合结束后重新打开众生谱','warn');
+      const result=meetWanderer(state,name);
+      if(!result.ok) return toast(result.message,'warn');
+      save();
+      toast(result.message);
+      openNpcDetailDialog(state.npcs.find(n=>n.name===name));
+    }
+  });
 }
 
 function rightPanelHandlers(state) {
@@ -2749,6 +2893,7 @@ function rightPanelHandlers(state) {
     },
     onLedger:()=>openLedger(state),
     onTempest:()=>openTempest(state),
+    onEnsemble:()=>showEnsemble(state),
     onLead:lead=>pursueLead(state,lead),
     onSaga:offer=>handleQuest(state,offer,'accept'),
     onQuest:(q,action)=>handleQuest(state,q,action),
@@ -2768,8 +2913,42 @@ function rightPanelHandlers(state) {
 function renderAll() {
   const state = getState();
   if (state) ensureSectBoard(state);
+  if(state && !busy){
+    const scenes=deliverScenes(state);
+    for(const line of scenes) appendSystem(line,'interlude');
+    if(scenes.length && !state.history.at(-1)?.battleReport){
+      const choices=ruleChoices(state);
+      if(choices.length){
+        state.history.at(-1).choices=choices;
+        presentChoices(choices);
+      }
+    }
+  }
 
   renderLeftPanel($('#left-panel'), state, {
+    onLegend:(id,a,b)=>{
+      if(busy||rewinding||state!==getState()||state.battle?.active||state.ending) return toast('请在回合结束后使用命格','warn');
+      const result=invokeLegend(state,id,a,b);
+      if(!result.ok) return toast(result.message,'warn');
+      renderAll();
+      saveNow(state).catch(e=>toast('存档失败：'+e.message,'error'));
+      toast(result.message);
+    },
+    onMiracle:(id,a,b)=>{
+      if(busy||rewinding||state!==getState()||state.battle?.active||state.ending) return toast('请在回合结束后使用神迹','warn');
+      if(!state.player.traits?.includes(id)) return;
+      if(id==='world_trade') return openMarketDialog();
+      if(id==='void_walker'){
+        const trip=depart(state,{id:a},'blink');
+        if(!trip.ok) toast(trip.message,'warn');
+        return;
+      }
+      const result=invokeGift(state,id,a,b);
+      if(!result.ok) return toast(result.message,'warn');
+      renderAll();
+      saveNow(state).catch(e=>toast('存档失败：'+e.message,'error'));
+      toast(result.message);
+    },
     onLives:()=>openLives(state),
     onBreakthrough: openBreakthroughDialog,
     onBag: openBagDialog,
@@ -2822,7 +3001,7 @@ function updateComposerState() {
   if (!state) input.placeholder = '尚未开局……';
   else if (terminal) input.placeholder = '此局已终，请开启新游戏。';
   else if (busy) input.placeholder = '正在推演……';
-  else input.placeholder = '写下你的行动……';
+  else input.placeholder = '写下行动，如「服下聚气丹」「前往青牛镇」……';
 
   renderComposerHint();
 }

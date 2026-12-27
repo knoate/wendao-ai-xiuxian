@@ -250,11 +250,18 @@ function rollQuality(rng, realm, state = null) {
 }
 
 export function isAtMarket(state) {
-  return currentMapNode(state?.map)?.type === 'market';
+  return state?.player?.traits?.includes('world_trade') || currentMapNode(state?.map)?.type === 'market';
 }
 
 export function marketStock(state) {
-  return MARKET_STOCK.map((entry) => ({ ...entry, def: getItemDef(state, entry.id) })).filter(
+  const stock=[...MARKET_STOCK];
+  if(state?.player?.traits?.includes('world_trade')){
+    const listed=new Set(stock.map(row=>row.id));
+    for(const [id,def] of Object.entries({...ITEMS,...state.customItems})){
+      if(!listed.has(id) && def.value>0) stock.push({id,price:Math.ceil(def.value*2)});
+    }
+  }
+  return stock.map((entry) => ({ ...entry, def: getItemDef(state, entry.id) })).filter(
     (entry) => entry.def
   );
 }
@@ -502,7 +509,7 @@ export function craftItem(state, recipeId, times = 1, manual = null) {
 }
 
 export function buyItem(state, id) {
-  const entry = MARKET_STOCK.find((item) => item.id === id);
+  const entry = marketStock(state).find((item) => item.id === id);
   const def = getItemDef(state, id);
   if (!entry || !def) return { ok: false, message: '坊市并无此物。' };
   if ((state.player.stones || 0) < entry.price) {
@@ -517,6 +524,7 @@ export function buyItem(state, id) {
 }
 
 export function sellItem(state, id) {
+  if(id==='heart_mirror' && state.player.traits?.includes('spirit_link')) return {ok:false,message:'同心灵镜与你性命相连，无法出售。'};
   const def = getItemDef(state, id);
   if (!def) return { ok: false, message: '此物无法出售。' };
   if (!removeItem(state, id, 1,'出售')) return { ok: false, message: `你身上没有${def.name}。` };

@@ -1,3 +1,5 @@
+import {stoneText} from '../game/mythic.js';
+import { worldOriginText } from '../game/birth-world.js';
 import { el } from '../util/dom.js';
 import { forecast, dateOf } from '../game/tempest.js';
 
@@ -28,8 +30,12 @@ export function tempestPanel(s,act) {
     el('small',{},age<20?(age<10?(intel?'第 11 日援军 · '+intel+'。':'第 11 日援军抵达，双方战力各变动 −10 至 +10。')+' ':'援军已至。')+
       '第 21 日决战，双方各增 0 至 10 战力，高者胜，平局由天时决定。':
       '余泽仅限本轮领取。'+(r.claimed?'已领取 '+tale.benefit+'。':'')),
-    el('div',{class:'tempest-status'},el('span',{},stance),el('span',{},'灵石 '+s.player.stones))
+    el('div',{class:'tempest-status'},el('span',{},stance),el('span',{},'灵石 '+stoneText(s.player)))
   ];
+  if(s.birthWorld){
+    blocks.push(el('details',{open:w.round===0},el('summary',{},'家门与初局'),el('p',{},worldOriginText(s)),
+      !s.birthWorld.result?el('small',{},'靠山得势 +5，失势 −5。驰援靠山再 +5，驰援对方 −5，救助百姓 +3。'):null));
+  }
   for (const a of actions) {
     const poor=a.cost>s.player.stones;
     blocks.push(el('button',{class:'ghost',disabled:poor || a.blocked,onclick:()=>act(a)},

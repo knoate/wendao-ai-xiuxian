@@ -1,3 +1,4 @@
+import {rescue} from './mythic.js';
 import { syncQuests } from './state.js';
 import { createRng } from '../util/rng.js';
 import { uid } from '../util/id.js';
@@ -245,6 +246,14 @@ export function resolveDungeonBattle(state, won) {
     addDungeonLog(dungeon, `你败退而出，${dungeon.name}的探索就此中断。`);
     if (node.kind === 'boss') {
       dungeon.status = 'failed';
+      const gift=rescue(state);
+      if(gift){
+        state.player.hp=maxHp(state.player,state);
+        state.player.spirit=maxSpirit(state.player,state);
+        const message=gift+'在生死关头护住了你，得以从秘境全身而退。';
+        addLog(state,'battle',message);
+        return {ok:true,defeated:true,dead:false,message,dungeon};
+      }
       state.flags.dead = true;
       state.flags.deathType = 'battle';
       state.player.hp = 0;

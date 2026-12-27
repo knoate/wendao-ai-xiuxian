@@ -1,3 +1,4 @@
+import {studyBan} from '../game/legend.js';
 import { studySummary } from '../game/story-study.js';
 import { practicedSkill, practiceOf, practiceText, inheritSkill, lineageText } from '../game/skill-practice.js';
 import { SKILLS, realmTitle, rootOf } from '../game/stats.js';
@@ -285,6 +286,8 @@ export function openSkillBook({ state, onChanged, initialFilter = 'all' } = {}) 
   };
 
   const learnGenerated = (def) => {
+    const ban=studyBan(state.player,def.name,def);
+    if(ban) return toast(ban,'warn');
     const isNew = persistDef(def);
     if (isNew === null) {
       toast('技能库已满，最多保存 120 门自定义技能', 'warn');
@@ -453,7 +456,7 @@ export function openSkillBook({ state, onChanged, initialFilter = 'all' } = {}) 
         let result;
         try {
           result = await getApi().llm.chat(id, messages, {
-            temperature: attempt ? 0.35 : 0.9, maxTokens: 1200
+            route:'skill', temperature: attempt ? 0.35 : 0.9, maxTokens: 1200
           });
         } catch (error) {
           result = { ok: false, error: error.message };
@@ -588,6 +591,8 @@ export function openSkillBook({ state, onChanged, initialFilter = 'all' } = {}) 
               'div',
               { class: 'skillbook-grid' },
               ...visible.map((skill) => skillCard(skill, trial, openVisualEditor, def => {
+                const ban=studyBan(state.player,def.name,def);
+                if(ban) return toast(ban,'warn');
                 if (addSkill(state,def.name)) {
                   recordSkillHistory(state,'learn',def.name,def);
                   onChanged?.();

@@ -1,3 +1,4 @@
+import {studyBan} from './legend.js';
 import { rankPlan, ranks } from './forge.js';
 import { chronicle } from './relic-history.js';
 import { manualSet, relicBond, nourishRelic, rememberSpirit } from './heritage.js';
@@ -57,6 +58,8 @@ export function studyManual(state, itemId) {
   if (set?.missing.length) return {ok:false,message:set.text};
   const name = def.skill.name;
   const pending = state.player.skillStudy?.[name];
+  const ban=studyBan(state.player,name,SKILLS[name]||state.customSkills?.[name]||pending?.def||def.skill);
+  if(ban) return {ok:false,message:ban};
   const block = pending && studyBlock(state,{...pending,requiresManual:false});
   if (block) return {ok:false,message:'研习条件未满足：' + block};
   const known = state.player.skills.includes(name);

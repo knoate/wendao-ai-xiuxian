@@ -1,3 +1,4 @@
+import {publicPath} from './ensemble.js';
 import { currentTask, living, remember, bondLabel } from './npc-destiny.js';
 import { formatDate } from './time.js';
 import { questDay } from './quest-progress.js';
@@ -20,7 +21,7 @@ export function episodePrompt(state,npc=episodeCandidate(state)) {
   const d=npc.destiny;
   const recent=d?.episode;
   const profile={
-    姓名:npc.name,身份:npc.identity,境界:npc.realm,性情:npc.personality,门派:npc.faction,
+    际遇:npc.way?publicPath(npc):undefined,姓名:npc.name,身份:npc.identity,境界:npc.realm,性情:npc.personality,门派:npc.faction,
     所在:npc.location||'未知，不安排跨地相遇',同行:!!npc.companion,关系:npc.relationship,
     所求:npc.life?.goal,过往:String(npc.life?.past||'').slice(0,70),日常:currentTask(npc,state.time),
     取材方向:['从本行日常里做一次有代价的选择','旧事留下的误会或小小转机','追求目标时发现自己判断有误','守诺与自身利益的取舍','一次寻常的尝试和意外收获'][(Math.floor(questDay(state)/10)+npc.name.codePointAt(0))%5],

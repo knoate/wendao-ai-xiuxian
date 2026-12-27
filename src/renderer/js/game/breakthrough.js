@@ -1,3 +1,4 @@
+import { storyEvent } from './story-events.js';
 import { count } from './marks.js';
 import { trialPlan } from './tribulation.js';
 import { doseFactor, takePill } from './story-items.js';
@@ -44,7 +45,7 @@ export function breakthroughInfo(state, { useElixir = false, choices } = {}) {
   const cave = caveBreakthroughBonus(state);
   const trial = trialPlan(player, choices);
   const dao=(player.daoTitle==='chain_5'?3:0)+(player.daoFate?2:0);
-  const chance = clamp(
+  const chance = player.traits?.includes('dao_embryo')?100:clamp(
     Math.round(realm.chance - injury - heartDemon + root + trait + wit + elixir + formation + cave + trial.bonus + dao),
     5,
     95
@@ -127,7 +128,7 @@ export function attemptBreakthrough(state, { useElixir = false, choices } = {}) 
     player.realm += 1;
     player.stage = 0;
     player.exp = 0;
-    player.lifespan = REALMS[player.realm].lifespan;
+    player.lifespan = Math.max(player.lifespan,REALMS[player.realm].lifespan+5*(player.relicBonds?.heart_mirror?.level||0));
     player.heartDemon = Math.max(0, (player.heartDemon || 0) - 1);
     // 境界跃迁：先按增量规则掷出理论值，低于新境界下限者修正为「下限 + 一次 0.2x 随机」
     advanceCombat(player, rng);
@@ -141,6 +142,7 @@ export function attemptBreakthrough(state, { useElixir = false, choices } = {}) 
     player.hp = maxHp(player, state);
     player.spirit = maxSpirit(player, state);
     messages.unshift(`灵力冲开窍穴，你由${before}踏入${realmTitle(player)}。`);
+    storyEvent(state,'realm',messages[0],{priority:3,scene:messages[0]});
     addLog(state, 'breakthrough', `突破成功：${before} → ${realmTitle(player)}（掷出 ${roll}，成功率 ${info.chance}%）。`);
     syncQuests(state);
     return { ...base, success: true, messages };
@@ -149,9 +151,10 @@ export function attemptBreakthrough(state, { useElixir = false, choices } = {}) 
   const loss = Math.min(trial.years,Math.max(0,player.lifespan-player.age-1));
   player.lifespan -= loss;
   player.exp = Math.floor(player.exp * trial.keep / 100);
-  player.heartDemon = (player.heartDemon || 0) + trial.demon;
+  player.heartDemon = player.traits?.includes('no_emotion')?0:(player.heartDemon || 0) + trial.demon;
   player.hp = Math.max(1, Math.floor(player.hp * 0.5));
   messages.push(`冲关失败，气血减半，寿元 -${loss}，保留${trial.keep}% 修为，心魔 +${trial.demon}。`);
+  storyEvent(state,'realm','冲关失败，'+messages.at(-1),{priority:3,scene:'气机逆转，你强行收功，喉间一阵腥甜。这一次，终究未能越过那道关隘。'});
   addLog(state,'danger',`突破失败（掷出 ${roll}，成功率 ${info.chance}%）· ${messages.join(' ')}`);
   return { ...base, success: false, messages };
 }

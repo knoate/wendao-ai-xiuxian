@@ -1,3 +1,4 @@
+import {ensembleEntry} from './ensemble.js';
 import { tempestEntry } from './tempest.js';
 import { lifePlan } from '../game/npc-destiny.js';
 import { sagaOffers, sagaChoices, sagaRewards, frontText } from '../game/quest-sagas.js';
@@ -136,6 +137,7 @@ export function renderRightPanel(container, state, tab, handlers = {}) {
 
 function renderWorld(container, state, handlers) {
   container.append(tempestEntry(state,handlers.onTempest));
+  container.append(ensembleEntry(state,handlers.onEnsemble));
   const ready=(state.threads || []).filter(r=>r.status==='ready').length;
   const active=(state.threads || []).filter(r=>r.status!=='done').length;
   container.append(el('button',{class:'karma-entry',onclick:handlers.onLedger},

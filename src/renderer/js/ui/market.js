@@ -1,3 +1,4 @@
+import {stoneText} from '../game/mythic.js';
 import { el } from '../util/dom.js';
 import { inventoryList } from '../game/state.js';
 import {
@@ -18,9 +19,10 @@ export function openMarket({ state, onChanged } = {}) {
     return;
   }
 
+  const trade=state.player.traits?.includes('world_trade');
   const render = () => {
     const body = el('div', { class: 'form' });
-    body.append(el('div', { class: 'bag-head' }, el('span', {}, '灵石'), el('b', {}, state.player.stones)));
+    body.append(el('div', { class: 'bag-head' }, el('span', {}, '灵石'), el('b', {}, stoneText(state.player))));
 
     body.append(el('h4', { class: 'market-section' }, '坊市货架'));
     const stockList = el('div', { class: 'market-list' });
@@ -134,7 +136,7 @@ export function openMarket({ state, onChanged } = {}) {
     body.append(sellList);
 
     openModal({
-      title: '青牛镇坊市',
+      title: trade?'万界商铺':'青牛镇坊市',
       body,
       footer: el(
         'div',

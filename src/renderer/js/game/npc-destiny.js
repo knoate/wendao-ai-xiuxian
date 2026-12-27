@@ -1,3 +1,4 @@
+import {dailyStudy,specialChance,recordRise,societyDay,newGeneration} from './ensemble.js';
 import { npcRealmOf } from './npcs.js';
 import { REALMS, maxStageOf, stageNameOf } from './stats.js';
 import { addDays, formatDate } from './time.js';
@@ -82,7 +83,7 @@ function cultivation(npc) {
   if (!next) return null;
   const target = next.name + next.suffix + stageNameOf(realm + Number(major), major ? 0 : stage+1);
   const need = (90 + stage*10) * (realm+1) ** 2 * (major ? 3 : 1);
-  return {target, need, chance:major ? current.chance : 100};
+  return {target, need, chance:specialChance(npc,major ? current.chance : 100)};
 }
 
 function pursuit(npc) {
@@ -118,7 +119,7 @@ export function progressText(npc) {
   const path=living(npc) && cultivation(npc);
   if (!path) return '';
   const n=npc.destiny?.realm===npc.realm ? validEffort(npc.destiny.effort) : 0;
-  return '积累 '+n+' / '+path.need+' · 每日 +1，同地挚友每五日额外 +1。'+
+  return '积累 '+n+' / '+path.need+(npc.way?' · 按灵根、勤勉与际遇逐日积累。':' · 每日 +1，同地挚友每五日额外 +1。')+
     (path.chance<100?'大境界突破成功率 '+path.chance+'%，失败保留一半积累。':'');
 }
 
@@ -145,14 +146,14 @@ function meet(npcs, time, seed) {
 
 // 只走实际流逝的日子，不根据旧档年份倒推经历。
 export function advanceLives(state, days) {
-  const npcs = (state.npcs || []).filter(living);
+  let npcs = [...(state.npcs||[]),...(state.ensemble?.strangers||[])].filter(living);
   const time = {...state.time};
   const news = [];
   const byName = new Map(npcs.map(n => [n.name,n]));
   const paths = new Map(npcs.map(n => [n,cultivation(n)]));
-  for (let day=0; day<days && npcs.length; day++) {
+  for (let day=0; day<days && (npcs.length || state.ensemble); day++) {
     const date = formatDate(time);
-    const seed = state.id + date;
+    const seed = (state.ensemble?.seed||state.id) + date;
     if (time.day === 30) meet(npcs,time,seed);
     for (const npc of npcs) {
       const d = book(npc);
@@ -163,13 +164,14 @@ export function advanceLives(state, days) {
         d.realm = npc.realm || '';
         d.effort = 0;
       }
+      if(npc.dreamDelay>0){npc.dreamDelay--;continue;}
       const path = paths.get(npc);
       if (!path) continue;
       // 地点可以缺省。先将条件转成确定的增量，避免 Number(undefined) 令门槛失效。
-      const bonus = time.day%5===0 && typeof npc.location==='string' && npc.location.trim() &&
+      const bonus = !npc.way && time.day%5===0 && typeof npc.location==='string' && npc.location.trim() &&
         d.bonds.some(b => b.score >= 3 && byName.get(b.name)?.location === npc.location);
       const progress = validEffort(d.effort);
-      d.effort = (progress < path.need ? progress : 0) + (bonus ? 2 : 1);
+      d.effort = (progress < path.need ? progress : 0) + (bonus ? 2 : dailyStudy(npc));
       if (!(d.effort >= path.need)) continue;
       const success = roll(seed+npc.name) < path.chance;
       d.effort = success ? 0 : Math.floor(path.need/2);
@@ -179,10 +181,19 @@ export function advanceLives(state, days) {
         paths.set(npc,cultivation(npc));
       }
       remember(npc,time,text,'realm');
-      news.push(text);
+      recordRise(state,npc,time,text,success);
+      if(!npc.way || state.npcs.includes(npc)) news.push(text);
     }
+    societyDay(state,time,npcs,remember,connect);
     if (addDays(time,1).years) {
       for (const npc of npcs) if (Number.isFinite(npc.age)) npc.age++;
+      const fresh=newGeneration(state,time,npcs);
+      if(state.ensemble){
+        npcs=npcs.filter(living).concat(fresh);
+        byName.clear();
+        for(const n of npcs) byName.set(n.name,n);
+        for(const n of fresh) paths.set(n,cultivation(n));
+      }
     }
   }
   return news;

@@ -146,6 +146,12 @@ export function appendBubble(role, text) {
   return bubble;
 }
 
+export function appendActionReceipt(text){
+  if(!container) return;
+  container.append(el('details',{class:'action-receipt'},el('summary',{},'查看行动详情'),el('div',{},text)));
+  scrollToBottom();
+}
+
 export function appendSystem(text, kind = 'info') {
   if (!container) return null;
   const node = el('div', { class: `system-line ${kind}` }, text);

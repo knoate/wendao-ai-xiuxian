@@ -26,7 +26,7 @@ function editor(state,selection,show,changed) {
     try {
       const prompt = '为修仙游戏拟一个丹名和一句炼制口诀。只返回两行纯文本，首行2至10个汉字丹名，次行不超过40字，不要数值。'+
         '主药'+(draft.main==='beast_core'?'一阶妖丹':'凝露草')+'，功效'+effects[draft.type]+'。意象：'+draft.name+' '+draft.lore;
-      const res = await getApi().llm.chat(uid('dan'),[{role:'user',content:prompt}],{maxTokens:256,temperature:.8});
+      const res = await getApi().llm.chat(uid('dan'),[{role:'user',content:prompt}],{route:'alchemy',maxTokens:256,temperature:.8});
       if (!ai.isConnected) return;
       const [title,verse] = (res.text||'').trim().split(/\n+/);
       if (!res.ok || !/^[\u3400-\u9fff]{2,10}$/.test(title.trim()) || !verse) throw Error();

@@ -1,3 +1,4 @@
+import { storyEvent } from './story-events.js';
 import { writeWorldNews, fingerprint } from './world-news.js';
 import { connect, remember, living, currentTask } from './npc-destiny.js';
 import { createRng } from '../util/rng.js';
@@ -77,7 +78,7 @@ function npcPulse(state, npc, rng, usedNames) {
   const targets = nodeNames(state).filter(
     (name) => name !== place && !place.includes(name) && !name.includes(place)
   );
-  if (targets.length) options.push('travel', 'travel');
+  if (targets.length && !npc.way) options.push('travel', 'travel');
 
   const kind = options[rng.int(0, options.length - 1)];
   const pick = (list) => list[rng.int(0, list.length - 1)];
@@ -301,6 +302,7 @@ export function advanceWorldPulse(state, { rng = null, force = false, since, wor
         usedNames.add(other.name);
       } else if (actor) remember(actor,state.time,entry.text,entry.kind);
     }
+    storyEvent(state,'rumour:'+(entry.npc||entry.location||entry.kind),entry.text,{priority:0});
     state.worldPulse.push(entry);
     events.push(entry);
   }

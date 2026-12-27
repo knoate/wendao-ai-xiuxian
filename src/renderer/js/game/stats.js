@@ -1,3 +1,5 @@
+import {LEGENDS,LEGEND_SKILLS,mirror} from './legend.js';
+import {MYTHIC_ITEMS,MYTHIC_TRAITS} from './mythic.js';
 import { createRng } from '../util/rng.js';
 import { beastAttackBonus, puppetDefenseBonus } from './proficiency.js';
 
@@ -272,10 +274,17 @@ function floorCorrection(realmIndex, key, rng) {
 export function advanceCombat(player, rng) {
   const combat = ensureCombat(player);
   const gains = rollStageGain(player.realm, rng);
+  const roll=player.traits?.includes('origin_roll');
+  if(roll){
+    player.luck=Math.min(60,player.luck+1);
+    player.charm=Math.min(60,player.charm+1);
+  }
   for (const key of COMBAT_KEYS) {
     let value = Number(combat[key] || 0) + gains[key];
     const [min] = realmStatRange(player.realm, key);
-    if (value < min) value = floorCorrection(player.realm, key, rng);
+    const permanent=player.miracles?.growth?.[key]||0;
+    if (value-permanent < min) value = floorCorrection(player.realm, key, rng)+permanent;
+    if(roll) value+=Math.max(1,Math.ceil(gains[key]*0.2));
     combat[key] = Math.round(value);
   }
   return combat;
@@ -832,7 +841,7 @@ export function traitSummary(trait) {
     if (value) parts.push(`${COMBAT_LABELS[key] || key} ${value > 0 ? '+' : ''}${value}`);
   }
   if (trait.luck) parts.push(`气运 ${trait.luck > 0 ? '+' : ''}${trait.luck}`);
-  if (trait.charm) parts.push(`魅力 +${trait.charm}`);
+  if (trait.charm) parts.push('魅力 '+(trait.charm>0?'+':'')+trait.charm);
   if (trait.reputation) parts.push(`声望 ${trait.reputation > 0 ? '+' : ''}${trait.reputation}`);
   if (trait.breakthrough) parts.push(`突破 ${trait.breakthrough > 0 ? '+' : ''}${trait.breakthrough}%`);
   for (const item of trait.items || []) {
@@ -854,7 +863,7 @@ function normalizeTrait(trait) {
   return normalized;
 }
 
-export const TRAITS = [...BASE_TRAITS, ...EXTRA_TRAITS].map(normalizeTrait);
+export const TRAITS = [...BASE_TRAITS, ...EXTRA_TRAITS, ...LEGENDS, ...MYTHIC_TRAITS].map(normalizeTrait);
 
 /** 命格查找：内置 + 存档里保存的自定义命格。 */
 export function findTrait(id, customTraits) {
@@ -867,6 +876,7 @@ export function findTrait(id, customTraits) {
 }
 
 export const SKILLS = {
+  ...LEGEND_SKILLS,
   引气诀: {
     name: '引气诀',
     category: 'art',
@@ -1016,6 +1026,8 @@ export const SCROLLS = {
 };
 
 export const ITEMS = {
+  heart_mirror:mirror,
+  ...MYTHIC_ITEMS,
   ...Object.fromEntries(Object.entries(SCROLLS).map(([id, def]) => [
     id, { name: def.name, desc: def.desc, kind: 'consumable', type: 'battle', value: 20 }
   ])),

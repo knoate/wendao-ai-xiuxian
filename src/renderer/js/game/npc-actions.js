@@ -1,3 +1,5 @@
+import {noBond,limitBond} from './legend.js';
+import {storyEvent} from './story-events.js';
 import { plant } from './causality.js';
 import { connect, remember, living, currentTask } from './npc-destiny.js';
 import { recognize } from './relic-history.js';
@@ -35,6 +37,7 @@ function markInteraction(state, npc, text, action) {
     addMemory(state,{kind:'event',text,witnesses:[npc.name]});
   }
   if (action === 'gift' || action === 'offend') plant(state,action,text,npc);
+  storyEvent(state,'contact:'+npc.name,text+'，当前关系为'+npc.relationship+'。',{priority:action==='offend'?2:1});
   remember(npc,state.time,text,action,true);
   npc.actionTurns = { ...(npc.actionTurns || {}), [action]: state.turn };
   npc.lastInteractTurn = state.turn;
@@ -44,6 +47,8 @@ function markInteraction(state, npc, text, action) {
 }
 
 function markUpdated(state, npc, text) {
+  const scene=npc.companion?npc.name+'答应与你同路。':npc.name+'与你作别，留在'+(state.location||'原地')+'。';
+  storyEvent(state,'companion:'+npc.name,scene,{priority:2,scene});
   remember(npc,state.time,text,'companion',true);
   npc.lastInteraction = text;
   npc.updatedTurn = state.turn;
@@ -57,7 +62,8 @@ function applyAffinity(state,npc, delta) {
   npc.affinity = next;
   npc.relationship = relationForAffinity(next, npc.relationship);
   if (npcRelationKind(npc.relationship) === 'bad') npc.companion = false;
-  return next - before;
+  limitBond(state.player,npc);
+  return npc.affinity - before;
 }
 
 export function talkToNpc(state, npc) {
@@ -164,6 +170,7 @@ export function offendNpc(state, npc) {
 }
 
 export function toggleCompanion(state, npc) {
+  if(noBond(state?.player)) return {ok:false,message:'命格所限，无法结伴同行。'};
   if (!state || !npc) return { ok: false, message: '人物不存在。' };
   if (!living(npc)) return { ok:false, message:'此人已故。' };
   if (npc.companion) {

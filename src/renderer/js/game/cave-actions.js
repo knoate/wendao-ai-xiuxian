@@ -3,7 +3,7 @@ import { createRng } from '../util/rng.js';
 import { clamp, clampInt } from '../util/clamp.js';
 import { currentMapNode, findMapNode } from './map.js';
 import {
-  CAVE_FIELD_DAYS,
+  fieldWait,
   CAVE_RAID_INTERVAL,
   CAVE_ROOM_MAX,
   CAVE_VEINS,
@@ -176,10 +176,11 @@ export function plantCaveField(state) {
     return { ok: false, message: '需要一株凝露草作种。' };
   }
   cave.field.plantedDay = caveDayNumber(state.time);
+  cave.field.plantedHour = state.time.hour??0;
   cave.field.crop = 'spirit_herb';
   cave.updatedTurn = Math.max(0, Number(state.turn) || 0);
   state.cave = cave;
-  const message = `你在灵田种下一株凝露草，约 ${CAVE_FIELD_DAYS} 日后可收。`;
+  const message = `你在灵田种下一株凝露草，约 ${fieldWait(caveFieldStatus(state))}后可收。`;
   addCaveHistory(cave, state, message);
   addLog(state, 'system', message);
   touch(state);
@@ -193,7 +194,7 @@ export function harvestCaveField(state) {
   const status = caveFieldStatus(state);
   if (status.state === 'empty') return { ok: false, message: '灵田里还没有种下灵草。' };
   if (status.state === 'growing') {
-    return { ok: false, message: `灵草尚未成熟，还需 ${status.remaining} 日。` };
+    return { ok: false, message: `灵草尚未成熟，还需 ${fieldWait(status)}。` };
   }
   const amount = Math.max(1, Math.round(caveFieldYield(state) * gatherYieldFactor(state)));
   addItem(state, 'spirit_herb', amount);
@@ -251,7 +252,7 @@ export function startClosedCultivation(state, days, { rng } = {}) {
   }
 
   let heartDemon = 0;
-  if (total >= 15 && random() < 0.18) {
+  if (total >= 15 && random() < 0.18 && !player.traits?.includes('no_emotion')) {
     heartDemon = 1;
     player.heartDemon = Math.max(0, Number(player.heartDemon) || 0) + 1;
     messages.push('心魔趁虚而入，气机一阵紊乱（心魔 +1）。');
@@ -321,7 +322,7 @@ export function checkCaveRaid(state, { rng, force = false } = {}) {
     );
     addLog(state, 'map', messages[0]);
   } else {
-    const lost = Math.max(1, Math.floor((Number(player.stones) || 0) * 0.2));
+    const lost = player.traits?.includes('world_trade')?0:Math.max(1, Math.floor((Number(player.stones) || 0) * 0.2));
     player.stones = Math.max(0, (Number(player.stones) || 0) - lost);
     const herbs = Math.min(2, countItem(state, 'spirit_herb'));
     if (herbs) removeItem(state, 'spirit_herb', herbs);

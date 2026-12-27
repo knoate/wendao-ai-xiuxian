@@ -1,3 +1,4 @@
+import {limitBond} from './legend.js';
 import { makeEnemy } from './stats.js';
 import { npcAffinity, normalizeAffinity, relationForAffinity } from './npcs.js';
 import { upsertBeast } from './state.js';
@@ -155,7 +156,10 @@ export function victoryOptions(state, battle) {
   const beasts = state.beasts || [];
   if (beast &&
       beasts.length < 40 && !beasts.some(b => b.name === foe.name)) {
-    options.push(['bond', '收为灵兽', '舍弃灵石与掉落，灵兽认主']);
+    options.push(['bond', '收为灵兽', state.player?.traits?.includes('natural_dao')?'道法自然 · 保留灵石，灵兽认主':'舍弃灵石与掉落，灵兽认主']);
+  }
+  if(state.player?.traits?.includes('demon_born') && beasts.length<40 && !beasts.some(b=>b.name===foe.name+'·魔仆')){
+    options.push(['enslave','化为魔仆','舍弃灵石与掉落，令敌人随行助战']);
   }
   return options;
 }
@@ -164,6 +168,10 @@ export function settleChoice(state, battle, choice) {
   const option = victoryOptions(state, battle).find(o => o[0] === choice);
   if (!option || choice === 'normal') return '';
   const name = battle.enemy.name;
+  if(choice==='enslave'){
+    upsertBeast(state,{name:name+'·魔仆',kind:'puppet',species:name,status:'bonded',location:state.location});
+    return name+'化为魔仆，听候差遣。';
+  }
   if (choice === 'bond') {
     upsertBeast(state, { name, kind: 'spirit', species: name, status: 'bonded', location: state.location });
     return name + '低首认主，成为你的灵兽。';
@@ -174,6 +182,7 @@ export function settleChoice(state, battle, choice) {
   if (npc) {
     npc.affinity = normalizeAffinity(npcAffinity(npc) + (spared ? 8 : -12));
     npc.relationship = relationForAffinity(npc.affinity, npc.relationship);
+    limitBond(state.player,npc);
   }
   if (choice === 'plunder') return '你搜取了' + name + '巢中的灵石。';
   return spared ? '你放过了' + name + '，未取灵石。' : '你向' + name + '索取赔偿，双方结下嫌隙。';

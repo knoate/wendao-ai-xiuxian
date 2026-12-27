@@ -1,3 +1,5 @@
+import { familyLetter, storyEvent } from './story-events.js';
+import { familyOutcome } from './birth-world.js';
 import { count } from './marks.js';
 import { questDay } from './quest-progress.js';
 import { addItem, removeItem, countItem, upsertFaction } from './state.js';
@@ -38,19 +40,22 @@ function begin(s,world,start) {
     ...(s.factions||[]).filter(f=>f.type==='sect').map(f=>f.name),
     ...(s.map?.nodes||[]).filter(n=>n.type==='sect' && n.discovered!==false && n.status!=='ruined').map(n=>n.name),
     ...names].filter(Boolean).map(n=>n.trim().slice(0,24)))];
+  const birth=world.round===0?s.birthWorld:null;
+  const seed=birth?.seed||s.id;
   const left=pool[world.round % pool.length];
   const rest=pool.filter(n=>n!==left);
-  const right=rest[roll(s.id+'|pair|'+start)%rest.length];
+  const right=rest[roll(seed+'|pair|'+start)%rest.length];
   const sides=[left,right];
+  if(birth) birth.sides=[...sides];
   for (const name of sides) {
-    if (!world.ranks.some(r=>r.name===name)) world.ranks.push({name,power:50});
+    if (!world.ranks.some(r=>r.name===name)) world.ranks.push({name,power:50+(birth?.power||0)*(name===left?8:-8)});
   }
   const strength=sides.map(name=>{
     const power=world.ranks.find(r=>r.name===name).power;
     const members=(s.npcs||[]).filter(n=>living(n) && n.faction===name).length;
-    return 30+Math.round(power/4)+Math.min(members,4)*2+roll(s.id+start+name)%11;
+    return 30+Math.round(power/4)+Math.min(members,4)*2+roll(seed+start+name)%11;
   });
-  return {start,age:0,sides,strength,kind:world.round%tales.length,choice:'',scouted:false,supplied:false,claimed:false,winner:null};
+  return {start,age:0,sides,strength,kind:((s.birthWorld?.kind||0)+world.round)%tales.length,choice:'',scouted:false,supplied:false,claimed:false,winner:null};
 }
 
 export function ensureTempest(s) {
@@ -71,13 +76,14 @@ export function ensureTempest(s) {
   return world;
 }
 
+const roundSeed=s=>(s.tempest.round===0 && s.birthWorld?.seed)||s.id;
 function swing(s,r,i) {
-  return roll([s.id,r.start,r.kind,i,'援军'].join('|'))%21-10;
+  return roll([roundSeed(s),r.start,r.kind,i,'援军'].join('|'))%21-10;
 }
 
 function strength(s,r,age) {
   return r.strength.map((base,i)=>base+(age>=10?swing(s,r,i):0)+
-    (age>=20?roll([s.id,r.start,i,'决战'].join('|'))%11:0)+
+    (age>=20?roll([roundSeed(s),r.start,i,'决战'].join('|'))%11:0)+
     (r.choice===String(i)?12+(r.supplied?8:0):0));
 }
 
@@ -123,7 +129,8 @@ export function intervene(s,round,id) {
     if (action.blocked || !removeItem(s,view.tale.item,action.qty,'风云增援')) return {ok:false,message:'物资不足。'};
     count(s,'supply');
     view.r.supplied=true;
-    return {ok:true,message:view.tale.title+' · 增援已至，战力再 +8。'};
+    storyEvent(s,'stance:'+round,view.tale.title+' · '+action.label+'，已执行。');
+  return {ok:true,message:view.tale.title+' · 增援已至，战力再 +8。'};
   }
   if (s.player.stones<action.cost) return {ok:false,message:'灵石不足。'};
   if(['0','1'].includes(id)){
@@ -142,7 +149,7 @@ export function intervene(s,round,id) {
 function settle(s,w,r,day) {
   const tale=tales[r.kind];
   const scores=strength(s,r,20);
-  const win=scores[0]===scores[1]?roll(s.id+'|tie|'+r.start)%2:Number(scores[1]>scores[0]);
+  const win=scores[0]===scores[1]?roll(roundSeed(s)+'|tie|'+r.start)%2:Number(scores[1]>scores[0]);
   r.winner=win;
   const changes=r.sides.map((name,i)=>{
     const rank=w.ranks.find(x=>x.name===name);
@@ -164,6 +171,14 @@ function settle(s,w,r,day) {
     if (won) s.player.stones+=30;
     reward='驰援'+side+'，该宗声望'+signed(result?.delta || 0)+(won?'，灵石+30。':'。');
   }
+  if(w.round===0 && s.birthWorld && !s.birthWorld.result){
+    const result=familyOutcome(s,r);
+    upsertFaction(s,{name:s.biography.clan,type:'clan',reputation:result.change});
+    Object.assign(s.birthWorld,{result:result.text,prevailed:result.prevailed});
+    familyLetter(s,result.prevailed,r.sides[win],result.text);
+    reward+=result.text+'出生地九州榜已开启「家门余波」。';
+  }
+  if(w.round || !s.birthWorld) storyEvent(s,'tempest:'+w.round,tale.title+' · '+outcome+reward,{priority:r.choice?2:0});
   const summary=outcome+(r.supplied?'已增援'+tale.benefit+'。':'')+reward;
   w.history.unshift({day,title:tale.title,summary,change:changes.join(' · ')});
   w.history.length=Math.min(24,w.history.length);

@@ -140,7 +140,7 @@ export function modeRequirement(state,mode,from,to) {
     case 'ship': return [...state.inventory.filter(i=>i.qty>0).map(i=>i.id),...Object.values(p.equipment || {})]
       .some(id=>/飞舟|飞梭|云舟|飞船|灵舟/.test(getItemDef(state,id)?.name || '')) ? '' : '需持有飞舟类法宝';
     case 'gate': return gate(from)&&gate(to)&&state.visited?.includes(to.id) ? '' : '限已到访的城镇、坊市、宗门之间传送';
-    case 'blink': return p.realm>=3 || knows(/瞬移|缩地成寸|挪移|破空遁/) ? '' : '需元婴境或掌握挪移神通';
+    case 'blink': return p.traits?.includes('void_walker') || p.realm>=3 || knows(/瞬移|缩地成寸|挪移|破空遁/) ? '' : '需元婴境或掌握挪移神通';
     default: return '未知出行方式';
   }
 }
@@ -159,7 +159,7 @@ export function planTrip(state,destination,mode='foot') {
   }
   if (!to) return fail('舆图上没有这处地方');
   if (!cross && from.id===to.id) return fail('已在此处');
-  if (to.discovered===false) return fail('当地道路尚未探明，请先探索相邻地点');
+  if (to.discovered===false && !(mode==='blink' && state.player.traits?.includes('void_walker'))) return fail('当地道路尚未探明，请先探索相邻地点');
   const restriction=modeRequirement(state,mode,from,to);
   if (restriction) return fail(restriction);
   const weather=weatherOf(state);

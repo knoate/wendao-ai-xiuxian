@@ -1,3 +1,8 @@
+import {legendaryContext} from './legend.js';
+import {mythicContext,stoneText} from './mythic.js';
+import {ensembleContext,societyRules} from './ensemble.js';
+import {storyBatch,eventContext} from './story-events.js';
+import { worldOriginText } from './birth-world.js';
 import { worldNewsPrompt } from './world-news.js';
 import { episodePrompt } from './npc-episode.js';
 import { guildContext } from './guild.js';
@@ -44,6 +49,8 @@ import { practicedSkill, practiceOf } from './skill-practice.js';
 import { mechanismText } from './skill-design.js';
 import { getSkillDef, skillCooldown, skillRole } from './skills.js';
 import { FALLBACK_PRESET, presetEntries } from './presets.js';
+import { prologues } from './opening.js';
+import { biographyText } from './biography.js';
 import { commissionContext, commissionRule } from './quest-director.js';
 import { questSnapshot, sectSnapshot, factionSnapshot } from './quests.js';
 import { proficiencySnapshot } from './proficiency.js';
@@ -95,7 +102,7 @@ const PLAYER_STATE_RULES = [
   '主角的门派身份只以「当前状态」的「门派」一栏为准：显示「无门无派」时，主角没有加入任何宗门，任何人不得称主角为某门派弟子、传人、长老，也不得因衣着、所在地或世界书资料默认其门派；若剧情需要他人误认，须写成猜测、试探或客套称呼，并允许主角否认。',
   '主角加入、退出或改换门派，必须由剧情明确发生，并在 <state> 的 sect 中同步；不得只在正文里口头归属某一门派。',
   '正文中发生灵石、物品、修为、境界变化时，必须在 <state> 同步对应字段。',
-  '若正文写出了晋层或晋境结果（如“炼气三层”），必须在同一回合的 <state> 中给出足以晋层的 exp，否则不得在正文写出晋层；境界文字与数值必须一致。',
+  '若正文写出了玩家本人晋层或晋境结果（如“炼气三层”），必须在同一回合的 <state> 中给出足以晋层的 exp，否则不得在正文写出晋层；境界文字与数值必须一致。',
   '同一物品反复出现时必须沿用「当前状态」中已有的物品 id 与名称，不得为同一物改名或另造新 id，避免重复堆叠。',
   '主角的十一项基础属性（物攻、物防、脚力、法攻、法防、法力、神识、物理穿透、法术穿透、气运、魅力）由境界决定：只有晋层或突破时才会变化。正文与 <state> 都不得自行加减这些基础数值，也不得因奇遇、丹药、功法、装备而改写；装备与功法的加成由系统按点数另算。伤势、疲惫造成的是「当前剩余」属性的临时降低，正文可写其变弱，却不得写成永久提升或永久下降。'
 ].join('\n');
@@ -400,6 +407,7 @@ export function buildSnapshot(state,focus='') {
   const openingText =
     [
       opening.backgroundName,
+      prologues[opening.prologue],
       opening.traitName ? `命格「${opening.traitName}」` : '',
       opening.fortuneName ? `机缘「${opening.fortuneName}」` : '',
       opening.lifeTalentName ? `天赋「${opening.lifeTalentName}」` : ''
@@ -420,6 +428,11 @@ export function buildSnapshot(state,focus='') {
     `时间基准：${formatTime(state.time)}——正文中的月份、节日与日期必须以此为准`,
     `道号：${state.name}`,
     `灵根：${rootTitle(player)}　开局：${openingText}`,
+    biographyText(state),
+    worldOriginText(state),
+    legendaryContext(state),
+    mythicContext(state),
+    ensembleContext(state,focus),
     state.lifePath?.choices?.length
       ? `前半生：${state.lifePath.choices
           .map((choice) => `${choice.age}岁${choice.title}（${choice.desc}）`)
@@ -440,7 +453,7 @@ export function buildSnapshot(state,focus='') {
     `属性：${COMBAT_KEYS.map((key) => `${COMBAT_LABELS[key]} ${combat[key]}`).join('　')}　气运 ${
       player.luck ?? 5
     }　魅力 ${player.charm ?? 5}`,
-    `灵石：${player.stones}　声望：${player.reputation}`,
+    `灵石：${stoneText(player)}　声望：${player.reputation}`,
     `功法：${arts.join('、') || '无'}`,
     `百艺：${proficiencySnapshot(state)}`,
     guildContext(state),
@@ -486,7 +499,7 @@ export function buildChoiceMessages({ state, story = '', prompt = '', narration,
   const resources = state ? actionResources(state) : '';
   const custom = String(prompt || '').trim() || DEFAULT_CHOICE_PROMPT;
   const storyText = String(story || '').trim().slice(-1600);
-  const snapshot = state ? buildSnapshot(state) : '';
+  const snapshot = state ? eventContext(storyBatch(state))+'\n'+buildSnapshot(state) : '';
   return [
     {
       role: 'system',
@@ -630,6 +643,9 @@ export function buildMessages({
 
   messages.push(...buildRecentHistory(state, historyLimit));
   const lastHistory = state.history?.[state.history.length - 1];
+  const facts=eventContext(storyBatch(state));
+  if(facts) messages.push({role:'system',content:facts});
+  if(lastHistory?.actionFacts) messages.push({role:'system',content:'上一行动已由规则结算，以此为准，不重做、不重复支付或发奖：'+lastHistory.actionFacts});
   if (lastHistory?.kind === 'battle') {
     messages.push({
       role: 'system',
@@ -658,7 +674,7 @@ export function buildMessages({
       state.player,
       state
     )}，灵力 ${state.player.spirit}/${maxSpirit(state.player, state)}，灵石 ${
-      state.player.stones
+      stoneText(state.player)
     }。本回合的境界、战力与物品数量不得与此冲突；写壁垒、瓶颈或突破时，只能按下一阶段来写；若本回合给出的修为足以晋层，必须写出晋层结果并以新境界收尾。`
   });
   const sect = state.player.sect;
@@ -680,6 +696,7 @@ export function buildMessages({
   const speakers = extractSpeakerNames(String(recentStory?.content || '').slice(-1400))
     .map(s=>s.name).filter(n=>n !== state.name).slice(-4);
   const guide = [
+    societyRules,
     narrativeGuide(state, userInput, prefs),
     speakers.length ? '上段发言者：' + speakers.join('、') + '。仅供承接称谓，是否在场以上文为准。' : '',
     optionsEnabled ? '选项可结合前述主角当前的术法和物品，勿拿世界设定中的宝物当作已有物品。' : ''

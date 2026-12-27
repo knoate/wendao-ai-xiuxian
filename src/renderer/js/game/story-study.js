@@ -1,3 +1,4 @@
+import {studyBan} from './legend.js';
 import { getItemDef, REALMS, ROOT_ELEMENTS, rootElementKeysOf, SKILLS } from './stats.js';
 import { createSkillDef, defaultSkillDefFromName, extractLearnedSkills, getSkillDef, inferElement, learnedInStory } from './skills.js';
 import { inheritSkill, practiceOf } from './skill-practice.js';
@@ -40,8 +41,11 @@ export function storySkill(raw) {
 
 export function studyBlock(state,row) {
   const p = state.player;
+  const ban=studyBan(p,row.name,SKILLS[row.name]||row.def);
+  if(ban) return ban;
   const needs = [];
   if (row.requiresManual) needs.push('在储物袋集齐残卷后合卷研习');
+  if (p.traits?.includes('all_paths')) return needs.join('、');
   if (row.realm > p.realm) needs.push('境界需达' + REALMS[row.realm]?.name);
   if (row.root && !rootElementKeysOf(p).includes(row.root)) needs.push('需' + ROOT_ELEMENTS[row.root]?.name + '灵根');
   if (row.prerequisite && !p.skills.includes(row.prerequisite)) needs.push('先习「'+row.prerequisite+'」');

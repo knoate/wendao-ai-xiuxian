@@ -397,6 +397,7 @@ export function registerIpc() {
 
   ipcMain.handle('llm:chat', async (event, { reqId, messages, opts = {} }) => {
     const cfg = store.getApiConfig(opts.route || 'narrative');
+    if (cfg.error) return {ok:false,error:cfg.error};
     if (!cfg.apiKey) {
       return { ok: false, error: '尚未配置 API Key，请先在「设置」中填写。' };
     }

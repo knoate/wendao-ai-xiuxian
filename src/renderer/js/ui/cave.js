@@ -1,7 +1,8 @@
+import {stoneText} from '../game/mythic.js';
 import { el } from '../util/dom.js';
 import { dangerLabel } from '../game/map.js';
 import {
-  CAVE_FIELD_DAYS,
+  CAVE_FIELD_DAYS, fieldWait, fieldSpeed,
   CAVE_ROOMS,
   CAVE_ROOM_MAX,
   CAVE_VEINS,
@@ -163,7 +164,7 @@ export function openCave({ state, onChanged, onEncounter, onNarrate } = {}) {
           field.state === 'empty'
             ? '灵田空着，可播下凝露草种子。'
             : field.state === 'growing'
-              ? `灵草生长中，还需 ${field.remaining} 日。`
+              ? `灵草生长中，还需 ${fieldWait(field)}。`
               : `灵草已经成熟，预计可收 ${field.yield} 株以上。`
         ),
         el(
@@ -260,7 +261,7 @@ export function openCave({ state, onChanged, onEncounter, onNarrate } = {}) {
                   el(
                     'span',
                     { class: `tag mini ${(state.player.stones || 0) >= cost.stones ? '' : 'warn'}` },
-                    `灵石 ${state.player.stones}/${cost.stones}`
+                    `灵石 ${stoneText(state.player)}/${cost.stones}`
                   ),
                   cost.spirit_herb
                     ? el(
@@ -325,7 +326,7 @@ export function openCave({ state, onChanged, onEncounter, onNarrate } = {}) {
         el(
           'p',
           { class: 'cave-note' },
-          `灵田每 ${CAVE_FIELD_DAYS} 日成熟一次，基础产量 ${base} 株，种植熟练度会额外提高收获。`
+          `${fieldSpeed(state)>1?'掌天瓶催熟 ×500，约 1 小时可采收':'灵田每 '+CAVE_FIELD_DAYS+' 日成熟一次'}，基础产量 ${base} 株，种植熟练度会额外提高收获。`
         ),
         status.state === 'empty'
           ? el(
@@ -352,7 +353,7 @@ export function openCave({ state, onChanged, onEncounter, onNarrate } = {}) {
               el(
                 'div',
                 { class: 'cave-field-head' },
-                el('span', {}, status.state === 'mature' ? '已成熟' : `生长中 · 还需 ${status.remaining} 日`),
+                el('span', {}, status.state === 'mature' ? '已成熟' : `生长中 · 还需 ${fieldWait(status)}`),
                 el('span', {}, `${Math.min(CAVE_FIELD_DAYS, status.elapsed)} / ${CAVE_FIELD_DAYS} 日`)
               ),
               progressBar((Math.min(CAVE_FIELD_DAYS, status.elapsed) / CAVE_FIELD_DAYS) * 100),

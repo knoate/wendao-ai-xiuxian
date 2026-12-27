@@ -106,11 +106,18 @@ const DIALOGUE_ONLY = /^[（(]?(?:我)?(?:说|问|答|笑道|拱手|点头|摇�
  * 从玩家行动里推断是否需要一次自动检定。
  * 只取引号外的动作描写，纯对话与日常动作不触发。
  */
-export function autoCheckFor(text) {
+function legendCheck(p,label,attribute){
+  if(p?.traits?.includes('charm_body') && (attribute==='charm'||/说服|劝说|交涉|社交|谈判|拉拢|游说|招揽|讨价还价|劝服|套话|魅惑对方/.test(label))) return '魅魔之体';
+  if(p?.traits?.includes('spell_eye') && /幻境|幻象|幻术|幻阵/.test(label)) return '破法之瞳';
+  if(p?.traits?.includes('no_emotion') && /抵御魅惑|对抗心魔|抵抗恐惧|精神侵袭/.test(label)) return '太上忘情';
+  return '';
+}
+export function autoCheckFor(text,state) {
   const input = String(text || '').trim();
-  if (input.length < 4) return null;
   const action = input.replace(/[“"「『][^”"」』]*[”"」』]/g, '');
-  if (DIALOGUE_ONLY.test(action)) return null;
+  const gift=legendCheck(state?.player,action);
+  if(gift) return {attribute:'sense',difficulty:'normal',label:action.slice(0,40),gift};
+  if (input.length < 4 || DIALOGUE_ONLY.test(action)) return null;
 
   let matched = null;
   let best = 0;
@@ -130,6 +137,7 @@ export function autoCheckFor(text) {
 
 export function checkText(check) {
   if (!check) return '';
+  if(check.gift) return '「'+check.label+'」因'+check.gift+'生效，检定必定成功。';
   const verdict =
     check.critical === 'success'
       ? '大成功'
@@ -167,9 +175,11 @@ export function rollCheck(
   const random = rng || createRng((Date.now() ^ Math.floor(Math.random() * 1e9)) >>> 0);
   const roll = Math.max(1, Math.min(20, Math.round(Number(random.int(1, 20)) || 1)));
   const total = roll + breakdown.total;
-  const critical = roll === 20 ? 'success' : roll === 1 ? 'fail' : '';
-  const success = critical === 'success' ? true : critical === 'fail' ? false : total >= diff.dc;
+  const gift=legendCheck(state?.player,label,attribute);
+  const critical = gift ? '' : roll === 20 ? 'success' : roll === 1 ? 'fail' : '';
+  const success = !!gift || critical === 'success' || (critical !== 'fail' && total >= diff.dc);
   const check = {
+    ...(gift?{gift}:{}),
     label: String(label || '').trim().slice(0, 40),
     attribute: attr.id,
     attributeName: attr.name,

@@ -43,6 +43,10 @@ export function nourishRelic(state,id) {
   const b = relicBond(state,id);
   if (!b?.bound || b.level>=5) return '';
   state.player.relicBonds[id].level++;
+  if(id==='heart_mirror' && state.player.traits?.includes('spirit_link')){
+    state.player.lifespan+=5;
+    state.player.desire=(state.player.desire??10)+1;
+  }
   const after = relicBond(state,id);
   return after.def.name+'灵契升至 '+after.level+' 层。'+
     (after.level===3?'器灵「'+after.spirit+'」苏醒，催动调息缩短一回合。':'')+
