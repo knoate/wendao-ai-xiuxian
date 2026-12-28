@@ -385,7 +385,7 @@ function compactWorldPulse(state) {
     .join('；');
 }
 
-export function buildSnapshot(state,focus='') {
+export function buildSnapshot(state,focus='',{separateOrigin=false}={}) {
   const relics = relicContext(state);
   const player = state.player;
   const inventory = compactInventory(state);
@@ -437,7 +437,7 @@ export function buildSnapshot(state,focus='') {
     `时间基准：${formatTime(state.time)}——正文中的月份、节日与日期必须以此为准`,
     `道号：${state.name}`,
     `灵根：${rootTitle(player)}　开局：${openingText}`,
-    biographyText(state),
+    separateOrigin && state.biography?.source==='ai' && state.biography.prose?.trim() ? '' : biographyText(state),
     legendaryContext(state),
     mythicContext(state),
     ensembleContext(state,focus),
@@ -635,7 +635,7 @@ export function buildMessages({
   const lore = loreText(loreMatches);
   if (lore) messages.push({ role: 'system', content: `【世界设定】\n${lore}` });
 
-  messages.push({ role: 'system', content: `【当前状态】\n${buildSnapshot(state,userInput)}` });
+  messages.push({ role: 'system', content: `【当前状态】\n${buildSnapshot(state,userInput,{separateOrigin:true})}` });
 
   if (!narrativeOnly) {
     messages.push({role:'system',content:worldNewsPrompt(state)});

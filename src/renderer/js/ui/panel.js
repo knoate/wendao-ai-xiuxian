@@ -39,7 +39,7 @@ import {
 import { beastKindLabel, beastStatusLabel } from '../game/beasts.js';
 import { ARTS, artInfo } from '../game/proficiency.js';
 import { npcAffinity, npcRelationKind, npcTraitNames } from '../game/npcs.js';
-import { MEMORY_SECTIONS, memoryCount, PIN_LIMIT } from '../game/memory.js';
+import { MEMORY_SECTIONS, memoryCount, originMemory, PIN_LIMIT } from '../game/memory.js';
 import {
   QUEST_KINDS,
   QUEST_STATUS,
@@ -731,10 +731,18 @@ function renderMemory(container, state, handlers = {}) {
   }
   const search = el('input', {type:'search',class:'input',placeholder:'搜旧事、地点或知情人','aria-label':'搜索忆海'});
   const content = el('div');
+  const origin=originMemory(state);
   const sections = [...MEMORY_SECTIONS,{key:'archive',label:'旧卷'}];
   function draw() {
     const term = search.value.trim().toLowerCase();
     content.replaceChildren();
+    if(origin && ('今生身世 '+origin).toLowerCase().includes(term)){
+      content.append(el('section',{class:'panel-section memory-section origin-memory'},
+        el('h4',{},'今生身世'),
+        el('div',{class:'memory-item pinned'},el('div',{class:'memory-main'},
+          el('div',{class:'memory-text',style:'white-space:pre-line'},origin),
+          el('div',{class:'memory-meta'},'永久保留 · 不占铭记名额')))));
+    }
     for (const {key,label} of sections) {
       const rows = state.memory[key].filter(m=>[m.text,m.location,...(m.witnesses || [])]
         .some(value=>value?.toLowerCase().includes(term)))

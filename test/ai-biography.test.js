@@ -30,6 +30,7 @@ test('AI 身世在读档、故人、序章和后续剧情保持一致，过滤�
   const s=ensureStateDefaults(JSON.parse(JSON.stringify(start(draft))));
   assert.ok(s.npcs.some(n=>n.name==='林舟'));
   assert.ok(localOpening(s).text.includes(data.prose));
+  assert.doesNotMatch(localOpening(s).text,/念及故人|又盘算了一遍/);
   assert.ok(openingMessages(s)[1].content.includes(data.prose));
   assert.ok(biographyText(s).includes(data.prose));
   assert.equal(sagaOffers(s).some(x=>x.key==='oldDebt'),false);
@@ -44,4 +45,31 @@ test('旧事可选，联系人必须真实存在，善恶结局沿用模型原�
   const choices=sagaChoices(s,q);
   assert.ok(choices[0][1].includes(hook.light));
   assert.ok(choices[1][1].includes(hook.dark));
+});
+
+test('身世在旧档中直接恢复，历史滚动与普通记忆淘汰后仍可在正文和角色演化中回忆',async()=>{
+  const {addMemory,memoryCount,memoryText,originMemory,knownFacts}=await import('../src/renderer/js/game/memory.js');
+  const {buildMessages}=await import('../src/renderer/js/game/prompt.js');
+  const {buildEvolutionMessages}=await import('../src/renderer/js/game/evolution.js');
+  const s=start(parse(data));
+  assert.equal(memoryCount(s),1);
+  assert.equal(originMemory(start()),'');
+  for(let i=1;i<=60;i++){
+    s.turn=i;
+    s.history.push({role:'assistant',content:'第'+i+'次闭关'});
+    addMemory(s,{kind:'event',text:'第'+i+'次出行'});
+  }
+  s.summary='近日闭关，别无他事。';
+  const t=ensureStateDefaults(JSON.parse(JSON.stringify(s)));
+  const input='回忆林舟和那把旧伞';
+  assert.match(originMemory(t),/听潮坊[\s\S]*9岁开始修伞/);
+  assert.match(memoryText(t,{input}),/优先核对下列原文/);
+  assert.ok(!memoryText(t,{pendingOnly:true}).includes(data.prose));
+  assert.equal(knownFacts(t,'林舟').length,0);
+  for(const narrativeOnly of [true,false]){
+    const {messages}=buildMessages({state:t,userInput:input,loreEntries:[],narrativeOnly});
+    assert.equal(messages.map(m=>m.content).join('').split(data.prose).length,2);
+    assert.ok(messages.some(m=>m.content.includes('【长期记忆】')&&m.content.includes(data.prose)));
+  }
+  assert.ok(JSON.stringify(buildEvolutionMessages('character',{state:t,input,narrative:'你想起了旧伞。'})).includes(data.prose));
 });

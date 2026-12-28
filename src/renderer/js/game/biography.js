@@ -285,7 +285,10 @@ export function biographyText(s){
     return n.name+'（'+n.relationship+(living(n)?'':'，已故')+'）';
   }).join('、');
   const result=s.chronicles?.oldDebt;
-  if(b.source==='ai') return [b.prose && '身世：'+b.prose,names && '旧日关系：'+names,
+  if(b.source==='ai') return [b.prose && '身世：'+b.prose,
+    b.prose && b.clan && '家门：'+b.clan,b.prose && b.site && '开局地点：'+b.site,
+    b.temper && '性情：'+b.temper,names && '旧日关系：'+names,
+    b.timeline?.length>0 && '年谱：'+b.timeline.map(e=>e.age+'岁'+e.text).join('；'),
     b.wish && '心愿：'+b.wish,result?'旧事已决：'+result.ending:b.quest && '未了旧事：'+b.story].filter(Boolean).join('\n');
   return (result?'旧事已决：'+result.ending+'。':'未了旧事：'+b.quest+'。')+'家门：'+b.clan+'。性情：'+b.temper+'，'+vowDetail(b.vow)+'。旧日关系：'+names+'。'+
     (b.departed.length?'已故，不得作为在世人物出场：'+b.departed.join('、')+'。':'')+

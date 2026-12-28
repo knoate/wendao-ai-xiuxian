@@ -1,3 +1,4 @@
+import {biographyText} from './biography.js';
 import { lifeContext } from './npc-destiny.js';
 import { uid } from '../util/id.js';
 
@@ -77,9 +78,15 @@ function ensureMemory(state) {
   if (Object.keys(limits).some(key=>!Array.isArray(state?.memory?.[key]))) normalizeMemory(state);
 }
 
+// 身世以原始命卷为唯一来源，旧档无需迁移，不参与事件淘汰、铭记限额或技能补录。
+export function originMemory(state){
+  const b=state?.biography;
+  return b?.source==='ai' && b.prose?.trim() ? biographyText(state) : '';
+}
+
 export function memoryCount(state) {
   ensureMemory(state);
-  return MEMORY_SECTIONS.reduce((n,s)=>n + state.memory[s.key].length,0);
+  return MEMORY_SECTIONS.reduce((n,s)=>n + state.memory[s.key].length,originMemory(state)?1:0);
 }
 
 export function allMemories(state) {
@@ -172,12 +179,19 @@ export function recallMemories(state,input='',recent='') {
 }
 
 export function memoryText(state,{events=10,promises=8,clues=8,input='',recent='',pendingOnly=false}={}) {
-  if (!state?.memory) return '';
+  const origin=pendingOnly?'':originMemory(state);
+  if (!state?.memory && !origin) return '';
   const ranks = recallMemories(state,input,recent);
   // 留出空间给当下相关的承诺，避免大量近事把旧约挤掉。
   const priority=({item,relevance})=>item.pinned?3:item.closedTurn==null && item.kind!=='event' && relevance>=4?2:relevance>=4?1:0;
   ranks.sort((a,b)=>priority(b)-priority(a));
   const lines = [];
+  if(origin){
+    const direct=/身世|家门|故人|童年|幼时|旧事|来历|往事|小时候/.test(input) ||
+      [...terms(input)].some(word=>origin.includes(word));
+    lines.push('【今生身世 · 永久记忆】'+(direct?'本轮涉及旧事，优先核对下列原文。':'仅在相关时自然呼应。')+
+      '这是开局前的经历，后续变化以当前状态及已发生的剧情为准。不得重演、重复发奖或假定旁人知道全部往事。\n'+origin);
+  }
   const selected = new Set();
   const format = item=>{
     const open = item.kind !== 'event' && item.closedTurn == null;
@@ -195,7 +209,7 @@ export function memoryText(state,{events=10,promises=8,clues=8,input='',recent='
     const key = closed ? 'closed' : item.kind;
     if (pendingOnly && (closed || key === 'event')) continue;
     if (closed && !item.pinned && score < 4) continue;
-    if (!score && state.memory.archive?.includes(item)) continue;
+    if (!score && state.memory?.archive?.includes(item)) continue;
     if (buckets[key].length >= caps[key]) continue;
     const text = format(item);
     if (text.length > remaining && !item.pinned) continue;

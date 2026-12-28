@@ -97,7 +97,6 @@ export function localOpening(s){
   const identity=f.道号+'，年'+f.年龄+'，'+f.出身+'，身具'+f.灵根+'。'+(s.player.mortal?'如今尚未引气入体。':'一身修为已至'+f.境界+'。');
   const branch=prologueScene(s);
   const text=['【'+f.所在+'】',branch.scene,identity+(branch.scene||b?.source==='ai'?'':s.player.realm>0?'重返人间，旧日的山川已经换了模样。':hook),f.地貌,memories.join(''),
-    f.相识.length?'念及故人'+f.相识.slice(0,2).map(n=>n[0]).join('、')+'，你将眼下的处境又盘算了一遍。':'',
     f.首要行动 && '眼下的线索指向一件事：'+f.首要行动+'。'].filter(Boolean).join('\n\n');
   if(branch.scene) return {text,choices:[branch.lead,...branch.choices]};
   return {text,choices:[choice,'观察'+s.startScene.name+'周围的人与路','清点随身物品，筹划下一步']};
