@@ -264,7 +264,9 @@ export function societyDay(s,time,people,remember,connect){
         power[win.faction]=Math.min(3,power[win.faction]+1);
       }
       chronicle(s,time,text,[win,other]);
-      storyEvent(s,'ensemble:'+e.i,text,{priority:0});
+      if([win,other].some(n=>n.companion || s.biography?.bonds?.some(b=>b.name===n.name))){
+        storyEvent(s,'ensemble:'+e.i,text,{priority:0});
+      }
     }
   }
   if(w.elapsed%30===0) begin(s,time);
@@ -330,6 +332,9 @@ export function ensembleContext(s,input=''){
     return [n.name,n.identity,n.faction,n.realm,n.location,s.npcs.includes(n)?'已相识':'未相识',
       n.personality,relation,publicPath(n,s).replace(/。$/,'')].filter(Boolean).join('·');
   };
+  const asked=/打听|消息|近况|传闻|听说|见闻|探听|闲聊|交谈|叙旧/.test(input);
+  const related=w.chronicle.filter(e=>asked || e.names?.some(name=>String(input).includes(name)) ||
+    (here && e.text.includes(here) && /赶路|游历|抵达|前往|探查/.test(input)));
   return '众生近况（仅供叙事，按需取用，不必逐条讲述）：'+rows.map(bio).join('；')+
-    '。近日传闻：'+w.chronicle.slice(-2).map(e=>e.text).join('');
+    (related.length?'。近日传闻：'+related.slice(-2).map(e=>e.text).join(''):'。');
 }

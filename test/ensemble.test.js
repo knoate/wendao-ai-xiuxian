@@ -198,3 +198,16 @@ test('半年后的后续沿用前人的成果和旧地，多年推演不无限�
     assert.equal(n.way.days,n.way.generation?1980-360*(n.way.generation-1):1980);
   }
 });
+
+test('开场不插播修士传闻或地讯，主动打听仍可得知',async()=>{
+  const {localOpening,openingFacts}=await import('../src/renderer/js/game/opening.js');
+  const s=start();
+  const text='皇清观传来消息：巡夜人求一盏符灯。';
+  s.ensemble.chronicle.push({text,names:['巡夜人']});
+  assert.doesNotMatch(localOpening(s).text,/皇清观传来消息|耳边传来一则消息/);
+  assert.equal(openingFacts(s).当地见闻,undefined);
+  assert.ok(!JSON.stringify(openingMessages(s)).includes(text));
+  assert.ok(!ensembleContext(s,'闭关打坐').includes(text));
+  assert.ok(ensembleContext(s,'打听消息').includes(text));
+  assert.equal(s.ensemble.chronicle.at(-1).text,text);
+});

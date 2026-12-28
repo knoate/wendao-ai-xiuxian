@@ -1,3 +1,4 @@
+import {bulletin} from '../game/regional-events.js';
 import {petText} from '../game/spirit-care.js';
 import {ecologyPanel,ecologyNews} from './ecology.js';
 import {fieldGuide,lineageText} from '../game/bestiary.js';
@@ -545,7 +546,17 @@ function renderPulse(container, state, handlers) {
   container.append(el('div',{class:'news-heading'},
     el('h4',{class:'right-title'},`世界动态 ${entries.length}`),
     done ? el('small',{},'本回合已推演') : handlers.onWorldNews ? button : null));
+  const reports=bulletin(state);
+  const tales=(state.ensemble?.chronicle||[]).slice().reverse();
+  if(reports.length) container.append(el('details',{class:'field-guide regional-feed'},
+    el('summary',{},'本旬地讯 · '+reports.length+' 处'),
+    ...reports.map(({node,event})=>el('article',{},
+      el('small',{},node.name+' · '+event.title+' · 余 '+event.remaining+' 日'),el('div',{},event.effect)))));
+  if(tales.length) container.append(el('details',{class:'field-guide rumor-feed'},
+    el('summary',{},'修士传闻 · '+tales.length+' 则'),
+    ...tales.map(t=>el('article',{},el('small',{},t.date),el('div',{},t.text)))));
   if (!entries.length) {
+    if(reports.length || tales.length) return;
     container.append(
       el('div', { class: 'empty-hint' }, '四海尚静。你行走修行之际，远方的消息会陆续传来。')
     );
