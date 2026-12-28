@@ -1,3 +1,4 @@
+import {lifeSummary} from '../game/autonomy.js';
 import {el} from '../util/dom.js';
 import {openModal} from './modal.js';
 import {ranks,genius,aptitude,currentContest,fateDetails,hiddenTruth} from '../game/ensemble.js';
@@ -47,6 +48,9 @@ export function openEnsemble(s,{onMeet,onNpc,onLocate}){
       el('div',{class:'souls-detail'},
         el('p',{},[n.age+' 岁',n.faction||'无门无派',n.location,'勤勉 '+a.diligence].join(' · ')),
         el('p',{},n.personality),
+        lifeSummary(n) && el('p',{},lifeSummary(n)),
+        n.course && el('details',{},el('summary',{},'道途经历 · '+n.course.records.length),
+          ...n.course.records.slice().reverse().map(log)),
         el('p',{},'所求 · '+n.life.goal+'。'+lifePlan(n,s.time)),
         el('p',{},progressText(n)),fate,
         el('p',{},'争鸣 '+a.wins+' 胜 '+a.losses+' 负'+(bonds.length?'　'+bonds.map(b=>b.name+'（'+bondLabel(b.score)+'）').join('、'):'')),

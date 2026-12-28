@@ -1,3 +1,6 @@
+import {bonded,initPet,need,petStats} from './spirit-care.js';
+import {settleWild} from './ecology.js';
+import {lineageText} from './bestiary.js';
 import {studyBan} from './legend.js';
 import {hasGift,rescue,mythicVictory} from './mythic.js';
 import { arrayPlan } from './runes.js';
@@ -209,9 +212,18 @@ export function createBattle(state, enemy, extraEnemies = []) {
     charge: null,
     stats: { dealt: 0, taken: 0, maxHit: 0, crits: 0 }
   };
+  for (const target of targets) if (target.lineage) {
+    log.push({kind:'system',text:target.name+' · '+lineageText(target)});
+  }
   prepareTrial(battle);
+  if (battle.mode==='spar') {
+    battle.allies=[];
+    battle.companion='';
+    battle.sparHp=player.hp;
+    log[0].text=(enemy.contest?'宗门大比':'切磋')+' · 你与'+enemy.name+'相互行礼，点到为止。';
+  }
   battle.golden=hasGift(state,'gold_body');
-  const bonded=name=>state.beasts?.some(b=>b.name===name && b.status==='bonded');
+  const bonded=name=>battle.mode!=='spar' && state.beasts?.some(b=>b.name===name && b.status==='bonded');
   if(hasGift(state,'puppet_lord') && bonded('玄铁傀儡')) grantWard(battle,log,'玄铁傀儡',Math.ceil(battle.playerMaxHp*.25),3);
   if(hasGift(state,'gu_master') && bonded('碧鳞蛊')){
     for(const t of targets) applyStatus(statusOf(battle,t),'poison',{value:Math.ceil(battle.playerMaxHp*.05),turns:3});
@@ -516,7 +528,23 @@ function triggerArray(state,battle,plans,rng,events,spread) {
   }
 }
 
+function spiritUnit(state,battle) {
+  if (!battle.companion || battle.mode==='spar') return null;
+  const unit=companions(state,battle.testMode).find(b=>b.name===battle.companion);
+  if(!bonded(unit)) return null;
+  if(!battle.testMode) {
+    if(!unit.care) initPet(unit);
+    return unit;
+  }
+  if(battle.practicePet?.name!==unit.name) {
+    battle.practicePet={...unit,care:{...unit.care}};
+    initPet(battle.practicePet);
+  }
+  return battle.practicePet;
+}
+
 function coordinate(state, battle, focus, events) {
+  if(battle.mode==='spar') return;
   const unit = companions(state, battle.testMode).find(b => b.name === battle.companion);
   if (!unit || battle.turn < battle.companionReady) return;
   const puppet = unit.kind === 'puppet';
@@ -524,12 +552,27 @@ function coordinate(state, battle, focus, events) {
   if (puppet) {
     grantWard(battle, events, unit.name, Math.round(battle.playerMaxHp * 0.12 * factor));
   } else {
-    if (!events.some(e => e.kind === 'player' && e.damage > 0) || !focus?.hp) return;
-    const power = attackOf(state.player, state) * 0.55 * factor;
-    const hit = dealTargetDamage(battle, focus, damageThrough(power, focus.def, 0, focus.realm));
-    trackHit(battle, hit);
-    events.push({ kind: 'ally', target: 'enemy', damage: hit.damage, reaction: '合击',
-      text: unit.name + '趁势追击' + focus.name + '，造成 ' + hit.damage + ' 点伤害。' });
+    const pet=spiritUnit(state,battle);
+    if(!pet?.care.hp) return;
+    if(!focus?.hp) focus=livingTargets(battle)[0];
+    if(!focus) return;
+    const p=pet.care,v=petStats(pet),kit=v.kit;
+    const cast=p.spirit>=6;
+    const special=cast && p.awake && (battle.petMoves||0)%2===1;
+    battle.petMoves=(battle.petMoves||0)+1;
+    if(cast) p.spirit-=6;
+    const move=special?kit.special:cast?kit.attack:'扑击';
+    const force=v.atk*factor*(.38+p.bond/500+p.loyalty/600)*(cast?1:.6);
+    const power=special && kit.effect==='enrage'?force*1.6:force;
+    const hit=dealTargetDamage(battle,focus,damageThrough(power,focus.def,0,focus.realm));
+    trackHit(battle,hit);
+    if(special && kit.effect==='shield') grantWard(battle,events,move,Math.ceil(v.hp*.15),2);
+    if(special && focus.hp && ['stun','poison'].includes(kit.effect)){
+      applyStatus(statusOf(battle,focus),kit.effect,{turns:kit.effect==='stun'?1:3,value:Math.max(1,Math.ceil(v.atk*.12))});
+    }
+    if(!battle.testMode) p.xp=Math.min(need(p),p.xp+2);
+    events.push({kind:'ally',target:'enemy',damage:hit.damage,reaction:'合击',element:kit.element,
+      text:unit.name+'施展「'+move+'」，对'+focus.name+'造成 '+hit.damage+' 点伤害。'});
   }
   battle.companionReady = battle.turn + (battle.path === 'beast' ? 2 : 3);
 }
@@ -578,12 +621,25 @@ function releaseForm(state,battle,focus,rng,events,plans,spread) {
 export function battleAction(state, battle, actionId, skillNameOverride, itemId, targetName) {
   const round = battle.turn + 1;
   const result = resolveAction(state, battle, actionId, skillNameOverride, itemId, targetName);
+  if (battle.mode==='spar' && battle.over) {
+    for (const event of result.events) {
+      if (event.lethal || /尽数倒下/.test(event.text)) {
+        event.lethal=false;
+        event.text=battle.winner==='player' ? '你及时收招，对方拱手认输。' : '对方及时收招，你拱手认输。';
+      }
+    }
+  }
   for (const event of result.events) battle.log.push({ ...event, round });
   return result;
 }
 
 function resolveAction(state, battle, actionId, skillNameOverride, itemId, targetName) {
   if (battle.over) return { events: [] };
+  if (battle.mode==='spar' && actionId==='flee') {
+    const events=[];
+    endTrial(battle,events,'enemy','你主动收招，拱手认输。');
+    return {events,over:true,winner:battle.winner};
+  }
 
   const player = state.player;
   const enemy = battle.enemy;
@@ -872,7 +928,8 @@ function resolveAction(state, battle, actionId, skillNameOverride, itemId, targe
     if (battle.path === 'array' && battle.turn % 3 === 0) {
       grantWard(battle, events, '护身阵', Math.ceil(battle.playerMaxHp * 0.12));
     }
-    coordinate(state, battle, focus, events);
+    // 截脉专注封招，当轮灵兽收势，避免提前打掉首领的绝境阶段。
+    if(actionId!=='interrupt' || !spiritUnit(state,battle)) coordinate(state, battle, focus, events);
   }
   if (!battle.over) allyAssist(battle, rng, events);
   const m=player.miracles;
@@ -903,6 +960,11 @@ function resolveAction(state, battle, actionId, skillNameOverride, itemId, targe
     battle.defending = false;
     for (const actor of livingTargets(battle)) {
       if (battle.over) break;
+      if (actor.rebound) {
+        actor.rebound=false;
+        trialHit(state,battle,events,'玄甲反震',.035,wasDefending);
+        if (battle.over) break;
+      }
       if (plans.has(actor)) enemyTurn(state, battle, rng, events, def, actor, wasDefending, plans.get(actor));
     }
   }
@@ -939,7 +1001,10 @@ function resolveAction(state, battle, actionId, skillNameOverride, itemId, targe
     events.push({ kind: 'system', text: '鏖战三十回合，双方气力将尽，各自退开。' });
   }
 
-  if (battle.mode === 'spar') battle.playerHp = Math.max(1, battle.playerHp);
+  if (battle.mode === 'spar') {
+    battle.playerHp = Math.max(1,battle.playerHp);
+    enemy.hp = Math.max(1,enemy.hp);
+  }
   syncPlayer(state, battle);
   return { events, over: battle.over, winner: battle.winner };
 }
@@ -1065,6 +1130,7 @@ function dealTargetDamage(battle, target, raw, hits = 1) {
     absorbed = Math.min(shield.value, damage);
     shield.value -= absorbed;
     damage -= absorbed;
+    if (target.lineage?.talent==='玄甲护体' && absorbed>0) target.rebound=true;
     if (shield.value <= 0) {
       if (target === battle.enemy) delete battle.enemyStatus.shield;
       else if (target.status) delete target.status.shield;
@@ -1571,7 +1637,8 @@ function castEnemySkill(state, battle, skill, events, playerDef, wasDefending, a
       });
       return;
     }
-    const base = (Number(enemy.mAtk) || enemy.atk) * (1 + (Number(skill.power) || 20) / 100);
+    const pack=enemy.lineage?.talent==='烈焰血脉' && livingTargets(battle).some(t=>t!==enemy && /狼/.test(t.name));
+    const base = (pack?1.15:1) * (Number(enemy.mAtk) || enemy.atk) * (1 + (Number(skill.power) || 20) / 100);
     const counter = incomingFactor(state.player, skill.element) * (inscription(state)==='镇魂' ? 0.85:1);
     let damage = Math.round(
       damageThrough(base, magicDefenseOf(state.player, state), enemy.penMagic, battle.playerRealm) *
@@ -1584,6 +1651,9 @@ function castEnemySkill(state, battle, skill, events, playerDef, wasDefending, a
     if(hasGift(state,'nano_core') && !state.player.miracles?.assault) damage=Math.round(damage*.75);
     const shielded = absorbPlayerShield(battle, damage);
     damage = shielded.damage;
+    if (damage>0 && enemy.lineage?.talent==='烈焰血脉' && !hasGift(state,'primordial_body')) {
+      battle.playerStatus.burn={turns:2,value:Math.ceil(battle.playerMaxHp*.02)};
+    }
     check.damage = damage;
     battle.playerHp = Math.max(0, battle.playerHp - damage);
     trackTaken(battle, damage);
@@ -1732,6 +1802,17 @@ function enemyBasicAttack(state, battle, rng, events, playerDef, wasDefending = 
   }
   const shielded = absorbPlayerShield(battle, damage);
   damage = shielded.damage;
+  const guard=spiritUnit(state,battle);
+  if(damage>=4 && guard?.care.hp && guard.care.loyalty>=60 && battle.petGuardTurn!==battle.turn){
+    const p=guard.care,v=petStats(guard);
+    const share=Math.min(p.hp,Math.floor(damage*(p.temper==='忠勇'?.35:.25)));
+    const loss=Math.max(1,Math.round(share/(1+v.def/150)));
+    damage-=share;
+    p.hp-=loss;
+    battle.petGuardTurn=battle.turn;
+    if(!p.hp) p.loyalty=Math.max(0,p.loyalty-3);
+    events.push({kind:'ally',text:guard.name+'护主，分担 '+share+' 点伤害，自损气血 '+loss+(p.hp?'。':'，负伤退场。')});
+  }
   check.damage = damage;
   battle.playerHp = Math.max(0, battle.playerHp - damage);
   trackTaken(battle, damage);
@@ -1801,6 +1882,10 @@ function tryTalisman(state, battle, events, damage) {
 }
 
 function tickStatuses(state, battle, events) {
+  if (battle.playerStatus?.burn?.turns>0) {
+    trialHit(state,battle,events,'灼烧',battle.playerStatus.burn.value/battle.playerMaxHp,false);
+    if (battle.over) return;
+  }
   const poison = battle.playerStatus?.poison;
   if (poison && poison.turns > 0) {
     const damage = Math.max(1, Math.round((Number(poison.value) || 1)*(battle.golden ? .5:1)));
@@ -1906,7 +1991,7 @@ function tickCooldowns(battle) {
 }
 
 function syncPlayer(state, battle) {
-  state.player.hp = Math.round(battle.playerHp);
+  if (!battle.enemy.storySpar) state.player.hp = Math.round(battle.playerHp);
   state.player.spirit = Math.round(battle.playerSpirit);
 }
 
@@ -1914,6 +1999,7 @@ export function finishBattle(state, battle, choice = 'normal') {
   if (battle.settled) return battle.settled;
   if (!battle.over || battle.testMode) return null;
   battle.settled = settleBattle(state, battle, choice);
+  settleWild(state,battle,battle.settled);
   rememberBattle(state, battle, battle.settled);
   return battle.settled;
 }
@@ -1923,6 +2009,14 @@ function settleBattle(state, battle, choice) {
   const targets = battle.targets || [enemy];
   battle.skillCooldowns = {};
   battle.enemySkillCooldowns = [];
+
+  if (battle.mode==='spar' && enemy.storySpar) {
+    state.player.hp=Math.max(1,battle.sparHp);
+    const verdict=battle.trialEnd || (battle.winner==='player' ? enemy.name+'拱手认输。' : '你略逊一筹，拱手认输。');
+    const narrative=(enemy.contest?'宗门大比':'切磋')+'中，你与'+enemy.name+'点到为止。'+verdict+'双方平安收招。';
+    addLog(state,'battle',narrative);
+    return {winner:battle.winner,narrative,rewards:null,events:[narrative]};
+  }
 
   if (battle.winner === 'player') {
     if(!['spar','ordeal'].includes(battle.mode)) {
@@ -2021,7 +2115,7 @@ function settleBattle(state, battle, choice) {
     state.player.hp = 1;
     // 败北代价：气血只余一线，慌乱中遗失部分灵石与修为
     const stones = Math.max(0, Math.round(Number(state.player.stones) || 0));
-    const lostStones = hasGift(state,'world_trade')?0:Math.min(stones, Math.max(5, Math.round(stones * 0.1)));
+    const lostStones = Math.min(stones, Math.max(5, Math.round(stones * 0.1)));
     state.player.stones = stones - lostStones;
     const exp = Math.max(0, Math.round(Number(state.player.exp) || 0));
     const lostExp = Math.min(exp, Math.max(2, Math.round(stageNeed(state.player) * 0.2)));

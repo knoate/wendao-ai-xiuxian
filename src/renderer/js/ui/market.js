@@ -24,7 +24,8 @@ export function openMarket({ state, onChanged } = {}) {
     const body = el('div', { class: 'form' });
     body.append(el('div', { class: 'bag-head' }, el('span', {}, '灵石'), el('b', {}, stoneText(state.player))));
 
-    body.append(el('h4', { class: 'market-section' }, '坊市货架'));
+    if(trade) body.append(el('small',{class:'item-hint'},'与角色共用灵石 · 近三段正文影响上架，行商每三回合换货。'));
+    body.append(el('h4', { class: 'market-section' }, trade?'万界货架':'坊市货架'));
     const stockList = el('div', { class: 'market-list' });
     for (const entry of marketStock(state)) {
       const owned = state.inventory.find((item) => item.id === entry.id)?.qty || 0;
@@ -63,6 +64,7 @@ export function openMarket({ state, onChanged } = {}) {
                 : null,
               owned ? el('span', { class: 'item-qty' }, `已有 ${owned}`) : null
             ),
+            entry.reason ? el('div',{class:'item-hint'},entry.reason) : null,
             el('div', { class: 'item-desc' }, entry.def.desc || ''),
             itemStatText(entry.def)
               ? el('div', { class: 'item-hint' }, `${itemStatText(entry.def)}${compareText}`)
@@ -86,7 +88,7 @@ export function openMarket({ state, onChanged } = {}) {
                   }
                 }
               },
-              '购买'
+              trade && state.player.stones < entry.price ? '灵石不足' : '购买'
             )
           )
         )
@@ -141,7 +143,7 @@ export function openMarket({ state, onChanged } = {}) {
       footer: el(
         'div',
         { class: 'modal-actions' },
-        el('button', { class: 'ghost', onclick: () => forceClose() }, '离开坊市')
+        el('button', { class: 'ghost', onclick: () => forceClose() }, trade?'离开商铺':'离开坊市')
       ),
       width: '760px'
     });

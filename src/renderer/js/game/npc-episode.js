@@ -1,3 +1,4 @@
+import {lifeSummary} from './autonomy.js';
 import {publicPath} from './ensemble.js';
 import { currentTask, living, remember, bondLabel } from './npc-destiny.js';
 import { formatDate } from './time.js';
@@ -21,6 +22,7 @@ export function episodePrompt(state,npc=episodeCandidate(state)) {
   const d=npc.destiny;
   const recent=d?.episode;
   const profile={
+    已结算经历:npc.course?.records.slice(-3).map(r=>r.text),师友灵兽:lifeSummary(npc),
     际遇:npc.way?publicPath(npc):undefined,姓名:npc.name,身份:npc.identity,境界:npc.realm,性情:npc.personality,门派:npc.faction,
     所在:npc.location||'未知，不安排跨地相遇',同行:!!npc.companion,关系:npc.relationship,
     所求:npc.life?.goal,过往:String(npc.life?.past||'').slice(0,70),日常:currentTask(npc,state.time),

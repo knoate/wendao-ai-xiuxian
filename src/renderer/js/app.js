@@ -1,3 +1,5 @@
+import {wildEncounter,matchWild} from './game/ecology.js';
+import {staminaOf} from './game/stats.js';
 import {openFactionBook} from './ui/faction-book.js';
 import {syncFactions,factionConflict,registerFactions,factionContext,profileRule,factionEvidence} from './game/faction-book.js';
 import {invokeLegend} from './game/legend-actions.js';
@@ -88,6 +90,7 @@ import { openGallery } from './ui/gallery.js';
 import { openPresets } from './ui/presets.js';
 import { openBag } from './ui/bag.js';
 import { openBattle } from './ui/battle.js';
+import { storyBattle, matchSpar } from './game/battle-trigger.js';
 import { trimNarrativeBeforeBattle } from './game/battle.js';
 import { autoCheckFor, rollCheck } from './game/check.js';
 import { openSkillBook } from './ui/skillbook.js';
@@ -526,6 +529,10 @@ function openBeastDetailDialog(beast) {
   const state = getState();
   if (!state) return;
   openBeastDetail(state, beast, {
+    onTalk:b=>{
+      if(getState()!==state || !b.care?.human || b.status!=='bonded') return;
+      return sendAction('我与已经化形的灵兽「'+b.name+'」谈起一路所见。',{extraInstruction:'让这只'+b.species+'以'+b.care.temper+'的性情回应，保留原契约和身份，不另建人物。'});
+    },
     onChanged: () => {
       renderAll();
       saveNow(state).catch((error) => toast(`存档失败：${error.message}`, 'error'));
@@ -1369,12 +1376,14 @@ async function sendAction(rawText, { extraInstruction = '' } = {}) {
     if (supplement) mergeStateDelta(parsed.delta, supplement.delta);
   }
 
-  const battlePending = /^\s*\[\[交手\]\]\s*$/m.test(split.narrative || '');
-  let encounter = parsed.delta.encounter || (battlePending
-    ? { name: '拦路敌手', tier: 0, desc: '', enemies: [] } : null);
+  const trigger = storyBattle(state, text, split.narrative, previousBattle);
+  let encounter = parsed.delta.encounter || trigger?.encounter || null;
+  const spar=matchSpar(state,text,trigger?.prose ?? split.narrative,encounter);
+  if (spar) encounter=spar;
+  const battlePending = Boolean(encounter);
   // 出现遭遇战时正文只保留交手前的内容，战斗过程与结果由斗法系统接管
   const narrativeText = encounter
-    ? trimNarrativeBeforeBattle(split.narrative || '', encounter)
+    ? trimNarrativeBeforeBattle(trigger?.prose ?? split.narrative ?? '', encounter)
     : split.narrative || '';
   const mainParsed = extractChoices(narrativeText);
   const illustration = extractIllustrationPlans(mainParsed.body || '');
@@ -1432,7 +1441,10 @@ async function sendAction(rawText, { extraInstruction = '' } = {}) {
     applied.events.push(...evolution.events);
     touch(state);
   }
-  encounter = ctx.encounter = ctx.delta.encounter || encounter;
+  const evolved=ctx.delta.encounter || encounter;
+  encounter = ctx.encounter = spar
+    ? {...spar,name:evolved?.name && evolved.name!=='拦路敌手' ? evolved.name : spar.name,tier:evolved?.tier??spar.tier}
+    : evolved;
   for (const event of syncRealmFromNarration(state, body || '')) {
     applied.events.push(event);
     addLog(state, 'story', event);
@@ -2348,6 +2360,7 @@ function startEncounterBattle(encounter) {
   const state = getState();
   if (!state || !encounter?.name) return;
   if (state.flags?.dead || state.flags?.ascended) return;
+  encounter=matchWild(state,encounter);
   const enrich = (enemy) => {
     const npc = (state.npcs || []).find((item) => item.name === enemy?.name);
     return npc?.skills?.length && !enemy.skills ? { ...enemy, skills: npc.skills } : enemy;
@@ -2360,7 +2373,7 @@ function startEncounterBattle(encounter) {
     state,
     encounter: enriched,
     onFinished: (result, battle) => {
-      if (result && !battle.testMode) {
+      if (result && !battle.testMode && !encounter.spar) {
         const bounty=settleSagaFight(state,encounter,result.winner) || settleSiteHunt(state,encounter,result.winner);
         if (bounty) result.karma=[result.karma,bounty].filter(Boolean).join('。');
       }
@@ -2957,6 +2970,15 @@ function rightPanelHandlers(state) {
     onOpenMap: openMapDialog,
     onOpenWorldMap: () => showAtlas(state),
     onOpenNpc: openNpcDetailDialog,
+    onTrackWild:async id=>{
+      const ready=()=>getState()===state && !busy && !state.flags.dead && !state.flags.ascended && staminaOf(state.player)>=8;
+      if(!ready()) return toast('请在回合结束且精力不少于 8 时追踪','warn');
+      const wild=wildEncounter(state,id);
+      if(!wild) return toast('兽踪已失','warn');
+      if(!await confirmDialog({title:'追踪'+wild.name,message:wild.desc+'。气血 '+wild.hp+'/'+wild.maxHp+'。消耗 8 精力进入真实斗法，有受伤和陨落风险。',okText:'开始斗法',cancelText:'暂避'})) return;
+      const next=wildEncounter(state,id);
+      if(ready() && next) startEncounterBattle(next);
+    },
     onOpenBeast: openBeastDetailDialog,
     onForgetMemory: forgetMemoryEntry,
     onPinMemory: (key,id)=>changeMemory(state,key,id),

@@ -66,6 +66,7 @@ export function sanitizeBeast(raw, base = null) {
     kind,
     status,
     abilities,
+    ...(raw.elementHint ? {elementHint:text(raw.elementHint,10)} : {}),
     species: text(raw.species, 30) || base?.species || '',
     rank: text(raw.rank, 24) || base?.rank || '',
     location: text(raw.location, 40) || base?.location || '',
@@ -79,10 +80,13 @@ export function normalizeBeasts(list, turn = 0) {
   const result = [];
   for (const raw of Array.isArray(list) ? list : []) {
     const beast = sanitizeBeast(raw);
-    if (!beast || seen.has(beast.name)) continue;
-    seen.add(beast.name);
+    if (!beast) continue;
+    const key=beast.name+'|'+(beast.status==='bonded'?'bonded':beast.location);
+    if (seen.has(key) || result.some(b=>b.name===beast.name && (!beast.location || !b.location))) continue;
+    seen.add(key);
     result.push({
       ...beast,
+      ...(raw.care && typeof raw.care==='object' ? {care:raw.care} : {}),
       id: typeof raw.id === 'string' && raw.id ? raw.id : uid('beast'),
       firstMetTurn: Number.isFinite(Number(raw.firstMetTurn))
         ? Number(raw.firstMetTurn)

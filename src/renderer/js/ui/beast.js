@@ -1,15 +1,17 @@
+import {spiritPanel} from './spirit-care.js';
+import {lineageText} from '../game/bestiary.js';
 import { el, clear } from '../util/dom.js';
 import { upsertBeast, removeBeast } from '../game/state.js';
 import { beastKindLabel, beastStatusLabel } from '../game/beasts.js';
 import { confirmDialog, forceClose, openModal, toast } from './modal.js';
 
-export function openBeastDetail(state, beast, { onChanged } = {}) {
+export function openBeastDetail(state, beast, { onChanged,onTalk } = {}) {
   if (!state || !beast?.name) return;
   const body = el('div', { class: 'npc-profile beast-profile' });
 
   const refresh = () => {
-    const latest = (state.beasts || []).find((item) => item.name === beast.name) || beast;
-    renderBeastProfile(body, state, latest, { onChanged, refresh });
+    const latest = (state.beasts || []).find((item) => item.id === beast.id) || beast;
+    renderBeastProfile(body, state, latest, { onChanged, refresh,onTalk });
   };
 
   refresh();
@@ -33,7 +35,7 @@ function renderBeastProfile(container, state, beast, ctx) {
     [beast.species, beast.rank, beast.location].filter(Boolean).join(' · ') || '来历不明';
 
   const apply = (patch, message) => {
-    const result = upsertBeast(state, { name: beast.name, ...patch });
+    const result = upsertBeast(state, { id:beast.id,name: beast.name, ...patch });
     if (!result) {
       toast('记录更新失败', 'warn');
       return;
@@ -46,7 +48,7 @@ function renderBeastProfile(container, state, beast, ctx) {
   const action = (label, onclick, danger = false) =>
     el('button', { class: `ghost small ${danger ? 'danger' : ''}`, onclick }, label);
 
-  container.append(
+  container.append(...[
     el(
       'div',
       { class: 'beast-profile-head' },
@@ -65,9 +67,11 @@ function renderBeastProfile(container, state, beast, ctx) {
             status
           )
         ),
-        el('div', { class: 'npc-sub' }, meta)
+        el('div', { class: 'npc-sub' }, meta),
+        beast.kind==='spirit'?el('div',{class:'npc-sub'},lineageText(beast)):null
       )
     ),
+    beast.kind==='spirit' && beast.status==='bonded' ? spiritPanel(state,beast,ctx) : null,
     beast.note
       ? el('p', { class: 'item-desc' }, beast.note)
       : el('p', { class: 'item-desc muted' }, '尚无更多记录。'),
@@ -124,7 +128,7 @@ function renderBeastProfile(container, state, beast, ctx) {
             danger: true
           });
           if (!ok) return;
-          if (removeBeast(state, beast.name)) {
+          if (removeBeast(state, beast.id)) {
             toast('记录已删除', 'success');
             ctx.onChanged?.();
             forceClose();
@@ -133,5 +137,5 @@ function renderBeastProfile(container, state, beast, ctx) {
         true
       )
     )
-  );
+  ].filter(Boolean));
 }

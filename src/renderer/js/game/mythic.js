@@ -21,7 +21,7 @@ export const MYTHIC_TRAITS=[
   trait('end_body','终焉魔体','攻击附带终结，对生灵造成双倍伤害。',ten('atk','mAtk'),{charm:-10}),
   trait('sword_domain','无限剑制','神海藏剑。可在命格页反复复制已见过的剑类法宝。',ten('sense','mp','atk')),
   trait('quest_system','系统','识海中自有任务。按命格页指引完成目标，领取灵石、丹药与修为奖励。',{},{luck:10}),
-  trait('world_trade','万界之商','万界商铺随身，灵石取之不尽。可在命格页买卖物品。',{},{charm:10}),
+  trait('world_trade','万界之商','随时打开万界商铺，使用自身灵石交易。商货随近期剧情与行踪更替。',{},{charm:10}),
   trait('shadow_lord','暗影君王','斩敌后自动抽取暗影，无数量上限。影军每轮助战，可在命格页号令出战或蛰伏。',ten('mp','sense')),
   trait('pangu_heir','盘古遗泽','肉身潜力无穷。每场实战得胜，永久增长 5 气血、1 物攻和 1 物防。',ten('atk','def')),
   trait('all_paths','三千大道','万法皆可参修。研习无视灵根、境界与前置门派功法限制，仍需获得传承。',ten('sense','mp')),
@@ -38,8 +38,7 @@ export const MYTHIC_ITEMS={
 };
 export const hasGift=(s,id)=>s?.player?.traits?.includes(id)===true;
 // 存档仍用有限整数，交易和结算后由商铺补足，避免 Infinity 经 JSON 序列化变成 null。
-export const shopBalance=1_000_000_000;
-export const stoneText=p=>p?.traits?.includes('world_trade')?'∞':p?.stones??0;
+export const stoneText=p=>p?.stones??0;
 export const insight=s=>hasGift(s,'seer')||hasGift(s,'nano_core');
 export function mythicContext(s){
   const gifts=MYTHIC_TRAITS.filter(t=>hasGift(s,t.id));

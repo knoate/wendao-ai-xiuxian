@@ -322,7 +322,7 @@ export function checkCaveRaid(state, { rng, force = false } = {}) {
     );
     addLog(state, 'map', messages[0]);
   } else {
-    const lost = player.traits?.includes('world_trade')?0:Math.max(1, Math.floor((Number(player.stones) || 0) * 0.2));
+    const lost = Math.min(player.stones,Math.max(1,Math.floor(player.stones*0.2)));
     player.stones = Math.max(0, (Number(player.stones) || 0) - lost);
     const herbs = Math.min(2, countItem(state, 'spirit_herb'));
     if (herbs) removeItem(state, 'spirit_herb', herbs);

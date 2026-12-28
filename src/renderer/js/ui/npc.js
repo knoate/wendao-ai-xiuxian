@@ -1,3 +1,5 @@
+import {lifeSummary} from '../game/autonomy.js';
+import {foundationText} from '../game/foundation.js';
 import { episodePrompt, waitDays, writeEpisode } from '../game/npc-episode.js';
 import { living } from '../game/npc-destiny.js';
 import { extractJsonText } from '../game/evolution.js';
@@ -413,7 +415,12 @@ function renderNpcProfile(container, state, npc, ctx) {
       npc.way && el('p',{},publicPath(npc,state)),
       el('strong',{},lifePlan(npc,state.time)),
       progress && el('p',{},progress),
-      el('p',{},'每旬记事，月末结交。'),
+      el('p',{},'每旬自主行动，月末结交。'),
+      npc.course && el('div',{class:'life-status'},
+        el('strong',{},'行囊 · 灵石 '+npc.foundation.stones+' · 灵草 '+npc.course.herbs+' · 养气丹 '+npc.course.pills),
+        lifeSummary(npc) && el('p',{},lifeSummary(npc)),
+        npc.course.insight>0 && el('small',{},'待消化心得 '+npc.course.insight+' 点，每日转为修行积累。'),
+        entries('道途经历',npc.course.records)),
       repair,
       story,
       d?.bonds?.length ? el('div',{class:'destiny-bonds'},...d.bonds.map(b=>
@@ -440,6 +447,7 @@ function renderNpcProfile(container, state, npc, ctx) {
         ? `气血 ${combat.hp} · 物攻 ${combat.atk} · 物防 ${combat.def} · 脚力 ${combat.spd} · 法攻 ${combat.mAtk} · 法防 ${combat.mDef}`
         : '尚未显露修为。'
     ),
+    section('修行根基', foundationText(npc)||'尚未探明'),
     section('命格', traitText),
     section('出身来历', life.origin || '尚无记载。'),
     section('过往经历', life.past || '尚无记载。'),

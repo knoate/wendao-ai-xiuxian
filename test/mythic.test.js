@@ -120,7 +120,7 @@ test('创世、剑制、熔炉校验来源和消耗，所得可读档',()=>{
   assert.equal(invokeGift(t,'world_trade').ok,false);
 });
 
-test('系统任务交付一次，万界商铺可随地交易并补充灵石',()=>{
+test('系统任务交付一次，万界商铺可随地交易并使用随身余额',()=>{
   const s=start('quest_system','world_trade');
   const q=systemQuest(s);
   addItem(s,q.id,q.qty);
@@ -129,11 +129,12 @@ test('系统任务交付一次，万界商铺可随地交易并补充灵石',()=
   assert.equal(invokeGift(s,'quest_system').ok,false);
   assert.equal(load(s).player.miracles.missions,1);
   assert.ok(isAtMarket(s));
-  const cash=s.player.stones;
+  s.player.stones=140;
   assert.ok(marketStock(s).some(row=>row.id==='iron_sword'));
   assert.ok(buyItem(s,'iron_sword').ok);
+  assert.equal(s.player.stones,0);assert.equal(buyItem(s,"iron_sword").ok,false);
   assert.ok(sellItem(s,'iron_sword').ok);
-  assert.equal(s.player.stones,cash);
+  assert.equal(load(s).player.stones,70);
 });
 
 test('噬魂、影军和盘古遗泽不重复结算，切磋不计击杀',()=>{
@@ -179,4 +180,30 @@ test('终焉魔体预览伤害翻倍，纳米战甲物免且可自愈',()=>{
   for(let i=0;i<8;i++) battleAction(s,b,'defend');
   assert.ok(b.playerHp>1&&!b.over);
   assert.ok(b.log.some(e=>e.text.includes('纳米战甲化解')));
+});
+
+test('万界商铺迁移旧余额，剧情收支可持久化',()=>{
+  const s=start('world_trade');
+  delete s.player.finiteWallet;
+  s.player.stones=1_000_000_000;
+  assert.equal(load(s).player.stones,start().player.stones);
+  s.player.stones=38;
+  const next=load(s);
+  applyStateDelta(next,{stones:10});
+  assert.equal(next.player.stones,48);
+  applyStateDelta(next,{stones:-20});
+  assert.equal(load(next).player.stones,28);
+});
+
+test('万界商铺随正文上架与撤下剧情货物',()=>{
+  const s=start('world_trade');
+  s.customItems.moon={id:'moon',name:'月华砂',kind:'material',value:12};
+  s.history=[{role:'assistant',content:'秘境中发现月华砂'}];
+  s.player.stones=92;
+  assert.ok(marketStock(s).some(r=>r.id==='treasure_chart'));
+  assert.ok(buyItem(s,'moon').ok);
+  assert.equal(s.player.stones,68);
+  for(let i=0;i<3;i++) s.history.push({role:'assistant',content:'打坐'});
+  assert.equal(buyItem(s,'moon').ok,false);
+  assert.equal(s.player.stones,68);
 });

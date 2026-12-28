@@ -1,6 +1,10 @@
+import {autonomousDay} from './autonomy.js';
+import {initPet,growPets} from './spirit-care.js';
+import {ensureEcology,advanceEcology,wildTravel} from './ecology.js';
+import {equipProfile,identityName} from './foundation.js';
 import {syncFactions,registerFactions,npcFactionBlock,restoreFactions} from './faction-book.js';
 import {ELEMENT_CHOICES,holds,studyBan,noBond,limitBond,studyRate} from './legend.js';
-import {hasGift,rescue,shopBalance} from './mythic.js';
+import {hasGift,rescue} from './mythic.js';
 import {createSkillManual} from './learning.js';
 import {initEnsemble} from './ensemble.js';
 import { storyEvent, observeDepartures } from './story-events.js';
@@ -174,6 +178,7 @@ export function createGameState({
     spirit: 0,
     stamina: STAMINA_MAX,
     stones: bg.stones,
+    finiteWallet: true,
     backgroundId: bg.id,
     roots: root.id,
     rootElement: elements[0] || '',
@@ -440,6 +445,7 @@ export function createGameState({
     state.opening.prologue=branch?prologue:'origin';
     state.opening.firstQuestId=(branch||state.quests[0]).id;
   }
+  ensureEcology(state);
   return state;
 }
 
@@ -569,7 +575,12 @@ export function ensureStateDefaults(state) {
   player.rootAwakened = Boolean(player.rootAwakened);
   player.heartDemon = holds(player,'no_emotion')?0:Math.max(0, Number(player.heartDemon) || 0);
   player.karma = Array.isArray(player.karma) ? player.karma.filter((entry) => typeof entry === 'string') : [];
-  player.stones = hasGift(state,'world_trade')?shopBalance:Math.max(0, Math.round(Number(player.stones) || 0));
+  // 旧版用固定占位值覆盖余额，没有可还原的历史钱包。
+  const balance=Number(player.stones);
+  const legacy=!player.finiteWallet && hasGift(state,'world_trade') && balance===1_000_000_000;
+  player.stones=legacy ? backgroundOf(player.backgroundId).stones :
+    Number.isFinite(balance) ? Math.max(0,Math.round(balance)) : 0;
+  player.finiteWallet=true;
   player.reputation = clampInt(player.reputation, -999, 999);
   if (!Array.isArray(state.inventory)) state.inventory = [];
   state.inventory = mergeItems(
@@ -654,6 +665,7 @@ export function ensureStateDefaults(state) {
         }
       }
       if (npc.destiny) next.destiny = normalizeDestiny(npc.destiny);
+      equipProfile(next,state.id);
       Object.assign(next, normalizeNpcProfile(next));
       if (next.firstMetTurn !== undefined) next.firstMetTurn = Math.max(0, Number(next.firstMetTurn) || 0);
       // 读档只保留存档里已有的本领与命格，缺了也不补，避免老人物被凭空改写
@@ -687,6 +699,7 @@ export function ensureStateDefaults(state) {
     if (state.location) npc.location = state.location;
   }
   state.beasts = normalizeBeasts(state.beasts, state.turn);
+  state.beasts.forEach(initPet);
   state.codex = normalizeCodex(state.codex);
   state.cave = normalizeCave(state.cave);
   state.flags = state.flags && typeof state.flags === 'object' ? state.flags : {};
@@ -1016,6 +1029,7 @@ export function ensureStateDefaults(state) {
   openFront(state);
   syncQuests(state);
   ensureTempest(state);
+  ensureEcology(state);
   if(state.opening.rules || state.birthWorld) initEnsemble(state,state.birthWorld?.societySeed);
   restoreFactions(state);
   return state;
@@ -1562,7 +1576,6 @@ export function touch(state) {
   if(noBond(state.player)){
     for(const n of state.npcs||[]) limitBond(state.player,n);
   }
-  if(hasGift(state,'world_trade')) state.player.stones=shopBalance;
   observeDepartures(state);
   syncFactions(state);
   syncQuests(state);
@@ -1780,9 +1793,14 @@ export function advanceTime(state, days, { onRoad = false } = {}) {
     if(gains.length) events.push('与道合真 · '+gains.join('，'));
   }
   const previousPeriod=period(state.time);
-  const newsOfPeople = advanceLives(state, totalDays);
+  const packs=ensureEcology(state);
+  const newsOfPeople = advanceLives(state,totalDays,(time,people,remember,connect)=>{
+    advanceEcology(state,1,packs,time);
+    autonomousDay(state,time,people,packs,remember,connect);
+  });
   for(const news of newsOfPeople.slice(-3)) storyEvent(state,'npc:'+news.split(/突破至|冲击/)[0],news);
   const roll = addDays(state.time, totalDays);
+  growPets(state,totalDays);
   syncFactions(state);
   guildDay(state,events);
   const outcomes=advanceTempest(state,totalDays);
@@ -2104,10 +2122,15 @@ export function meetWanderer(state,name){
 
 export function upsertNpc(state, npc) {
   if (!npc?.name) return false;
-  const name = String(npc.name).trim().slice(0, 40);
+  const name = identityName(state.npcs,npc);
+  if (state.beasts?.some(b=>b.care?.human && b.status==='bonded' && b.name===name)) return false;
   if (!name) return false;
   const found = state.npcs.find((item) => item.name === name);
-  if(state.factionBook && npcFactionBlock(state,npc,found)) return false;
+  if (!npc.realm && !found?.realm && npc.identity) {
+    const preview=equipProfile({...npc,name},state.id,true);
+    if (preview.realm) npc={...npc,realm:preview.realm};
+  }
+  if(state.factionBook && npcFactionBlock(state,{...npc,name},found)) return false;
   if (found) {
     const former=found.relationship;
     for (const key of NPC_FIELDS) {
@@ -2127,6 +2150,16 @@ export function upsertNpc(state, npc) {
     }
     if (npc.life && typeof npc.life === 'object') {
       found.life = normalizeNpcLife({ ...found.life, ...npc.life, ...(found.way?{goal:found.life.goal}:{}) });
+    }
+    // A speaker stub may have been created just before the character stage.
+    if (!found.foundation && (npc.identity || npc.realm)) {
+      const profile=equipProfile({...found,root:npc.root,elements:npc.elements},state.id,true);
+      if (profile.foundation) {
+        found.foundation=profile.foundation;
+        found.realm=profile.realm;
+        if (!found.skills?.length) found.skills=autoNpcSkills(found);
+        if (!found.traits?.length) found.traits=autoNpcTraits(found);
+      }
     }
     Object.assign(found, normalizeNpcProfile(found));
     if (npc.affinity !== undefined) {
@@ -2154,7 +2187,7 @@ export function upsertNpc(state, npc) {
     npc={...npc,...stranger};
   }
   const next = {
-    ...(stranger?{way:stranger.way,destiny:stranger.destiny}:{}),
+    ...(stranger?{way:stranger.way,destiny:stranger.destiny,course:stranger.course}:{}),
     id: uid('npc'),
     name,
     firstMetTurn: state.turn,
@@ -2166,6 +2199,10 @@ export function upsertNpc(state, npc) {
     if (npc[key] === undefined || npc[key] === '') continue;
     next[key] = key === 'age' ? Math.round(Number(npc.age)) : npc[key];
   }
+  equipProfile(Object.assign(next,{root:npc.root,elements:npc.elements}),state.id,true);
+  if(stranger?.foundation) next.foundation=stranger.foundation;
+  delete next.root;
+  delete next.elements;
   next.skills = normalizeNpcSkills(npc.skills);
   next.traits = normalizeNpcTraits(npc.traits);
   // 首次登场的人物才补默认命格与本领；已收录的人物读档时一律不补
@@ -2198,13 +2235,19 @@ export function upsertBeast(state, raw) {
   if (!Array.isArray(state.beasts)) state.beasts = [];
   const name = String(raw.name || '').trim().slice(0, 40);
   if (!name) return null;
-  const found = state.beasts.find((item) => item.name === name);
+  const candidates=state.beasts.filter(item=>item.name===name);
+  const found=raw.id ? candidates.find(b=>b.id===raw.id) :
+    candidates.find(b=>b.status==='bonded' && !['wild','friendly'].includes(raw.status)) ||
+    candidates.find(b=>b.location===raw.location && !(b.status==='bonded' && raw.status==='wild')) ||
+    candidates.find(b=>!b.location || !raw.location || raw.status==='lost');
+  if (raw.id && !found) return null;
   if(holds(state.player,'beast_king') && (raw.kind||found?.kind)!=='puppet' && (!raw.status||['wild','friendly'].includes(raw.status))) raw={...raw,status:'bonded'};
   if (found) {
     const previousStatus = found.status;
     const next = sanitizeBeast(raw, found);
     if (!next) return null;
     Object.assign(found, next, { updatedTurn: state.turn });
+    initPet(found);
     if (found.status === 'bonded' && state.location) found.location = state.location;
     return {
       beast: found,
@@ -2214,7 +2257,8 @@ export function upsertBeast(state, raw) {
     };
   }
   if (state.beasts.length >= 40) return null;
-  const beast = sanitizeBeast(raw);
+  const kin=raw.species && raw.kind!=='puppet' && state.beasts.find(b=>b.kind==='spirit' && b.species===raw.species);
+  const beast = sanitizeBeast(kin?{elementHint:kin.elementHint,abilities:kin.abilities,...raw}:raw);
   if (!beast) return null;
   const entry = {
     ...beast,
@@ -2222,6 +2266,7 @@ export function upsertBeast(state, raw) {
     firstMetTurn: state.turn,
     updatedTurn: state.turn
   };
+  initPet(entry);
   state.beasts.push(entry);
   return { beast: entry, created: true, statusChanged: true, previousStatus: null };
 }
@@ -2574,7 +2619,7 @@ export function travelTo(state, targetId, mode='foot', {story=false}={}) {
     (found.length?'新发现「'+found.join('、')+'」。':'');
   addLog(state,'map',message);
   // 剧情旅行的事件由正文给出，避免重复触发第二场遭遇。
-  const event=story || !days || state.flags.dead ? null : rollTravelEvent({from,to,player:state.player,weather:departure,routeDanger:plan.danger});
+  const event=story || !days || state.flags.dead ? null : wildTravel(state,rollTravelEvent({from,to,player:state.player,weather:departure,routeDanger:plan.danger}));
   if (event) {
     applyTravelEvent(state,event);
     events.push(event.text);
@@ -2662,7 +2707,7 @@ export function applyStateDelta(state, delta, {narrative='',journey=delta,commis
     const diff = Math.round(player.spirit - before);
     if (diff !== 0) changes.push(`灵力 ${signed(diff)}`);
   }
-  if (!hasGift(state,'world_trade') && Number.isFinite(delta.stones) && delta.stones !== 0) {
+  if (Number.isFinite(delta.stones) && delta.stones !== 0) {
     const actual = Math.max(-player.stones, Math.round(delta.stones));
     player.stones += actual;
     if (actual) changes.push('灵石 ' + signed(actual));
@@ -2813,13 +2858,16 @@ export function applyStateDelta(state, delta, {narrative='',journey=delta,commis
   }
   if(narrative||delta.factionProfiles||delta.npcs||delta.factions) registerFactions(state,narrative,delta);
   for (const raw of delta.npcs || []) {
-    const npc={...raw};
+    const npc={...raw,name:identityName(state.npcs,raw)};
+    delete npc.distinct;
     const existed = state.npcs.find((item) => item.name === npc.name);
     if (existed) {
       if (existed.realm && !/^(未知|不详|不明|境界不详)$/.test(existed.realm)) delete npc.realm;
       if (Number.isFinite(existed.age)) delete npc.age;
       if (Object.keys(npc).length===1) continue;
     }
+    if (delta.encounter?.name===raw.name && npc.name!==raw.name &&
+        delta.npcs.filter(x=>x.name===raw.name).length===1) delta.encounter.name=npc.name;
     const blocked=npcFactionBlock(state,npc,existed);
     if(blocked){events.push(blocked);continue;}
     if (upsertNpc(state, npc)) changes.push(existed ? `人物近况「${npc.name}」` : `结识「${npc.name}」`);

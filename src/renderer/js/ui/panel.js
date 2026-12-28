@@ -1,3 +1,6 @@
+import {petText} from '../game/spirit-care.js';
+import {ecologyPanel,ecologyNews} from './ecology.js';
+import {fieldGuide,lineageText} from '../game/bestiary.js';
 import {ensembleEntry} from './ensemble.js';
 import { tempestEntry } from './tempest.js';
 import { lifePlan } from '../game/npc-destiny.js';
@@ -130,6 +133,8 @@ export function renderRightPanel(container, state, tab, handlers = {}) {
   }
   if (tab === 'pulse') {
     container.append(tempestEntry(state,handlers.onTempest));
+    if(state.lifeNews?.length) container.append(livesPanel(state,handlers));
+    if(state.ecology?.news?.length) container.append(ecologyNews(state));
     renderPulse(container, state, handlers);
     return;
   }
@@ -571,7 +576,21 @@ function renderPulse(container, state, handlers) {
   container.append(list);
 }
 
+function livesPanel(state,handlers){
+  const rows=(state.lifeNews||[]).slice().reverse();
+  const box=el('details',{class:'field-guide lives-panel'},
+    el('summary',{},'众生行迹 · '+rows.length+(rows.length?'':' · 每旬更新')));
+  if(!rows.length) box.append(el('article',{},'每月初十、二十、三十，修士依身世、所在和交情行事。'));
+  for(const r of rows){
+    const persons=r.people.map(name=>state.npcs.find(n=>n.name===name)).filter(Boolean);
+    box.append(el('article',{},el('small',{},[r.date,r.location,r.kind].filter(Boolean).join(' · ')),
+      el('div',{},r.text),...persons.map(n=>el('button',{class:'text-btn',onclick:()=>handlers.onOpenNpc?.(n)},n.name+' ›'))));
+  }
+  return box;
+}
+
 function renderNpcs(container, state, handlers = {}) {
+  container.append(livesPanel(state,handlers));
   const npcs = state.npcs || [];
   container.append(el('h4', { class: 'right-title' }, `人物志 ${npcs.length}`));
   if (!npcs.length) {
@@ -627,7 +646,21 @@ function renderNpcs(container, state, handlers = {}) {
 
 function renderBeasts(container, state, handlers = {}) {
   const beasts = state.beasts || [];
+  const pets=beasts.filter(b=>b.status==='bonded'&&b.kind==='spirit');
+  if(pets.length) {
+    const list=el('div',{class:'eco'},el('strong',{},'灵兽养成 · '+pets.length));
+    for(const pet of pets) list.append(el('div',{class:'eco-row'},
+      el('span',{},pet.name,el('small',{},petText(pet))),
+      el('button',{class:'ghost small',onclick:()=>handlers.onOpenBeast?.(pet)},'养成')));
+    container.append(list);
+  }
+  container.append(ecologyPanel(state,handlers));
   container.append(el('h4', { class: 'right-title' }, `灵兽与傀儡 ${beasts.length}`));
+  const guide=el('details',{class:'field-guide'},el('summary',{},'万妖谱 · 六种妖兽'));
+  for (const [name,tip] of fieldGuide) {
+    guide.append(el('article',{},el('strong',{},name),el('small',{},lineageText({name})),el('div',{},tip)));
+  }
+  container.append(guide);
   if (!beasts.length) {
     container.append(
       el('div', { class: 'empty-hint' }, '尚未收服灵兽，也未炼制傀儡。剧情中出现后会记录在此。')

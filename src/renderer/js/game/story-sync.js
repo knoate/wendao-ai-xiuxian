@@ -89,6 +89,10 @@ function reconcileItems(delta,state,story,notes) {
 
 export function reconcileStory(delta,ctx,stage='all') {
   const {state,narrative,previousBattle} = ctx;
+  if (ctx.encounter?.spar) {
+    delete delta.hp;
+    if (delta.flags) delete delta.flags.dead;
+  }
   const notes = [];
   if (stage === 'all' || stage === 'character') reconcileSkills(delta,state,narrative);
   if (stage === 'all' || stage === 'items') reconcileItems(delta,state,narrative,notes);

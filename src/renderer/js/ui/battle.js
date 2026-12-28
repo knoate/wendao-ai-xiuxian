@@ -218,7 +218,7 @@ function tacticsPanel(state, battle, target, skill, cooldown) {
 }
 
 function preparation(state, battle, pathsList, redraw) {
-  const units = companions(state, battle.testMode);
+  const units = battle.mode==='spar'?[]:companions(state, battle.testMode);
   const path = pathsList.find(p => p.id === battle.path);
   const pathSelect = el('select', {
     'aria-label': '出战流派', disabled: battle.turn > 0,
@@ -237,7 +237,7 @@ function preparation(state, battle, pathsList, redraw) {
     }
   }, el('option', { value: '', disabled: path.id === 'beast' }, units.length ? '不出战' : '尚无认主灵兽或傀儡'),
   units.map(u => el('option', { value: u.name, selected: unit === u }, u.name)));
-  const assist = unit?.kind === 'puppet' ? '自动结盾护主' : '攻击造成伤害后追击存活目标';
+  const assist = unit?.kind === 'puppet' ? '自动结盾护主' : '自主出招，消耗 6 灵力，灵力不足时扑击';
   const wait = Math.max(0, battle.companionReady - battle.turn);
   return el('div', { class: 'battle-prep' },
     el('label', {}, '流派', pathSelect),
@@ -590,7 +590,9 @@ export function openBattle({
       chips.push([battle.domain.title + ' · ' + (battle.domain.end - battle.turn + 1) + ' 回合' +
         (domainBonus(battle, skill) > 1 ? ' · 增幅 15%' : ''), 'ally']);
     }
-    if (battle.companion) chips.push([battle.companion + ' · ' + (battle.companionReady > battle.turn ? '调息 ' + (battle.companionReady - battle.turn) : '待命'), 'ally']);
+    const pet=battle.testMode?battle.practicePet:state.beasts?.find(b=>b.name===battle.companion && b.status==='bonded');
+    if(pet?.care) chips.push([pet.care.hp?'兽血 '+pet.care.hp+' · 兽灵 '+pet.care.spirit:'负伤退场','ally']);
+    if (battle.companion && (!pet?.care || pet.care.hp)) chips.push([battle.companion + ' · ' + (battle.companionReady > battle.turn ? '调息 ' + (battle.companionReady - battle.turn) : '待命'), 'ally']);
     if (testMode) chips.push(['演武', 'test']);
     if (!testMode && (state.inventory || []).some((item) => item.id === 'talisman' && (item.qty || 0) > 0)) {
       chips.push(['护身符', 'charm']);
@@ -663,7 +665,7 @@ export function openBattle({
         stats: { atk: enemy.atk, def: enemy.def, agi: enemy.agi },
         statuses: statusList(displayedEnemyStatus),
         low: lowEnemy,
-        down: over && battle.winner === 'player'
+        down: battle.mode!=='spar' && over && battle.winner === 'player'
       }),
       el(
         'div',
@@ -693,7 +695,7 @@ export function openBattle({
             : [])
         ],
         low: lowPlayer,
-        down: over && battle.winner === 'enemy'
+        down: battle.mode!=='spar' && over && battle.winner === 'enemy'
       }),
       over
         ? el(
@@ -744,9 +746,9 @@ export function openBattle({
           actionButton('截', '截脉', blocked || (interruptCost(battle) + ' 灵 · 打断'), () => doAction('interrupt'), false, Boolean(blocked)),
           actionButton('守', '守御', '减伤半 · +8灵', () => doAction('defend')),
           actionButton(
-            '遁',
-            '脱身',
-            `成功率 ${fleeRate}%`,
+            battle.mode==='spar'?'礼':'遁',
+            battle.mode==='spar'?'认输':'脱身',
+            battle.mode==='spar'?'收招行礼':`成功率 ${fleeRate}%`,
             () => doAction('flee')
           )
         );
@@ -1145,12 +1147,12 @@ export function openBattle({
     } else {
       mounted = { battle, body: builtBody, arena, logList, logCount: battle.log.length };
       openModal({
-        title: '斗法',
+        title: battle.mode==='spar' ? (battle.enemy.contest?'宗门大比':'切磋')+' · 点到为止' : '斗法',
         body: builtBody,
         footer: el(
           'div',
           { class: 'modal-actions' },
-          el('button', { class: 'ghost', onclick: () => forceClose() }, testMode ? '结束测试' : '离开')
+          el('button', { class: 'ghost', onclick: () => forceClose() }, testMode ? '结束测试' : battle.mode==='spar' && !battle.over ? '认输离场' : '离开')
         ),
         width: '960px',
         onClose: () => {
@@ -1165,7 +1167,7 @@ export function openBattle({
           if (battle?.over && !finished) completeBattle();
           if (battle && !battle.over && !finished) {
             battle.over = true;
-            battle.winner = 'fled';
+            battle.winner = battle.mode==='spar' ? 'enemy' : 'fled';
             completeBattle();
           }
           onChanged?.();
@@ -1267,25 +1269,30 @@ export function openBattle({
         fromNpc.desc = fromNpc.desc || info.desc || '';
         return fromNpc;
       }
+      const records=(state.beasts||[]).filter(b=>b.kind==='spirit' && b.name===info.name && b.status!=='lost');
+      const beast=records.find(b=>b.location===state.location || b.location===state.map?.nodes?.find(n=>n.id===state.map.currentId)?.name) ||
+        (records.length===1 ? records[0] : undefined);
       const infoTier = encounterTier(
-        { ...info, tier: info.tier ?? tier },
+        { ...info, desc:[beast?.rank,info.desc].filter(Boolean).join(' '), tier: info.tier ?? tier },
         state.player.realm
       );
       const enemy = makeEnemy(
         state.player.realm,
         infoTier,
         ((Date.now() ^ Math.floor(Math.random() * 1e9)) + index * 104729) >>> 0,
-        { name: info.name, desc: info.desc, playerStage: state.player.stage }
+        { name: info.name, desc: info.desc, playerStage: state.player.stage, beast }
       );
       const encounterSkills = normalizeNpcSkills(info.skills);
-      if (encounterSkills.length) {
+      if (beast) enemy.beastId=beast.id;
+      if (encounterSkills.length && !enemy.lineage) {
         enemy.skills = encounterSkills;
         enemy.npcName = info.name;
         enemy.npcSkills = encounterSkills;
       }
       return enemy;
     };
-    const enemy = encounter.dungeonNode ? { ...encounter } : makeEncounterEnemy({ ...encounter, tier }, 0);
+    const enemy = encounter.dungeonNode || encounter.wildId ? { ...encounter } : makeEncounterEnemy({ ...encounter, tier }, 0);
+    if (encounter.spar) Object.assign(enemy,{trial:'spar',storySpar:true,contest:encounter.contest,boss:false});
     if (encounter.boss === true) enemy.boss = true;
     const takenNames = new Set([enemy.name]);
     const extras = [];
@@ -1317,7 +1324,7 @@ export function openBattle({
         text: `${enemy.name}命格「${enemy.npcTraits.join('、')}」，此战按他自己的修为与命格结算。`
       });
     }
-    if (enemy.npcEdge > 0) {
+    if (!encounter.spar && enemy.npcEdge > 0) {
       battle.log.push({
         kind: 'system',
         text: `${enemy.name}境界压你一头，出手却留着几分——他要拦你，未必真要杀你。`
@@ -2069,7 +2076,7 @@ function animateBars(scope) {
 function buildResult(battle, lastResult) {
   const victory = battle.winner === 'player';
   const defeat = battle.winner === 'enemy';
-  const title = victory ? '斗法得胜' : defeat ? '斗法落败' : '全身而退';
+  const title = battle.mode==='spar' ? (victory?'切磋得胜':'切磋落败') : victory ? '斗法得胜' : defeat ? '斗法落败' : '全身而退';
   const mark = victory ? '胜' : defeat ? '败' : '退';
   const rewards = lastResult?.rewards;
 
@@ -2109,7 +2116,7 @@ function buildResult(battle, lastResult) {
     el(
       'div',
       { class: 'battle-result-sub' },
-      victory
+      battle.mode==='spar' ? '点到为止 · 双方平安' : victory
         ? '气机平复，战利入囊。'
         : defeat
           ? battle.mode === 'spar' || battle.boat === 0 ? '本场挑战未能取胜。' : '你气血仅余一线，需尽快调息。'

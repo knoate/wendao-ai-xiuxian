@@ -1,3 +1,4 @@
+import {equipProfile} from './foundation.js';
 import {insight} from './mythic.js';
 import {ROOTS,realmTitle,findTrait,startRealmLifespan} from './stats.js';
 import {npcRealmOf} from './npcs.js';
@@ -116,10 +117,10 @@ function newcomer(s,slot,generation=0){
   const way={slot,generation,fate,root,path:index,diligence:55+roll('勤',45),
     days:0,months:0,study:0,stock:4,streak:0,rest:0,wins:0,losses:0,fame:0,insight:0};
   if(fate==='modern') way.previousLife=roll('前世',modernLives.length);
-  return {name,gender:roll('性',2)?'男':'女',age,realm:realmTitle({realm,stage}),location,identity,personality:tempers[roll('性情',tempers.length)],
+  return equipProfile({name,gender:roll('性',2)?'男':'女',age,realm:realmTitle({realm,stage}),location,identity,personality:tempers[roll('性情',tempers.length)],
     faction:w.sects[roll('师门',w.sects.length+1)]||'',relationship:'陌生',affinity:0,way,
     traits:[['herb_picker','sword_bone','keen','herb_picker','iron_body','keen'][index]],
-    life:{origin:location+'出身的'+identity,past:'以'+paths[index][2]+'为日课',goal}};
+    life:{origin:location+'出身的'+identity,past:'以'+paths[index][2]+'为日课',goal}},w.seed);
 }
 export function initEnsemble(s,seed){
   if(s.ensemble || !s.map?.nodes?.length) return;

@@ -1,3 +1,4 @@
+import {applyLineage} from './bestiary.js';
 import {LEGENDS,LEGEND_SKILLS,mirror} from './legend.js';
 import {MYTHIC_ITEMS,MYTHIC_TRAITS} from './mythic.js';
 import { createRng } from '../util/rng.js';
@@ -1609,6 +1610,6 @@ export function makeEnemy(realmIndex, tier, seed, options = {}) {
   if (typeof options.desc === 'string' && options.desc.trim()) {
     enemy.desc = options.desc.trim().slice(0, 200);
   }
-  return enemy;
+  return applyLineage(enemy,options.beast || {name:enemy.name});
 }
 

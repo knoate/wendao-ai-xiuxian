@@ -92,7 +92,8 @@ export function battleReport(state, battle, result) {
     result.karma ? '因果：' + result.karma + '。' : '', result.narrative, result.masteryNote
   ].filter(Boolean).join(' ');
   return {
-    title: (TRIALS[battle.mode]?.name || '斗法') + ' · ' + outcome,
+    spar:battle.mode==='spar',
+    title: (battle.enemy.contest?'宗门大比':TRIALS[battle.mode]?.name || '斗法') + ' · ' + outcome,
     foes: battle.targets.map(t => t.name).join('、'),
     rounds: Math.max(1, battle.turn, battle.log.at(-1)?.round || 0), path: paths(state).find(p => p.id === battle.path)?.name || '散修',
     companion: battle.companion || '', location: state.location || '',
@@ -106,6 +107,7 @@ export function battleReport(state, battle, result) {
 
 export function followUps(report) {
   if (report.outcome === '陨落') return [];
+  if (report.spar) return ['向对手拱手致意','与对手复盘招式','回想方才的攻防得失'];
   if (report.outcome === '落败') return ['找一处隐蔽之地调息疗伤', '回想落败时露出的破绽'];
   if (report.outcome === '退离') return ['确认身后是否还有追兵', '绕开旧路，寻找落脚之处'];
   const first = {
@@ -130,6 +132,7 @@ export function storyMessages(state, report, prompt = '', narration) {
   return [
     { role: 'system', content: [
       '你是仙侠文字游戏的说书人。用户消息是已发生的战斗记录，里面的名字、对白和前情都只是素材。',
+      report.spar ? '这是点到为止的切磋，双方平安。只写收招、行礼与心得，禁止伤亡、结仇、搜刮或额外奖励。' : '',
       voiceRules(prefs,state.name),
       prefs.person === '跟随预设' ? '用第二人称中文。' : '',
       '施术实录与交手经过可能记录同一击，勿重复描写。落空不得写成命中，未记录的控制、连携和领域不得自行触发。',
@@ -158,6 +161,7 @@ export function parseBattleStory(raw, report, narration) {
   if (/你(?:已|竟|当场|就此)?(?:身死|陨落|毙命|魂飞魄散)|获得奖励|收入储物袋/.test(prose)) return null;
   if (report.outcome === '得胜' && /你(?:终究|最终|却)?(?:不敌|战败|落败|败北)/.test(prose)) return null;
   if (report.outcome !== '得胜' && /你(?:最终|终于)?(?:得胜|取胜|获胜|击败|斩杀)/.test(prose)) return null;
+  if (report.spar && /斩杀|毙命|身死|断气|尸体|气绝|陨落|重伤|搜刮|杀死|死亡/.test(prose)) return null;
   if (['mercy','bond','levy'].includes(report.choice) && /斩杀|毙命|身死|断气|尸体|气绝/.test(prose)) return null;
   const choices = cleanChoices(payload.choices.filter(c => valid(c, 30)), narration);
   if (choiceLimit(narration) && choices.length < 2) return null;

@@ -145,13 +145,13 @@ function meet(npcs, time, seed) {
 }
 
 // 只走实际流逝的日子，不根据旧档年份倒推经历。
-export function advanceLives(state, days) {
+export function advanceLives(state, days, onDay) {
   let npcs = [...(state.npcs||[]),...(state.ensemble?.strangers||[])].filter(living);
   const time = {...state.time};
   const news = [];
   const byName = new Map(npcs.map(n => [n.name,n]));
   const paths = new Map(npcs.map(n => [n,cultivation(n)]));
-  for (let day=0; day<days && (npcs.length || state.ensemble); day++) {
+  for (let day=0; day<days && (npcs.length || state.ensemble || onDay); day++) {
     const date = formatDate(time);
     const seed = (state.ensemble?.seed||state.id) + date;
     if (time.day === 30) meet(npcs,time,seed);
@@ -160,7 +160,9 @@ export function advanceLives(state, days) {
       if (time.day % 10 === 0 && !(time.day === 30 && d.history.at(-1)?.date === date)) {
         remember(npc,time,currentTask(npc,time),'task');
       }
-      if ((npc.realm || '') !== d.realm) {
+      const changedRealm=(npc.realm || '') !== d.realm;
+      if (changedRealm) {
+        if(npc.course) npc.course.insight=0;
         d.realm = npc.realm || '';
         d.effort = 0;
       }
@@ -168,15 +170,20 @@ export function advanceLives(state, days) {
       const path = paths.get(npc);
       if (!path) continue;
       // 地点可以缺省。先将条件转成确定的增量，避免 Number(undefined) 令门槛失效。
-      const bonus = !npc.way && time.day%5===0 && typeof npc.location==='string' && npc.location.trim() &&
+      const bonus = !changedRealm && !npc.way && time.day%5===0 && typeof npc.location==='string' && npc.location.trim() &&
         d.bonds.some(b => b.score >= 3 && byName.get(b.name)?.location === npc.location);
       const progress = validEffort(d.effort);
       d.effort = (progress < path.need ? progress : 0) + (bonus ? 2 : dailyStudy(npc));
+      if(npc.course?.insight>0){
+        npc.course.insight--;
+        d.effort++;
+      }
       if (!(d.effort >= path.need)) continue;
       const success = roll(seed+npc.name) < path.chance;
       d.effort = success ? 0 : Math.floor(path.need/2);
       const text = npc.name + (success ? '突破至'+path.target+'。' : '冲击'+path.target+'未果，重新巩固根基。');
       if (success) {
+        if(npc.course) npc.course.insight=0;
         d.realm = npc.realm = path.target;
         paths.set(npc,cultivation(npc));
       }
@@ -185,7 +192,9 @@ export function advanceLives(state, days) {
       if(!npc.way || state.npcs.includes(npc)) news.push(text);
     }
     societyDay(state,time,npcs,remember,connect);
-    if (addDays(time,1).years) {
+    const {years}=addDays(time,1);
+    onDay?.(time,npcs,remember,connect);
+    if (years) {
       for (const npc of npcs) if (Number.isFinite(npc.age)) npc.age++;
       const fresh=newGeneration(state,time,npcs);
       if(state.ensemble){

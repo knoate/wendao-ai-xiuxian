@@ -1,3 +1,5 @@
+import {publicLives} from './autonomy.js';
+import {ecologyContext} from './ecology.js';
 import {factionConflict} from './faction-book.js';
 import { uid } from '../util/id.js';
 import { tempestContext } from './tempest.js';
@@ -15,6 +17,8 @@ export function worldNewsPrompt(s) {
     '【世界动态】在结算对象中可附一条 worldNews。优先承接正文中公开事件、天地风云或旧闻，写清起因、具体人物或势力的应对及可见影响。没有可信进展则省略。',
     '"worldNews":{"title":"简短标题","location":"已知地名","kind":"world 或 omen 或 conflict 或 tidings","source":"具体消息渠道","text":"30至100字新进展","clue":"可去查证的线索","parentId":"承接旧闻时填原id，否则省略"}',
     '勿泄露密谈、内心与隐秘修行。传言标明未证实，不替玩家行动，不宣判胜负、生死、突破或发奖。勿为传闻修改地图。避免换地名复述。',
+    publicLives(s),
+    ecologyContext(s),
     tempestContext(s),
     JSON.stringify({时间:s.time,已知地名:places(s).slice(0,24),上次风云:s.tempest?.history?.[0]?.summary,人物背景:people,旧闻:recent})
   ].filter(Boolean).join('\n');

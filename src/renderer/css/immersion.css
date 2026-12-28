@@ -1255,3 +1255,34 @@
   .register-list { display:none; }
   .faction-register .register-picker:not([hidden]) { display:block; }
 }
+.field-guide { margin:10px 0 16px; border:1px solid #ba986244; border-radius:12px; background:linear-gradient(130deg,#41807120,transparent) }
+.field-guide summary { padding:12px 15px; color:#ddbe88; cursor:pointer; letter-spacing:.1em }
+.field-guide article { border-top:1px solid #8eaa9428; padding:12px 0; margin:0 14px; font-size:14px; line-height:1.65 }
+.field-guide strong { color:#e4c792; font-size:16px }
+.field-guide small { display:block; color:#99c9b7; margin:2px 0 5px }
+.eco { line-height:1.7; font-size:14px; margin:12px 0; overflow-wrap:anywhere }
+.eco header,.eco-row { display:flex; align-items:center; justify-content:space-between; gap:8px }
+.eco strong,.eco summary { color:#dcbf88; letter-spacing:.1em }
+.eco article { margin:10px 0; border:1px solid #9cb99740; border-radius:14px; padding:14px; background:radial-gradient(ellipse at right top,#51897238,transparent 75%),#10201db0 }
+.eco h4 { color:#f0d39f; margin:4px 0; font-size:18px }
+.eco small { display:block; color:#9bc5b9; font-size:12px }
+.eco-row { border-top:1px solid #aacbb32b; padding-top:9px; margin-top:9px }
+.eco-row button { flex-shrink:0 }
+.eco b { color:#f5a382 }
+.eco summary { cursor:pointer; padding:8px 0 }
+.pet-care { padding:14px; border-radius:14px; border:1px solid #bdab714d; background:linear-gradient(135deg,#325f504a,#171d1a55); font-size:14px; line-height:1.55 }
+.pet-care header,.pet-meter>div:first-child { display:flex; justify-content:space-between; gap:6px }
+.pet-care header { color:#e0c891; margin-bottom:10px }
+.pet-care p { margin:9px 0 }
+.pet-care small { color:#a5c9bf; display:block; font-size:12px; letter-spacing:0 }
+.pet-meter { font-size:12px; margin-top:6px }
+.pet-meter>div:last-child { margin-top:4px; background:#0005; height:5px; border-radius:6px; overflow:hidden }
+.pet-meter i { display:block; height:100% }
+.pet-controls,.pet-vitals { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px }
+.pet-controls { margin:12px 0 }
+.pet-controls button.ghost { min-width:0; white-space:normal; padding:9px 3px; font-size:13px; line-height:1.55; letter-spacing:0; height:auto }
+.pet-controls button:disabled { opacity:.65 }
+.life-status { border-block:1px solid #b8a46336; padding:10px 0; margin:10px 0; line-height:1.75; font-size:14px }
+.life-status strong,.lives-panel button.text-btn { color:#dfc287; font-size:14px }
+.lives-panel button.text-btn { padding:6px 14px 0 0 }
+.lives-panel article,.life-status { overflow-wrap:anywhere }

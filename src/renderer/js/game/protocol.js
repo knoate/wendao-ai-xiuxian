@@ -384,6 +384,8 @@ export function parseStateDelta(raw, options = {}) {
       const name = textField(value?.name, 40);
       if (!name) continue;
       const npc = { name };
+      if (Array.isArray(value.elements)) npc.elements=value.elements.filter(x=>typeof x==='string').slice(0,2);
+      for (const k of ['root','distinct']) if (textField(value[k],14)) npc[k]=textField(value[k],14);
       const gender = textField(value.gender, 4);
       if (['男', '女', '其他'].includes(gender)) npc.gender = gender;
       const age = Number(value.age);
@@ -432,6 +434,7 @@ export function parseStateDelta(raw, options = {}) {
       const status = textField(value?.status, 8);
       if (BEAST_STATUS[status]) beast.status = status;
       for (const [key, max] of [
+        ['elementHint', 10],
         ['species', 30],
         ['rank', 24],
         ['location', 40],

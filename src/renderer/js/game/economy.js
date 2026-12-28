@@ -253,17 +253,53 @@ export function isAtMarket(state) {
   return state?.player?.traits?.includes('world_trade') || currentMapNode(state?.map)?.type === 'market';
 }
 
-export function marketStock(state) {
-  const stock=[...MARKET_STOCK];
-  if(state?.player?.traits?.includes('world_trade')){
-    const listed=new Set(stock.map(row=>row.id));
-    for(const [id,def] of Object.entries({...ITEMS,...state.customItems})){
-      if(!listed.has(id) && def.value>0) stock.push({id,price:Math.ceil(def.value*2)});
-    }
+const tradeThemes=[
+  [/中毒|丹毒|毒雾|瘴气|毒伤/,'解毒所需',['clean_pill','ward_scroll']],
+  [/突破|冲境|筑基|渡劫|瓶颈/,'破境准备',['break_pill','jade_charm']],
+  [/秘境|洞府|寻宝|遗迹|藏宝/,'探秘补给',['treasure_chart','map_jade']],
+  [/妖兽|灵兽|兽潮|驯兽|御兽/,'御兽物资',['beast_core','frost_scroll']],
+  [/炼丹|丹炉|药材|丹方/,'丹房备料',['beast_core','clean_pill']],
+  [/斗法|大比|切磋|交手|伏击|受伤/,'交战备货',['talisman','ward_scroll','cloth_robe']],
+  [/画符|符箓|符纸|制符/,'符道新货',['flame_scroll','seal_scroll']],
+  [/赶路|远行|游历|行商/,'远行所需',['map_jade','cloth_robe']]
+];
+
+function worldStock(state){
+  const stock=new Map();
+  const prices=new Map(MARKET_STOCK.map(row=>[row.id,row.price]));
+  const offer=(id,reason)=>{
+    const def=getItemDef(state,id);
+    if(!stock.has(id) && Number.isFinite(def?.value) && def.value>0)
+      stock.set(id,{id,def,reason,price:prices.get(id)??Math.ceil(def.value*2)});
+  };
+  const recent=(state.history||[]).filter(m=>m.role==='assistant').slice(-3).reverse()
+    .map(m=>String(m.content||'').split('【抉择】')[0].slice(-2400));
+  const goods=Object.entries({...ITEMS,...state.customItems}).filter(([,d])=>
+    d?.name && !d.bound && !d.unique && !d.quest && !d.manual &&
+    ['material','consumable','equipment','misc'].includes(d.kind));
+  for(const story of recent){
+    for(const [id,d] of goods) if(story.includes(d.name)) offer(id,'近日见闻 · '+d.name);
+    for(const [pattern,title,ids] of tradeThemes) if(pattern.test(story))
+      for(const id of ids) offer(id,title);
   }
-  return stock.map((entry) => ({ ...entry, def: getItemDef(state, entry.id) })).filter(
-    (entry) => entry.def
-  );
+  const place=currentMapNode(state.map);
+  const local={wilds:'beast_core',ruin:'treasure_chart',secret:'talisman',sect:'seal_scroll',market:'jade_charm'}[place?.type];
+  if(local) offer(local,'当地商路 · '+place.name);
+  const basic=['heal_pill','qi_pill','spirit_herb','iron_sword'];
+  const pool=goods.map(([id])=>id).filter(id=>ITEMS[id]?.value>0 && !basic.includes(id));
+  const offset=Math.floor((state.turn||0)/3)*3;
+  let count=0;
+  for(let i=0;i<pool.length && count<3;i++){
+    const id=pool[(offset+i)%pool.length];
+    if(!stock.has(id)){offer(id,'行商轮换');count++;}
+  }
+  for(const id of basic) offer(id,'常备');
+  return [...stock.values()];
+}
+
+export function marketStock(state) {
+  if(state?.player?.traits?.includes('world_trade')) return worldStock(state);
+  return MARKET_STOCK.map(entry=>({...entry,def:getItemDef(state,entry.id)})).filter(entry=>entry.def);
 }
 
 function missingInputs(state, recipe) {

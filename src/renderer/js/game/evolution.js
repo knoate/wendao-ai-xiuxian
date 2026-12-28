@@ -1,3 +1,6 @@
+import {petText} from './spirit-care.js';
+import {foundationText,foundationRule} from './foundation.js';
+import {lineageText,speciesRule} from './bestiary.js';
 import {profileRule,factionContext} from './faction-book.js';
 import {stoneText} from './mythic.js';
 import {ensembleContext} from './ensemble.js';
@@ -63,7 +66,7 @@ function characterSnapshot(state,focus) {
     .slice(0, 12)
     .map((npc) => {
       const traits = npcTraitNames(npc);
-      return `${npc.name}（${npc.relationship || '陌生'}·好感${npcAffinity(npc)}${
+      return `${npc.name}（${npc.realm||""}·${foundationText(npc)}·${npc.relationship || '陌生'}·好感${npcAffinity(npc)}${
         traits.length ? `·命:${traits.join('/')}` : ''
       }）`;
     })
@@ -77,6 +80,7 @@ function characterSnapshot(state,focus) {
     `参悟中：${studyText(state)}`,
     `已会功法：${(player.skills || []).join('、') || '无'}`,
     `门派：${player.sect?.name || '无门无派'}${player.sect?.rank ? `（${player.sect.rank}）` : ''}`,
+    `已知灵兽：${(state.beasts||[]).slice(-6).map(b=>b.name+"·"+lineageText(b)+petText(b)).join("；")}`,
     `在场与相识人物：${npcs || '无'}`,
     biographyText(state),
     worldOriginText(state),
@@ -120,7 +124,7 @@ const STAGE_SYSTEM = {
     STUDY_RULE, DESIGN_HINT,
     '只为主角明确学成的技能写 skills 和 skillDefs。旁观、尝试、失败、获得秘籍和他人施法均不算学会。skillDefs 每项给 name、kind(active/passive/art)、desc、element。主动给 power、cost、mechanic(direct/heal/shield/freeze/burn 等)，功法被动给 passive 如 {"spirit":10}。',
     '"npcs": [{"name":"人物名","realm":"炼气三层","traits":["命格id"],"life":{"origin":"出身","past":"过往","goal":"所求"},"relationship":"关系","affinity":好感增减后的数值,"skills":[{"name":"新习得的术法","type":"attack","power":30}],"note":"一句话"}] 新结识、习得新本领或关系明显变化时给出，已有明确境界者由本地日历修行，禁止改写其境界及年龄',
-    '人物与主角遵循同一套规则：战力由境界与命格决定，只随其自身境界和经历变化，不因是主角的敌人或朋友而虚高或削弱。',
+    '人物与主角遵循同一套规则：战力由境界、根基与命格决定，只随其自身境界和经历变化，不因是主角的敌人或朋友而虚高或削弱。',
     '"quests": [{"title":"任务名","status":"active|done|failed","desc":"…"}] 任务接取、推进或完成时给出，更新须复用原 id。结构化目标可写 objectives:[{text,type,target,count}]，type 为 collect|deliver|visit|learn|kill|realm|craft|explore|resolve，系统验证后结算；勿代扣交付物或重复发奖',
     '"sect": {"name":"门派名","rank":"身份","contribution":0} 门派身份变化时给出',
     '"reputation": 声望增减，"karma": ["因果记录"]，"timelineAdd": [{"title":"大事记","text":"…"}] 按需给出',
@@ -164,11 +168,14 @@ export function buildEvolutionMessages(kind, { state, input, narrative, battlePe
     { role: 'system', content: [
       STAGE_SYSTEM[kind] || STAGE_SYSTEM.character,
       kind==='character' && commissionRule,
+      kind==='character' && foundationRule,
+      kind==='character' && speciesRule,
       kind==='character' && episodePrompt(state),
       kind==='map' && worldNewsPrompt(state),
       kind==='map' && factionContext(state,story),
       kind==='items' && '委托中约定的谢礼、报酬与交付物由任务簿结算，不可因提及或承诺而写入物品增减。',
       '赶路时间、精力、御剑灵力与飞舟或传送的费用均由地图系统计算，勿重复扣除。',
+      battlePending && '宗门大比、同门比武或好友切磋时只提取实际对手，不把裁判和观众列为对手，不能判定死亡。',
       battlePending && '仅结算交手前已经发生的事，禁止预扣战斗消耗或发放奖励。',
       battlePending && kind === 'character' && '必须提取即将交手的主敌 encounter，格式 {"name":"正文原名","tier":0,"desc":"交手缘由"}，tier 为 0 至 3，同伙另列于 encounter.enemies，最多两名同格式对象。',
       previousBattle && '前战已结算，回顾、清点不得再次增减财物、修为、伤势或关系。前战记录：' + String(previousBattle.facts || '').slice(0,500)

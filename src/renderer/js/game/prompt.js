@@ -1,3 +1,8 @@
+import {lifeSummary,publicLives} from './autonomy.js';
+import {petText} from './spirit-care.js';
+import {ecologyContext} from './ecology.js';
+import {foundationText,foundationRule} from './foundation.js';
+import {lineageText,speciesRule} from './bestiary.js';
 import {profileRule,factionContext} from './faction-book.js';
 import {legendaryContext} from './legend.js';
 import {mythicContext,stoneText} from './mythic.js';
@@ -131,10 +136,11 @@ const TIME_RULES = [
 ].join('\n');
 
 const NPC_RULES = [
+  foundationRule,
   '已知人物的年龄和明确境界以日历演化为准，禁止凭空跳阶。人物近况中的打算尚未实现，除非主角亲见或有人告知，不得让主角自动知晓私事。',
   '【人物协议】这个世界不为玩家一人而转动：有名有姓的人物和主角一样，有自己的境界、命格、本领与人生，不会因为与主角为敌就变弱，也不会因为亲近主角就凭空变强。剧情出现新的有名有姓的人物，或重要人物的身份、境界、势力、关系、近况变化时，在 <state> 中加入（无变化则省略）：',
   '"npcs":[{"name":"姓名","gender":"男|女","age":20,"realm":"炼气三层","identity":"身份","faction":"门派或势力","location":"所在地","personality":"性格","appearance":"外貌","traits":["命格id"],"life":{"origin":"出身来历","past":"过往经历","goal":"自己的所求所图"},"relationship":"陌生|友善|亲近|敬重|爱慕|敌视|仇敌|畏惧","affinity":0,"note":"近况与对玩家的态度","skills":[{"name":"术法名","type":"attack|poison|stun|heal","power":30,"value":8,"turns":3,"chance":30,"desc":"一句描述","element":"metal|fire|water|wood|thunder|ice|wind|earth|dark|light","effect":{"preset":"burst|slash|bloom|beam|storm|shield","projectile":"orb|blade|bolt|none","color":"#aabbcc"}}]}]',
-  '人物的战力由境界与命格决定，与主角同一套规则，不需要另写属性；境界写清楚，战力便自动落在对应区间。',
+  '人物的战力由境界、根基与命格决定，与主角同一套规则，不需要另写属性；境界写清楚，战力便自动落在对应区间。',
   'traits 为该人物自己的命格，填命格 id，最多三个；凡人可以没有。命格属于人物本身，不会因主角需要而增减。',
   'life 写这个人物自己的人生：origin 出身来历，past 过往经历（可以是与主角无关的旧事），goal 他自己的所求所图，不要写成只围绕主角转的附庸。已有人物这些字段未变化时省略。',
   'affinity 为 -100 到 100 的好感度，随剧情互动变化，只在变化时输出。',
@@ -144,6 +150,8 @@ const NPC_RULES = [
 ].join('\n');
 
 const BEAST_RULES = [
+  speciesRule,
+  '认主灵兽的修炼、血脉、渡劫及化形只由本地结算。已化形者可用原名与玩家对话，保留其性格和契约，不要另建同名人物。',
   '【灵兽与傀儡协议】剧情出现新的灵兽、妖兽，灵兽认主，或主角炼制、获得傀儡时，在 <state> 中加入（无变化则省略）：',
   '"beasts":[{"name":"名字或称呼","kind":"spirit|puppet","species":"种族或形制","rank":"境界或品阶","status":"wild|friendly|bonded|lost","location":"所在地","abilities":["能力或天赋"],"note":"来历与当前状态"}]',
   'kind=spirit 为灵兽，kind=puppet 为主角炼制或操控的傀儡。status：wild 未驯、friendly 亲近、bonded 认主（傀儡为已炼化）、lost 失散。',
@@ -194,6 +202,7 @@ const ILLUSTRATION_RULES = [
 ].join('\n');
 
 const BATTLE_RULES = [
+  '宗门大比、好友切磋在主角实际上场开打时也要写明对手原名，点到为止，独占一行写 [[交手]]。仅邀约、报名、观赛不触发。',
   '【战斗协议】剧情一旦进入不可避免的交手、伏击或妖兽扑杀，正文必须停在交手一瞬：最后一句话只能写到兵器出鞘、术法将发或对方扑至面前，随后另起一行写 [[交手]]，再输出 <state>，并在 <state> 中加入（无战斗则省略）：',
   '"encounter":{"name":"敌方姓名","tier":0-3,"desc":"一句话战况"}',
   '[[交手]] 之后的战斗过程、胜负、死伤、掉落全部由斗法系统结算；玩家直接要求「开战」「动手」「进入战斗」时同样只写到交手在即并输出 encounter，不得预先叙写任何交手过程。',
@@ -280,7 +289,7 @@ function compactNpcs(state) {
     .slice(0, NPC_SNAPSHOT_LIMIT)
     .sort((a, b) => a.index - b.index);
   const lines = ranked.map(({ npc }) => {
-    const known = [npc.realm, npc.identity, npc.relationship].filter(Boolean).join('·');
+    const known = [npc.realm, npc.identity, npc.relationship, lifeSummary(npc), foundationText(npc)].filter(Boolean).join('·');
     const affinity = `好感${npcAffinity(npc)}`;
     const traits = npcTraitNames(npc);
     const traitText = traits.length ? `·命:${traits.slice(0, 2).join('/')}` : '';
@@ -332,7 +341,7 @@ function compactBeasts(state) {
   if (!all.length) return '无';
   const chosen = all.slice(0, BEAST_SNAPSHOT_LIMIT);
   const lines = chosen.map((beast) => {
-    const detail = [beast.species, beast.rank].filter(Boolean).join('·');
+    const detail = [beast.species, beast.rank,lineageText(beast),petText(beast)].filter(Boolean).join('·');
     const extra = [beastStatusLabel(beast), detail, beast.location].filter(Boolean).join('·');
     return `${BEAST_KINDS[beast.kind] || '灵兽'}「${beast.name}」（${extra || '来历不明'}）`;
   });
@@ -479,6 +488,8 @@ export function buildSnapshot(state,focus='') {
     `天候：${weatherOf(state).name}（${weatherOf(state).desc}）`,
     `人物：${npcs}`,
     `灵兽与傀儡：${beasts}`,
+    publicLives(state),
+    ecologyContext(state),
     tempestContext(state),
     `世界动态：${compactWorldPulse(state)}（异地消息须经传闻、书信或见证人传达，不得让主角凭空知晓。）`,
     ...(state.threads?.length ? ['因果簿（仅供叙事，禁止重复结算或代选）：'+
@@ -587,7 +598,7 @@ export function buildMessages({
       ? [`【行动选项偏好】${String(choicePrompt).trim()}`]
       : []),
     narrativeOnly
-      ? '【战斗协议】不可避免的交手或玩家明确开战时，写明敌方原名，停在出手前，末尾独占一行写 [[交手]]。禁止预写交锋、结果、奖励或选项。口角、威慑、点到为止或历练寻敌不触发。'
+      ? '【战斗协议】主角实际开始宗门大比或好友切磋（点到为止，仅邀约、观赛不算）、不可避免的交手或玩家明确开战时，写明敌方原名，停在出手前，末尾独占一行写 [[交手]]。禁止预写交锋、结果、奖励或选项。口角、威慑、点到为止或历练寻敌不触发。'
       : BATTLE_RULES,
     ...(narrativeOnly ? [] : [QUEST_RULES,profileRule, `【可用物品 id】${availableItemIdList(state)}`]),
     `【功法】${

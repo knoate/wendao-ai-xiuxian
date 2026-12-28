@@ -198,9 +198,9 @@ export function autoNpcSkills(npc) {
     const type = types.splice(rng.int(0, types.length - 1), 1)[0];
     const pool = NPC_SKILL_POOL[type];
     skills.push({
-      name: pool[rng.int(0, pool.length - 1)],
+      name: index===0 && npc.foundation ? npc.foundation.art+"·"+pool[rng.int(0,pool.length-1)] : pool[rng.int(0, pool.length - 1)],
       type,
-      element: NPC_SKILL_ELEMENT[type],
+      element: npc.foundation?.elements?.[0] || NPC_SKILL_ELEMENT[type],
       chance: Math.min(60, 24 + rank * 4),
       power: 14 + rank * 12 + rng.int(0, 8),
       value: 4 + rank * 3,
@@ -291,6 +291,13 @@ export function npcCombat(npc) {
     return combat;
   }
   Object.assign(combat, baselineCombat(parsed.realm, parsed.stage));
+  const f=npc.foundation;
+  if (f) {
+    const gear=Math.max(0,Math.min(5,Number(f.grade)||0));
+    combat.atk+=gear;
+    combat.def+=gear;
+    combat.mAtk+=Math.floor(Math.min(100,Number(f.aptitude)||0)/25);
+  }
   for (const [key, value] of Object.entries(npcTraitBonus(npc).combat)) {
     combat[key] = Math.max(0, Math.round((combat[key] || 0) + value));
   }
@@ -324,6 +331,8 @@ export function npcEnemy(npc, { playerRealm = 0, playerStage = 0, desc = '' } = 
       : { hp: 1, atk: 1, def: 1 };
   const scaleOf = (value, key) => Math.max(1, Math.round((Number(value) || 0) * scale[key]));
   const skills = normalizeNpcSkills(npc?.skills);
+  const pet=npc?.course?.pet;
+  if(pet && pet.attack) skills.push({type:'attack',name:pet.species+'·'+pet.attack,element:pet.element,power:18,chance:18});
   const traits = npcTraitNames(npc);
   const name = String(npc?.name || '').trim().slice(0, 20);
   const hp = scaleOf(combat.hp, 'hp');

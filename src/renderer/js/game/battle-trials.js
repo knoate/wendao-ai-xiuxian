@@ -1,5 +1,5 @@
 import {limitBond} from './legend.js';
-import { makeEnemy } from './stats.js';
+import { makeEnemy, realmTitle } from './stats.js';
 import { npcAffinity, normalizeAffinity, relationForAffinity } from './npcs.js';
 import { upsertBeast } from './state.js';
 
@@ -77,7 +77,7 @@ export function objective(battle) {
     ordeal: '第 ' + turn + '/3 道劫雷 · 守御减半，截脉无效',
     ambush: '击败伏击首领即可突围'
   };
-  return trial.name + ' · ' + info[battle.mode];
+  return (battle.enemy.contest?'宗门大比':trial.name) + ' · ' + info[battle.mode];
 }
 
 // 结算与预览共享阶段下限，防止群攻、追击或持续伤害在一轮内跳过阶段。
@@ -147,7 +147,7 @@ export function victoryOptions(state, battle) {
       (battle.mode && battle.mode !== 'dragon') || battle.enemy.dungeonNode) return [];
   const foe = battle.enemy;
   const npc = opponent(state, battle);
-  const beast = !npc && !foe.npcName && /狼|虎|蛟|蛇|兽|蝠|猿|山魈|蛛|狐|鹰/.test(foe.name);
+  const beast = !npc && !foe.npcName && (foe.lineage || /狼|虎|蛟|蛇|兽|蝠|猿|山魈|蛛|狐|鹰/.test(foe.name));
   const options = [
     ['normal', '收招离去', '照常结算'],
     ['mercy', '留其性命', '舍弃灵石，声望 +2' + (npc ? '，好感 +8' : '')],
@@ -155,7 +155,7 @@ export function victoryOptions(state, battle) {
   ];
   const beasts = state.beasts || [];
   if (beast &&
-      beasts.length < 40 && !beasts.some(b => b.name === foe.name)) {
+      (beasts.length < 40 || foe.beastId) && !beasts.some(b => b.name === foe.name && b.status==='bonded')) {
     options.push(['bond', '收为灵兽', state.player?.traits?.includes('natural_dao')?'道法自然 · 保留灵石，灵兽认主':'舍弃灵石与掉落，灵兽认主']);
   }
   if(state.player?.traits?.includes('demon_born') && beasts.length<40 && !beasts.some(b=>b.name===foe.name+'·魔仆')){
@@ -173,7 +173,10 @@ export function settleChoice(state, battle, choice) {
     return name+'化为魔仆，听候差遣。';
   }
   if (choice === 'bond') {
-    upsertBeast(state, { name, kind: 'spirit', species: name, status: 'bonded', location: state.location });
+    const existing=(state.beasts||[]).find(b=>b.id===battle.enemy.beastId);
+    upsertBeast(state, { id:existing?.id,name,kind:'spirit',species:existing?.species||battle.enemy.lineage?.species||name,rank:existing?.rank||realmTitle(battle.enemy),
+      abilities:existing?.abilities?.length?existing.abilities:(battle.enemy.skills||[]).map(s=>s.name),
+      status:'bonded',location:state.location });
     return name + '低首认主，成为你的灵兽。';
   }
   const spared = choice === 'mercy';

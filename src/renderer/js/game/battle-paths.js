@@ -6,7 +6,7 @@ import { activeSkillEntries } from './skills.js';
 export function companions(state, practice = false) {
   const units = (state.beasts || []).filter(unit => unit.status === 'bonded');
   if (practice) {
-    if (!units.some(u => u.kind === 'spirit')) units.push({ name: '演武·灵狐', kind: 'spirit' });
+    if (!units.some(u => u.kind === 'spirit')) units.push({ name: '演武·灵狐', kind: 'spirit',status:'bonded' });
     if (!units.some(u => u.kind === 'puppet')) units.push({ name: '演武·甲卫', kind: 'puppet' });
   }
   return units;
@@ -34,7 +34,7 @@ export function paths(state, practice = false) {
 
 // 只在首回合行动前选择，切换流派不重置战斗资源。
 export function choosePath(state, battle, id, companion = '') {
-  if (battle.turn || battle.over) return false;
+  if (battle.turn || battle.over || (battle.mode==='spar' && (companion || id==='beast'))) return false;
   if (!paths(state, battle.testMode).some(p => p.id === id && p.unlocked)) return false;
   if (id === 'beast' && !companion) companion = companions(state, battle.testMode)[0]?.name;
   if (companion && !companions(state, battle.testMode).some(b => b.name === companion)) return false;
