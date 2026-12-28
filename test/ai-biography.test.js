@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createGameState,ensureStateDefaults,settleSagaFight} from '../src/renderer/js/game/state.js';
-import {biographyMessages,parseBiography} from '../src/renderer/js/game/ai-biography.js';
+import {biographyMessages,parseBiography,drawLifeTone} from '../src/renderer/js/game/ai-biography.js';
 import {biographyText} from '../src/renderer/js/game/biography.js';
 import {localOpening,openingMessages} from '../src/renderer/js/game/opening.js';
 import {sagaOffers,sagaChoices} from '../src/renderer/js/game/quest-sagas.js';
@@ -72,4 +72,35 @@ test('身世在旧档中直接恢复，历史滚动与普通记忆淘汰后仍�
     assert.ok(messages.some(m=>m.content.includes('【长期记忆】')&&m.content.includes(data.prose)));
   }
   assert.ok(JSON.stringify(buildEvolutionMessages('character',{state:t,input,narrative:'你想起了旧伞。'})).includes(data.prose));
+});
+
+test('人生底色基础分布、命格与出身倾向、重写不重复',()=>{
+  const distribution=(bg,traits=[],previous='')=>{
+    const count={};
+    for(let i=0;i<100;i++){
+      const {name}=drawLifeTone(bg,traits,previous,()=>(i+.5)/100);
+      count[name]=(count[name]||0)+1;
+    }
+    return count;
+  };
+  const base=distribution('mortal');
+  assert.deepEqual(base,{福泽深厚:20,平安顺遂:25,平凡寻道:25,奇遇连连:15,坎坷成长:10,命途多舛:5});
+  assert.ok(distribution('clan').福泽深厚>20);
+  assert.ok(distribution('rogue').平凡寻道>25);
+  for(const id of ['world_child','fortune_child']) assert.ok(distribution('mortal',[id]).福泽深厚>20);
+  assert.ok(distribution('mortal',['quest_system']).平安顺遂>25);
+  assert.ok(distribution('mortal',['ill_star']).坎坷成长>10);
+  for(const name of Object.keys(base)) assert.equal(distribution('clan',[],name)[name],undefined);
+});
+
+test('底色随身世存档，不修改人物属性或既有旧档',()=>{
+  const draft=parse(data);
+  const s=start({...draft,tone:'平安顺遂'});
+  const restored=ensureStateDefaults(JSON.parse(JSON.stringify(s)));
+  assert.equal(restored.biography.tone,'平安顺遂');
+  assert.equal(restored.biography.prose,data.prose);
+  const old=start(draft);
+  assert.equal(old.biography.tone,undefined);
+  assert.equal(old.player.stones,s.player.stones);
+  assert.equal(old.player.luck,s.player.luck);
 });

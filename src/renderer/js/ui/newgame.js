@@ -1,4 +1,4 @@
-import { biographyMessages,parseBiography } from '../game/ai-biography.js';
+import { biographyMessages,parseBiography,drawLifeTone } from '../game/ai-biography.js';
 import {ELEMENT_CHOICES,legendConflict} from '../game/legend.js';
 import {stoneText} from '../game/mythic.js';
 import { lifeRecord } from './biography.js';
@@ -1301,7 +1301,9 @@ export function openNewGame({
     const config=snapshot(),key=lifeKey(config);
     const state=createGameState({...config,startScene:worldStart?startSceneFromWorldStart(worldStart):null});
     const f=openingFacts(state);
+    const tone=drawLifeTone(backgroundId,traitIds,draft?.tone);
     const messages=biographyMessages({
+      人生底色:tone.name,叙事倾向:tone.guide,
       姓名:f.道号,性别:f.性别,年龄:f.年龄,出生点:f.所在,地貌:f.地貌,
       出身:f.出身,出身说明:BACKGROUNDS.find(b=>b.id===backgroundId)?.desc,
       命格:traitPool().filter(t=>traitIds.includes(t.id)).map(t=>[t.name,t.desc||traitSummary(t)]),
@@ -1315,10 +1317,10 @@ export function openNewGame({
       if(!body.isConnected) return;
       if(key!==lifeKey(snapshot())) lifeStatus.textContent='角色设定已变，请重新推演。';
       else if(result){
-        draft=result;
+        draft={...result,tone:tone.name};
         draftKey=key;
         skipLife=false;
-        lifeStatus.textContent='已写入命卷，踏入仙途后保存。';
+        lifeStatus.textContent='踏入仙途后保存。重写会重新抽取不同的人生底色。';
       }else lifeStatus.textContent=draft?'重写失败，已保留原稿。':'未收到完整身世，请重试或跳过。';
     }catch{
       lifeStatus.textContent='推演失败，请检查模型配置后重试或跳过。';

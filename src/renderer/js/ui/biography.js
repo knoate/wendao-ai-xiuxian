@@ -11,6 +11,7 @@ export function lifeRecord(state,preview=false){
       el('span',{},[n.identity,n.age && n.age+'岁',n.realm,n.location,'好感 '+(n.affinity??0)].filter(Boolean).join(' · ')));
   });
   if(b.source==='ai') return el('section',{class:'bio-record'},
+    b.tone?el('div',{class:'field-hint'},'人生底色 · '+b.tone):null,
     el('b',{},[b.clan,b.temper].filter(Boolean).join(' · ')),
     b.prose?el('p',{style:'white-space:pre-line'},b.prose):el('p',{},'本局未撰写身世。'),
     b.wish?el('p',{},'心愿 · '+b.wish):null,
