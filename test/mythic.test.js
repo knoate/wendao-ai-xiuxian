@@ -1,3 +1,4 @@
+import {dispatchOrder} from '../src/renderer/js/game/system-orders.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createGameState,advanceTime,advanceHours,ensureStateDefaults,applyStateDelta,addItem,countItem,removeItem,upsertNpc,travelTo} from '../src/renderer/js/game/state.js';
@@ -127,10 +128,11 @@ test('创世、剑制、熔炉校验来源和消耗，所得可读档',()=>{
   assert.equal(invokeGift(t,'world_trade').ok,false);
 });
 
-test('系统任务交付一次，万界商铺可随地交易并使用随身余额',()=>{
+test('系统任务交付一次，万界商铺可随地交易并使用随身余额',async()=>{
   const s=start('quest_system','world_trade');
+  assert.equal(await dispatchOrder(s,null),'');
   const q=systemQuest(s);
-  addItem(s,q.id,q.qty);
+  if(!q.ready) addItem(s,q.id,q.qty-countItem(s,q.id));
   assert.ok(invokeGift(s,'quest_system').ok);
   assert.equal(countItem(s,q.id),0);
   assert.equal(invokeGift(s,'quest_system').ok,false);
@@ -213,4 +215,50 @@ test('万界商铺随正文上架与撤下剧情货物',()=>{
   for(let i=0;i<3;i++) s.history.push({role:'assistant',content:'打坐'});
   assert.equal(buyItem(s,'moon').ok,false);
   assert.equal(s.player.stones,68);
+});
+
+test('系统派发按近期正文选择目标，存档锁定奖励且只计接令后的胜场',async()=>{
+  const s=start('quest_system');
+  s.history.push({role:'assistant',content:'山门大比在即'});
+  s.flags.battlesWon=7;
+  let calls=0;
+  const request=async messages=>{
+    calls++;
+    const info=JSON.parse(messages[1].content);
+    assert.ok(info.最新正文.at(-1).includes('大比'));
+    const goal=info.候选.find(g=>g.目标.includes('斗法')).goal;
+    return JSON.stringify({goal,reward:0,title:'试剑',reason:'大比将至，先行磨砺。',stones:999999});
+  };
+  const a=dispatchOrder(s,request);
+  assert.ok(await dispatchOrder(s,request));
+  assert.equal(await a,'');
+  assert.equal(calls,1);
+  const t=load(s),q=systemQuest(t);
+  assert.equal(q.ready,false);
+  assert.equal(invokeGift(t,'quest_system').ok,false);
+  assert.ok(q.stones<100);
+  t.flags.battlesWon++;
+  const before=t.player.stones;
+  assert.ok(invokeGift(t,'quest_system').ok);
+  assert.equal(t.player.stones,before+q.stones);
+  assert.equal(invokeGift(t,'quest_system').ok,false);
+  assert.ok(await dispatchOrder(t,request));
+  assert.equal(calls,1);
+  t.turn++;
+  assert.equal(await dispatchOrder(t,request),'');
+});
+
+test('无系统、无效结果和过期回复均不能派令',async()=>{
+  const s=start('quest_system');
+  const reply=async()=>JSON.stringify({goal:0,reward:0,title:'求药',reason:'药铺缺货'});
+  assert.ok(await dispatchOrder(start(),reply));
+  for(const bad of ['错误','{}','{"goal":999,"reward":0,"title":"test","reason":"test"}']){
+    assert.ok(await dispatchOrder(s,async()=>bad));
+  }
+  assert.ok(await dispatchOrder(s,reply,()=>false));
+  assert.equal(systemQuest(s),null);
+  assert.equal(await dispatchOrder(s,reply),'');
+  assert.ok(invokeGift(s,'quest_system','abandon').ok);
+  assert.equal(systemQuest(s),null);
+  assert.ok(await dispatchOrder(s,reply));
 });

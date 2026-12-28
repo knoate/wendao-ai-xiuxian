@@ -19,11 +19,9 @@ function makeState() {
   });
 }
 
-test('新角色带有初始任务、门派与时间线', () => {
+test('新角色保留门派与时间线，不自动接取任务', () => {
   const state = makeState();
-  assert.equal(state.quests.length, 1);
-  assert.equal(state.quests[0].title, '仙途初启');
-  assert.equal(state.quests[0].status, 'active');
+  assert.deepEqual(state.quests,[]);
   assert.equal(state.player.sect.name, '七玄门');
   assert.equal(state.player.sect.rank, '记名弟子');
   assert.ok(state.factions.some((faction) => faction.name === '七玄门'));

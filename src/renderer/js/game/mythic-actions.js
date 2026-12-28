@@ -41,14 +41,8 @@ function fuse(s,first,second){
   return {ok:true,message:'万法熔炉合炼出「'+name+'」，原有传承仍在。'};
 }
 
-export function systemQuest(s){
-  const round=s.player.miracles?.missions||0;
-  const [id,qty,stones,exp,reward]=[
-    ['spirit_herb',2,25,12,'qi_pill'],['beast_core',1,55,24,'break_pill'],['talisman',2,60,30,'heal_pill']
-  ][round%3];
-  return {id,qty,stones,exp,reward,ready:countItem(s,id)>=qty,
-    text:'第 '+(round+1)+' 令 · 上交'+getItemDef(s,id).name+' '+countItem(s,id)+' / '+qty+'，奖灵石 '+stones+'、基础修为 '+exp+'、'+getItemDef(s,reward).name+'一枚。'};
-}
+import {systemQuest} from './system-orders.js';
+export {systemQuest};
 export function invokeGift(s,id,first,second){
   const fail=message=>({ok:false,message});
   if(!hasGift(s,id)||s.flags.dead||s.flags.ascended||s.battle?.active||s.ending) return fail('此刻无法动用神迹。');
@@ -70,10 +64,20 @@ export function invokeGift(s,id,first,second){
     message=result.message;
   }else if(id==='quest_system'){
     const q=systemQuest(s);
-    if(!q.ready||!removeItem(s,q.id,q.qty,'系统任务')) return fail('任务物资不足。');
+    if(!q) return fail('请先领取系统任务。');
+    const m=p.miracles;
+    if(first==='abandon'){
+      delete m.order;
+      m.orderTurn=s.turn;
+      touch(s);
+      return {ok:true,message:'已放弃本令，下一回合可再领。'};
+    }
+    if(!q.ready || (q.kind==='item'&&!removeItem(s,q.id,q.qty,'系统任务'))) return fail('任务尚未完成。');
+    delete m.order;
+    m.orderTurn=s.turn;
+    m.lastOrder=q.target;
     p.stones+=q.stones;
     addItem(s,q.reward,1,'系统任务');
-    const m=p.miracles??={};
     m.missions=(m.missions||0)+1;
     message='系统第 '+m.missions+' 令已完成，获得 '+q.stones+' 灵石与'+getItemDef(s,q.reward).name+'。'+gainExp(s,q.exp).join('，');
   }else if(id==='shadow_lord'||id==='nano_core'){

@@ -68,7 +68,7 @@ test('未知、不可达、过难、重复、过期委托不入簿，保留其�
   assert.ok(prepareCommission(s,{...quest,npc:'不存在'}).reason);
   applyStateDelta(s,parse([quest]));
   assert.ok(prepareCommission(s,{...quest,title:'新名字'}).reason);
-  assert.equal(s.quests.length,2);
+  assert.equal(s.quests.length,1);
   const n=s.map.nodes.find(n=>n.id==='caixia_wilds');
   assert.ok(prepareCommission(s,{title:'除妖',objectives:[objective('kill',terrain(s,n).beast)]}).quest);
 });
@@ -135,7 +135,7 @@ test('分步演化先合并地点再验收，承诺的玉简不能直接授予�
 test('超出摘要容量时优先保留追踪、点名和临期目标',()=>{
   const s=start();
   for(let i=0;i<18;i++) upsertQuest(s,{title:'卷'+i+'章',days:i===2?2:50,objectives:['寻访']});
-  s.trackedQuestId=s.quests[1].id;
+  s.trackedQuestId=s.quests.find(q=>q.title==='卷0章').id;
   const text=questSnapshot(s,'继续卷1章');
   for(const name of ['卷0章','卷1章','卷2章']) assert.ok(text.includes(name));
 });

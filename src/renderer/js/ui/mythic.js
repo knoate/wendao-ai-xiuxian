@@ -1,3 +1,4 @@
+import {dispatching} from '../game/system-orders.js';
 import {el} from '../util/dom.js';
 import {openModal} from './modal.js';
 import {cast,fateDetails,aptitude} from '../game/ensemble.js';
@@ -60,7 +61,15 @@ export function miracleControls(s,id,run){
     }
   }else if(id==='quest_system'){
     const q=systemQuest(s);
-    body.append(el('p',{},q.text),button('交付并领取奖励',()=>act(),!q.ready));
+    if(q){
+      body.append(el('strong',{},'第 '+((m.missions||0)+1)+' 令 · '+q.title),
+        el('span',{},q.reason),el('p',{},q.text),el('span',{},'奖励 · '+q.label),
+        button(q.kind==='item'?'交付并领取奖励':'领取奖励',()=>act(),!q.ready));
+      if(!q.ready) body.append(button('放弃本令 · 下回合可再领',()=>act('abandon')));
+    }else if(m.orderTurn===s.turn) body.append('下一回合可领取新任务。');
+    else if(dispatching(s)) body.append('系统正在推演任务…');
+    else body.append(button('领取系统任务 · AI 派发',()=>act('dispatch')),
+      button('领取本地任务 · 不调用 AI',()=>act('local')));
   }else if(id==='shadow_lord') body.append(button('影军 '+(m.shadows||0)+' 名 · '+(m.resting?'唤醒':'蛰伏'),()=>act()));
   else if(id==='rewrite_fate') body.append(m.rewritten?'改命机会已用尽':'尚有一次改命机会');
   else if(id==='soul_lord') body.append('已吞魂 '+(m.growth?.mAtk||0)+' 道');

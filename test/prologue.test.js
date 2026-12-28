@@ -15,8 +15,8 @@ for(const [route,name] of [['oldDebt','故里来信'],['mentor','师门试心'],
     const q=tracked(s);
     assert.equal(s.opening.prologue,route);
     assert.equal(q.id,s.opening.firstQuestId);
-    assert.equal(s.quests.length,2);
-    assert.equal(s.quests[0].title,'散修立足');
+    assert.equal(s.quests.length,1);
+    assert.equal(s.quests[0],q);
     assert.ok(!sagaOffers(s).some(o=>o.key===q.arc.key));
     const intro=localOpening(s);
     const facts=JSON.parse(openingMessages(s)[1].content);
@@ -28,7 +28,7 @@ for(const [route,name] of [['oldDebt','故里来信'],['mentor','师门试心'],
     assert.ok(JSON.stringify(buildSnapshot(s)).includes(name));
     const loaded=ensureStateDefaults(JSON.parse(JSON.stringify(s)));
     assert.equal(tracked(loaded).id,q.id);
-    assert.equal(loaded.quests.length,2);
+    assert.equal(loaded.quests.length,1);
     assert.deepEqual(localOpening(loaded),intro);
     if(route==='news'){
       assert.ok(q.arc.days>0);
@@ -53,13 +53,13 @@ test('三种少年旧事带来不同的来信',()=>{
     assert.equal(tracked(s).arc.past,past);
   }
 });
-test('无对应委托时保留出身任务，不能通过模板接取任意任务',()=>{
+test('无对应委托时自由开局，不能通过模板接取任意任务',()=>{
   assert.equal(prologueOffer([{key:'mentor'}],'news'),undefined);
   for(const route of ['front','legacy','unknown']){
     const s=start(route);
     assert.equal(s.opening.prologue,'origin');
-    assert.equal(tracked(s).title,'散修立足');
-    assert.equal(s.quests.length,1);
+    assert.equal(tracked(s),undefined);
+    assert.equal(s.quests.length,0);
   }
 });
 test('序章行动不接受状态块和跨行指令',()=>{

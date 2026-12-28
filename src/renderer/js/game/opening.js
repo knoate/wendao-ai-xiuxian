@@ -5,7 +5,6 @@ import {ensembleContext,societyRules} from './ensemble.js';
 import {biographyText} from './biography.js';
 import {rootTitle,realmTitle,getItemDef,traitTierOf} from './stats.js';
 import {currentMapNode} from './map.js';
-import {roadRoute} from './journey.js';
 import {bulletin} from './regional-events.js';
 
 export const modes={
@@ -26,45 +25,23 @@ export function creationRules(config={}){
 }
 export const traitCost=traits=>traits.reduce((n,t)=>n+traitTierOf(t).points,0);
 const stories={
-  mortal:['初叩仙门','从前只在乡人口中听过仙门的传闻。今天，你终于走到了传闻里的地方。','打听凡人拜师的门路'],
-  rogue:['散修立足','无门无派，行囊里的东西便是全部家当。找一处能安身修炼的地方，是眼下第一件事。','打听附近的散修落脚处'],
-  clan:['旧族新途','临行前，族中长辈反复嘱咐你，在外行走，莫轻易报出家门。','暗中打听族中旧识的下落'],
-  sect:['山门初试','师门教你的第一课是辨认山势。若连退路也记不住，遇上变故又如何护住同门？','向同门请教入门规矩'],
-  herbalist:['寻草辨脉','你蹲下捻开一撮湿土。泥土里透着清苦药香，附近或许有灵草生长。','沿着药香查找灵草'],
-  hunter:['循踪入道','一行足印没入草间。你看了看折断的草茎，凭往日狩猎的经验，这东西刚离开不久。','伏低身子辨认足迹'],
-  merchant:['商路初探','离家时听得最多的一句话，是先认路，再谈买卖。一条平安的商路，有时比灵石还贵。','向来往商旅打听行情'],
-  outcast:['孤身避祸','你将旧日来历藏在心底。人群中有人提及魔修二字，你下意识放缓了脚步。','隐去来历，留意四周的议论']
+  mortal:['从前只在乡人口中听过仙门的传闻。今天，你终于走到了传闻里的地方。','打听凡人拜师的门路'],
+  rogue:['无门无派，行囊里的东西便是全部家当。找一处能安身修炼的地方，是眼下第一件事。','打听附近的散修落脚处'],
+  clan:['临行前，族中长辈反复嘱咐你，在外行走，莫轻易报出家门。','打听此地有哪些修行世家'],
+  sect:['师门教你的第一课是辨认山势。若连退路也记不住，遇上变故又如何护住同门？','向同门请教入门规矩'],
+  herbalist:['你蹲下捻开一撮湿土。泥土里透着清苦药香，附近或许有灵草生长。','沿着药香查找灵草'],
+  hunter:['一行足印没入草间。你看了看折断的草茎，凭往日狩猎的经验，这东西刚离开不久。','伏低身子辨认足迹'],
+  merchant:['离家时听得最多的一句话，是先认路，再谈买卖。一条平安的商路，有时比灵石还贵。','向来往商旅打听行情'],
+  outcast:['你将旧日来历藏在心底。人群中有人提及魔修二字，你下意识放缓了脚步。','隐去来历，留意四周的议论']
 };
 
 export function setupOpening(s,rules,traits){
-  const p=s.player,here=currentMapNode(s.map);
+  const p=s.player;
   const cost=traitCost(traits);
   if(rules.budget && cost>rules.budget) throw Error('命格超出预算，请减少命格或调整难度');
   s.opening.rules=rules;
   p.stones=Math.round(p.stones*rules.stones/100);
-  const q=s.quests[0];
-  const [title]=stories[p.backgroundId]||stories.rogue;
-  const reachable=n=>n.discovered!==false && n.status!=='ruined' && roadRoute(s.map,n,{travel:1});
-  const places=s.map.nodes.filter(reachable);
-  const wild=places.find(n=>['wilds','secret'].includes(n.type));
-  const next=places.find(n=>n!==here && ['town','market'].includes(n.type))||places.find(n=>n!==here);
-  const library=here.places?.find(n=>n.type==='library' && n.discovered!==false);
-  let target=here.name,type='explore',text='在舆图施展神识，探查'+target;
-  if(p.backgroundId==='sect' && library){
-    target=here.name+' · '+library.name; type='visit';text='进入'+target;
-  } else if(['hunter','herbalist'].includes(p.backgroundId)&&wild){
-    target=wild.name;
-    text='探查'+target+(p.backgroundId==='hunter'?'的兽踪':'的药草分布');
-  } else if(['merchant','clan'].includes(p.backgroundId)&&next){
-    target=next.name;type='visit';text='前往'+target+(p.backgroundId==='merchant'?'查访商路':'寻找旧识');
-  } else if(p.backgroundId==='outcast'&&next){
-    target=next.name;text='隐匿行迹，探查'+target;
-  }
-  q.title=title;
-  q.desc=text+'。'+(type==='visit'?'抵达后自动结算。':'在目标地点打开山川志，使用神识探查。');
-  q.objectives=[{type,target,text,count:1,done:false,progress:0}];
-  q.rewards={stones:8+2*p.realm,...(p.mortal?{}:{exp:10*(1+p.realm)})};
-  s.trackedQuestId=q.id;
+
 }
 
 export const prologues={
@@ -77,7 +54,7 @@ export function prologueOffer(offers,key){
 }
 
 function prologueScene(s){
-  const q=s.quests.find(q=>q.id===s.opening.firstQuestId)||s.quests[0];
+  const q=s.quests.find(q=>q.id===s.opening.firstQuestId);
   const a=q?.arc;
   if(!a) return {q};
   const target=a.steps[0].target;
@@ -113,7 +90,7 @@ export function openingFacts(s){
 }
 export function localOpening(s){
   const f=openingFacts(s);
-  const [,hook,choice]=stories[s.player.backgroundId]||stories.rogue;
+  const [hook,choice]=stories[s.player.backgroundId]||stories.rogue;
   const b=s.biography;
   const memories=[b?.source==='ai'?b.prose:b && '你在'+b.clan+'长大。'+b.timeline.find(e=>e.age===11).text+
     (b.elapsed?'自十六岁立志，已过去'+b.elapsed+'年。':''),f.前半生?.slice(0,125),f.命格 && '命格「'+f.命格+'」随身，往后吉凶，还得由你自己来定。',
@@ -123,13 +100,13 @@ export function localOpening(s){
   const text=['【'+f.所在+'】',branch.scene,identity+(branch.scene||b?.source==='ai'?'':s.player.realm>0?'重返人间，旧日的山川已经换了模样。':hook),f.地貌,memories.join(''),
     s.ensemble?.chronicle[0]?.text,
     f.相识.length?'念及故人'+f.相识.slice(0,2).map(n=>n[0]).join('、')+'，你将眼下的处境又盘算了一遍。':'',!branch.scene && f.当地见闻.length?'耳边传来一则消息：'+f.当地见闻[0]+'。':'',
-    '眼下的线索指向一件事：'+f.首要行动+'。'].filter(Boolean).join('\n\n');
+    f.首要行动 && '眼下的线索指向一件事：'+f.首要行动+'。'].filter(Boolean).join('\n\n');
   if(branch.scene) return {text,choices:[branch.lead,...branch.choices]};
   return {text,choices:[choice,'观察'+s.startScene.name+'周围的人与路','清点随身物品，筹划下一步']};
 }
 import {pastLifeContext} from './memory.js';
 export function openingMessages(s){
-  return [{role:'system',content:societyRules+'为仙侠文字游戏写一个第二人称中文开场，约250至450字。依据给定人物、出生地、前半生和已知羁绊，以具体动作引出起始任务。若有众生近况，可借街谈或见闻让一位修士带着自己的目的经过，不必与玩家结缘。境界和身份必须准确，不预设玩家行动、战果、物品增减或未有的亲缘。未在场的故人只能回忆。停在选择前。若有引子，沿用其具体线索、人物与地点，以首要行动作为第一个选项，沿用任务名。否则给既定任务起一个独特的短标题和一句缘由，禁止更改实际目标和奖励。仅输出 JSON {"title":"任务名","hook":"任务缘由","text":"正文","choices":["具体行动","具体行动","具体行动"]}。不要输出状态块。'},
+  return [{role:'system',content:societyRules+'为仙侠文字游戏写一个第二人称中文开场，约250至450字。依据给定人物、出生地、前半生和已知羁绊，若有起始任务，以具体动作引出；没有任务时允许自由探索，不编造目标。若有众生近况，可借街谈或见闻让一位修士带着自己的目的经过，不必与玩家结缘。境界和身份必须准确，不预设玩家行动、战果、物品增减或未有的亲缘。未在场的故人只能回忆。停在选择前。若有引子，沿用其具体线索、人物与地点，以首要行动作为第一个选项，沿用任务名。否则仅在有任务时给既定任务起一个独特的短标题和一句缘由，禁止更改实际目标和奖励。仅输出 JSON {"title":"任务名","hook":"任务缘由","text":"正文","choices":["具体行动","具体行动","具体行动"]}。不要输出状态块。'},
     {role:'user',content:JSON.stringify({...openingFacts(s),势力志:factionContext(s),传说:legendaryContext(s),神迹:mythicContext(s),众生:ensembleContext(s),前尘:pastLifeContext(s)||undefined})}];
 }
 export function parseOpening(raw){

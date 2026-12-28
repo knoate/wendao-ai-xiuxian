@@ -71,7 +71,8 @@ test('限期跨年，过期不可交付，放弃不可恢复，主线不可放�
   assert.ok(questAction(s,b.id,'abandon').ok);
   upsertQuest(s,{title:b.title,id:b.id,status:'done'});
   assert.equal(b.status,'abandoned');
-  assert.equal(questAction(s,s.quests[0].id,'abandon').ok,false);
+  const main=accept(s,['寻访'],{kind:'main',title:'主线',id:'main'});
+  assert.equal(questAction(s,main.id,'abandon').ok,false);
 });
 
 test('炼制、学习、实地探查、到达与境界组合推进',()=>{

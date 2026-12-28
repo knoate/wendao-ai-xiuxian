@@ -1042,7 +1042,6 @@ export function openNewGame({
     traitIds,startRealmId,lifePath,legacyBoonId,immuneElement})=>
     JSON.stringify([name,gender,rootId,rootElements,backgroundId,startSceneId,worldStart,
       traitIds,startRealmId,lifePath,legacyBoonId,immuneElement]);
-  let aiOpening=preset?.aiOpening??true;
   const eligibleBoon=LEGACY_BOONS.find(b=>b.id===legacyBoonId);
   if(!eligibleBoon || eligibleBoon.cost>legacyPoints) legacyBoonId='';
   const randomAll=()=>{
@@ -1075,7 +1074,7 @@ export function openNewGame({
   };
 
   const snapshot = () => ({
-    biographyDraft:null,immuneElement,step,creation:{...rules},aiOpening,locks:[...locks],
+    biographyDraft:null,immuneElement,step,creation:{...rules},locks:[...locks],
     name: nameInput.value.trim(),
     gender: genderSelect.value,
     rootId,
@@ -1333,10 +1332,10 @@ export function openNewGame({
     draft=null;
     lifeStatus.textContent='已跳过，本局不预设身世。';
   });
-  if(!generateLife) lifeStatus.textContent='未配置序章模型，本局不预设身世。可在设置中配置后重新开局。';
+  if(generateLife) lifeStatus.textContent='每次推演或重写调用一次 AI，踏入仙途时直接使用已确认的身世。';
+  else lifeStatus.textContent='未配置身世推演模型，本局不预设身世。可在设置中配置后重新开局。';
   panels[4].append(title('前尘身世'),lifeStatus,row(write,skip),lifeView);
-  panels[4].append(sheet,radio('优先使用 AI 撰写序章（需已配置密钥，调用一次模型）',aiOpening,x=>aiOpening=x),
-    hint('无密钥、请求失败或先行动时保留本地序章。若有未分配的属性点，开局后不再保留。'));
+  panels[4].append(sheet,hint('若有未分配的属性点，开局后不再保留。'));
   panels[4].append(radio('成就只记录，不领奖励',daoQuiet,x=>daoQuiet=x),
     hint('开启后，新成就和里程碑不发奖励，日后不补发。可在世界 · 道途更改。'));
   const back=button('上一步',()=>show(step-1));
@@ -1394,9 +1393,9 @@ export function openNewGame({
         line('天赋',f.天赋),line('遗泽',f.传承),
         line('属性',Object.entries(COMBAT_LABELS).map(([k,n])=>n+' '+combat[k]).join(' · ')),
         line('功法',p.skills.join('、')),line('行囊',f.行囊.join('、')),line('羁绊',f.相识.map(x=>x[0]).join('、')),
-        line('初始任务',f.任务名+' · '+f.起始任务),
+        ...(f.任务名?[line('初始任务',f.任务名+' · '+f.起始任务)]:[]),
         line('剩余点数',String(p.mortal?0:startPoints)),
-        el('details',{class:'opening-preview'},el('summary',{},'预读本地序章 · '+f.序章),el('p',{},intro.text),
+        el('details',{class:'opening-preview'},el('summary',{},'预读开场 · '+f.序章),el('p',{},intro.text),
           el('ol',{},...intro.choices.map(c=>el('li',{},c)))));
     }
     return !error;

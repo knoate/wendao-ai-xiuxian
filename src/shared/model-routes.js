@@ -1,6 +1,7 @@
 // 两端共用的用途表。未指定时保留各功能原来的接口及生成参数。
 export const modelTasks = [
-  ['opening','开局序章','narrative'],
+  ['systemQuest','系统任务','narrative'],
+  ['opening','身世推演','narrative'],
   ['action','行动润色与重写','narrative',true],
   ['choices','行动选项','narrative',true],
   ['battle','战斗叙事','narrative'],

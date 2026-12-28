@@ -215,23 +215,6 @@ export function createGameState({
   player.spirit = maxSpirit(player);
 
   const now = new Date().toISOString();
-  const starterQuest = {
-    id: uid('quest'),
-    title: '仙途初启',
-    desc: `在${startScene.region || '越国镜州'}站稳脚跟，寻一条属于自己的修行之路。`,
-    kind: 'main',
-    faction: bg.id === 'sect' ? '七玄门' : '',
-    status: 'active',
-    objectives: [
-      { text: '熟悉所在之地', done: false },
-      { text: '寻得第一份修行资源', done: false }
-    ],
-    rewards: {},
-    note: '',
-    createdTurn: 0,
-    updatedTurn: 0,
-    completedTurn: null
-  };
   const state = {
     version: 1,
     id: uid('save'),
@@ -277,7 +260,7 @@ export function createGameState({
     customSkills: {},
     codex: [],
     skillHistory: [],
-    quests: [starterQuest],
+    quests: [],
     factions:
       bg.id === 'sect'
         ? [{ name: '七玄门', type: 'sect', reputation: 20, note: '你出身七玄门', updatedTurn: 0 }]
@@ -434,7 +417,7 @@ export function createGameState({
     const offer=prologue && prologue!=='origin' && prologueOffer(sagaOffers(state),prologue);
     const branch=offer && acceptSaga(state,offer).quest;
     state.opening.prologue=branch?prologue:'origin';
-    state.opening.firstQuestId=(branch||state.quests[0]).id;
+    if(branch) state.opening.firstQuestId=branch.id;
   }
   ensureEcology(state);
   return state;

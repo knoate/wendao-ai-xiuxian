@@ -1,11 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createGameState,ensureStateDefaults,gainExp,travelTo,enterMapPlace} from '../src/renderer/js/game/state.js';
+import {createGameState,ensureStateDefaults,gainExp} from '../src/renderer/js/game/state.js';
 import {BACKGROUNDS,TRAITS,baselineCombat} from '../src/renderer/js/game/stats.js';
 import {WORLD_POIS} from '../src/renderer/js/game/worldmap.js';
 import {worldStartOfPoi,startSceneFromWorldStart} from '../src/renderer/js/game/worldstart.js';
-import {questNode,tracked} from '../src/renderer/js/game/quest-progress.js';
-import {roadRoute} from '../src/renderer/js/game/journey.js';
+import {tracked} from '../src/renderer/js/game/quest-progress.js';
 import {exploreSite} from '../src/renderer/js/game/exploration.js';
 import {creationRules,localOpening,openingMessages,parseOpening,traitCost} from '../src/renderer/js/game/opening.js';
 
@@ -45,31 +44,25 @@ test('凡人开局不带入前次掷出的高境界属性',()=>{
   assert.equal(s.player.mortal,true);
 });
 
-test('八种出身同一地点有独立任务、正文、行动选项且能完成',()=>{
-  const titles=new Set();
+test('各出身自由开局，读档不补发任务，行动选项不引导寻找旧识',()=>{
   for(const bg of BACKGROUNDS){
-    const s=start({backgroundId:bg.id});
-    const q=tracked(s),o=q.objectives[0];
+    const s=start({backgroundId:bg.id,biographyDraft:null});
     const opening=localOpening(s);
-    titles.add(q.title);
     assert.ok(opening.text.includes(bg.name));
     assert.equal(opening.choices.length,3);
-    const n=questNode(s,o.target);
-    if(n.id!==s.map.currentId) assert.ok(travelTo(s,n.id,'foot',{story:true}).ok);
-    if(o.type==='explore') assert.ok(exploreSite(s,'scan').ok);
-    if(o.type==='visit' && o.target!==n.name) assert.ok(enterMapPlace(s,n.places.find(p=>o.target.endsWith(p.name)).id).ok);
-    assert.equal(q.status,'done',bg.name);
+    assert.doesNotMatch(JSON.stringify(opening),/旧识|眼下的线索指向|undefined/);
+    const loaded=ensureStateDefaults(JSON.parse(JSON.stringify(s)));
+    assert.deepEqual(loaded.quests,[]);
+    assert.equal(tracked(loaded),undefined);
   }
-  assert.equal(titles.size,8);
 });
 
-test('所有世界地点和出身组合都有可达的首个任务',()=>{
+test('所有世界地点和出身组合均可无任务开局',()=>{
   for(const p of WORLD_POIS){
     const scene=startSceneFromWorldStart(worldStartOfPoi(p));
     for(const bg of BACKGROUNDS){
       const s=start({backgroundId:bg.id,startScene:scene,startSceneId:scene.id});
-      const target=tracked(s).objectives[0].target;
-      assert.ok(roadRoute(s.map,questNode(s,target),{travel:1}),p.name+bg.name);
+      assert.equal(s.quests.length,0,p.name+bg.name);
       assert.doesNotMatch(localOpening(s).text,/undefined/);
     }
   }

@@ -81,7 +81,7 @@ import { acceptSaga, settleSagaFight, questAction, takeQuestNotices } from './ga
 import { pending, tracked, nextGoal, questDestination, questNode, questDay } from './game/quest-progress.js';
 import { WORLD_POIS } from './game/worldmap.js';
 import { questBook, renderLeftPanel, renderRightPanel } from './ui/panel.js';
-import { localOpening, openingMessages, parseOpening } from './game/opening.js';
+import { localOpening } from './game/opening.js';
 import { openNewGame } from './ui/newgame.js';
 import { openSettings } from './ui/settings.js';
 import { openSaves } from './ui/saves.js';
@@ -646,44 +646,7 @@ async function startNewGame(config,rebirth) {
   } catch (error) {
     toast(`存档写入失败：${error.message}`, 'error');
   }
-  if(config.aiOpening && configuredFor(settings,'opening')){
-    void personalizeOpening(state,first);
-  }else toast(config.aiOpening?'未配置 AI，已使用本地开场。':'仙途已启，愿道心澄明。','info');
-}
-
-async function personalizeOpening(state,first){
-  const request=uid('opening');
-  const stamp=state.updatedAt;
-  const valid=()=>getState()===state && !busy && state.updatedAt===stamp && state.turn===0 && state.history.at(-1)===first;
-  toast('正在推演序章。现在行动会保留本地开场。','info');
-  let timer;
-  try{
-    const response=await Promise.race([
-      getApi().llm.chat(request,openingMessages(state),{route:'opening',temperature:0.8,maxTokens:1200}),
-      new Promise(resolve=>{timer=setTimeout(()=>{
-        resolve(null);
-        Promise.resolve(getApi().llm.abort(request)).catch(()=>{});
-      },25000);})
-    ]);
-    if(!valid()) return;
-    const draft=response?.ok && parseOpening(response.text);
-    if(!draft||factionConflict(state,draft.text)) return toast('序章推演未完成，已保留本地开场。','warn');
-    const starter=state.quests.find(q=>q.id===state.opening.firstQuestId);
-    const choices=starter?.arc?[...new Set([first.choices[0],...draft.choices])].slice(0,3):draft.choices;
-    Object.assign(first,{content:[state.lineage?.echo,draft.text].filter(Boolean).join('\n\n'),choices});
-    if(starter && !starter.arc && starter.status==='active'){
-      if(draft.title) starter.title=draft.title;
-      if(draft.hook) starter.desc=draft.hook+' '+starter.desc;
-    }
-    registerFactions(state,draft.text);
-    state.opening.source='ai';
-    touch(state);
-    renderAll();
-    renderNarrativeFromState();
-    await saveNow(state).catch(error=>toast('存档失败：'+error.message,'error'));
-  }catch{
-    if(valid()) toast('序章推演失败，已保留本地开场。','warn');
-  }finally{clearTimeout(timer);}
+  toast('仙途已启，愿道心澄明。','info');
 }
 
 function renderNarrativeFromState() {
@@ -2915,6 +2878,35 @@ async function requestWorldNews(state) {
 }
 
 import {invokeGift} from './game/mythic-actions.js';
+import {dispatchOrder} from './game/system-orders.js';
+
+async function requestOrder(messages){
+  const id=uid('systemQuest');
+  let timer;
+  try{
+    const result=await Promise.race([
+      getApi().llm.chat(id,messages,{route:'systemQuest',temperature:0.65,maxTokens:450}),
+      new Promise(resolve=>{timer=setTimeout(()=>{
+        resolve(null);
+        Promise.resolve(getApi().llm.abort(id)).catch(()=>{});
+      },45000);})
+    ]);
+    return result?.ok?result.text:'';
+  }finally{clearTimeout(timer);}
+}
+
+async function issueOrder(state,useAI){
+  if(useAI&&!configuredFor(settings,'systemQuest')) return toast('请配置系统任务模型，或选择本地任务。','warn');
+  const task=dispatchOrder(state,useAI?requestOrder:null,()=>state===getState()&&!busy&&!rewinding);
+  if(useAI) renderAll();
+  const error=await task;
+  if(state!==getState()) return;
+  renderAll();
+  if(error) return toast(error,'warn');
+  toast('新任务已派发，请在命格页查看。');
+  saveNow(state).catch(e=>toast('存档失败：'+e.message,'error'));
+}
+
 import {openEnsemble} from './ui/ensemble.js';
 import {initEnsemble} from './game/ensemble.js';
 
@@ -3036,6 +3028,7 @@ function renderAll() {
         if(!trip.ok) toast(trip.message,'warn');
         return;
       }
+      if(id==='quest_system' && (a==='dispatch'||a==='local')) return issueOrder(state,a==='dispatch');
       const result=invokeGift(state,id,a,b);
       if(!result.ok) return toast(result.message,'warn');
       renderAll();

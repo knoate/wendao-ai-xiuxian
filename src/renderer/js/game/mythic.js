@@ -20,7 +20,7 @@ export const MYTHIC_TRAITS=[
   trait('creation_blood','创世血脉','以自身一成气血造化低阶物品，不可耗尽最后一点气血。',ten('mp'),{charm:10}),
   trait('end_body','终焉魔体','攻击附带终结，对生灵造成双倍伤害。',ten('atk','mAtk'),{charm:-10}),
   trait('sword_domain','无限剑制','神海藏剑。可在命格页反复复制已见过的剑类法宝。',ten('sense','mp','atk')),
-  trait('quest_system','系统','识海中自有任务。按命格页指引完成目标，领取灵石、丹药与修为奖励。',{},{luck:10}),
+  trait('quest_system','系统','在命格页领令，根据近期经历派发任务，完成后领取灵石、修为与物资。',{},{luck:10}),
   trait('world_trade','万界之商','随时打开万界商铺，使用自身灵石交易。商货随近期剧情与行踪更替。',{},{charm:10}),
   trait('shadow_lord','暗影君王','斩敌后自动抽取暗影，无数量上限。影军每轮助战，可在命格页号令出战或蛰伏。',ten('mp','sense')),
   trait('pangu_heir','盘古遗泽','肉身潜力无穷。每场实战得胜，永久增长 5 气血、1 物攻和 1 物防。',ten('atk','def')),
@@ -46,6 +46,7 @@ export function mythicContext(s){
   const m=s.player.miracles||{};
   return '所持神迹（仅持有者有此特例，按实际触发描写，不替系统发奖、扣费或再次加成）：'+
     gifts.map(t=>t.name+'·'+(t.id==='rewrite_fate'&&m.rewritten?'已经用尽。':t.desc)).join('')+
+    (hasGift(s,'quest_system')&&m.order?'系统当前任务「'+m.order.title+'」：'+m.order.target+'。由命格页核验和发奖。':'')+
     (m.shadows?'影军现有'+m.shadows+'名。':'');
 }
 
