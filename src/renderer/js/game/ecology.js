@@ -25,7 +25,7 @@ function spawn(p,day){
   return {id:mark(p,i),number:i,realm,stage:Math.min(maxStageOf(realm),power%13),health:1,rest:day};
 }
 function nest(s,n,day){
-  const seed=hash([s.birthWorld?.seed||s.id,zone(s),n.id].join('|'));
+  const seed=hash([s.player?.rngSeed||s.id,zone(s),n.id].join('|'));
   const [,terrain,pool,lair]=habitats.find(([re])=>re.test(n.name));
   const qi=clamp(1+Number(n.danger||0)+(n.type==='secret'?2:0)+(/灵脉|灵气浓郁|灵矿/.test(n.name+n.desc)?1:0),1,9);
   const p={id:zone(s)+'/'+n.id,home:n.id,at:n.id,origin:n.name.slice(0,6),terrain,lair,qi,species:pool[seed%pool.length],

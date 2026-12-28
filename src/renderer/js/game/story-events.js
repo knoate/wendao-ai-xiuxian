@@ -59,11 +59,3 @@ export function observeDepartures(s){
   }
 }
 
-export function familyLetter(s,won,winner,stance){
-  const b=s.biography;
-  const news=won?'托了这场胜仗的福，家里分到一只封着印的匣子。等你回'+b.home+'，再一同开封。':
-    '败讯才到，便有人趁乱来抢。若你能回来一趟，进'+b.home+'时千万当心。';
-  const scene='一封家书辗转送到你手中。信尾盖着'+b.clan+'的旧印，字迹比往日潦草。\n“'+news+'”';
-  storyEvent(s,'family:first',winner+'胜出。'+stance+'故乡有变，回乡之事尚待你决定。',{priority:4,scene});
-}
-

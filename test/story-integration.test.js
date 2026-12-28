@@ -7,9 +7,17 @@ import {tracked,questDay} from '../src/renderer/js/game/quest-progress.js';
 import {buildMessages} from '../src/renderer/js/game/prompt.js';
 import {captureTurn,restoreTurn,clearTurnStack} from '../src/renderer/js/game/snapshots.js';
 const start=(extra={})=>{
-  const s=createGameState({name:'沈遥',gender:'女',rootId:'dual',startSceneId:'qixuanmen_gate',backgroundId:'rogue',creation:{},worldSettings:{patron:'local',omen:'herb'},...extra});
+  const s=createGameState({name:'沈遥',gender:'女',rootId:'dual',startSceneId:'qixuanmen_gate',backgroundId:'rogue',creation:{},...extra});
   s.history.push({role:'assistant',content:'风从山下吹来。'});
   return s;
+};
+/** 旧怨线索由身世种子推演，扫一个「同窗反目」的种子。 */
+const startWithRival=extra=>{
+  for(let seed=1;seed<=800;seed+=1){
+    const s=start({rngSeed:seed,...extra});
+    if(s.biography.past==='rival') return s;
+  }
+  throw new Error('未找到旧怨身世');
 };
 const reload=s=>ensureStateDefaults(JSON.parse(JSON.stringify(s)));
 function act(s,text){
@@ -20,9 +28,7 @@ function act(s,text){
 
 test('家书随正文存档，消息在模型成功前可重试，承接后不重复',()=>{
   let s=start();
-  s.tempest.current.strength=[10,100];
-  assert.ok(act(s,'我救护药农').ok);
-  advanceTime(s,20);
+  storyEvent(s,'family','家书送到，家中趁乱',{priority:4,scene:'一封家书辗转送到你手中，信上说家中趁乱，叫你早些回去。'});
   const lines=deliverScenes(s);
   assert.equal(lines.length,1);
   assert.match(lines[0],/家书.*趁乱/s);
@@ -30,7 +36,7 @@ test('家书随正文存档，消息在模型成功前可重试，承接后不�
   assert.deepEqual(deliverScenes(s),[]);
   assert.deepEqual(s.history[0].interludes,lines);
   const batch=storyBatch(s);
-  assert.match(eventContext(batch),/靠山.*失势/);
+  assert.match(eventContext(batch),/趁乱/);
   for(const narrativeOnly of [true,false]){
     const {messages}=buildMessages({state:s,userInput:'我看罢来信',loreEntries:[],narrativeOnly});
     assert.ok(messages.some(m=>m.content.includes('【已发生的变故】')));
@@ -88,14 +94,14 @@ test('闭关按洞府规则逐月推进，首轮风云和消耗只结算一次',
   assert.ok(result.ok);
   assert.equal(questDay(s),91);
   assert.equal(s.tempest.round,3);
-  assert.ok(s.birthWorld.result);
+  assert.ok(s.tempest.history.length>=1);
   assert.ok(s.cave.lastRaidDay>=90);
   assert.match(result.facts,/90 日，聚灵阵耗去 90 枚灵石/);
   assert.ok(s.player.exp||s.player.stage);
 });
 
 test('从正文揭榜、移动、交战、了结任务，不能由 AI 提前完成',()=>{
-  const s=start({lifeSettings:{past:'rival'}});
+  const s=startWithRival();
   assert.ok(act(s,'我接下「墨印沉冤」').ok);
   const q=tracked(s);
   applyStateDelta(s,{quests:[{id:q.id,title:q.title,status:'done'}]});
@@ -112,18 +118,6 @@ test('从正文揭榜、移动、交战、了结任务，不能由 AI 提前完�
   assert.equal(q.status,'done');
   assert.equal(planStoryAction(s,'公开原页，化解旧怨'),null);
   assert.match(deliverScenes(s).join(''),/化解旧怨/);
-});
-
-test('帮助家族只推进到真实战斗，途中遭遇优先，不能凭文字跳过战斗',()=>{
-  const s=start();
-  s.tempest.current.strength=[10,100];
-  advanceTime(s,20);
-  const r=act(s,'我决定返回青牛镇，帮助家族击退那些趁火打劫的修士。');
-  assert.ok(r.ok);
-  assert.equal(tracked(s).arc.key,'familyFate');
-  assert.ok(r.encounter);
-  assert.equal(tracked(s).status,'active');
-  assert.equal(s.birthWorld.ending,undefined);
 });
 
 test('正文交付按实际库存，结算一次，过期任务不再交付',()=>{
@@ -164,17 +158,4 @@ test('行动润色沿用人称与文风，角色在场，没有自由改写数�
   assert.match(messages[0].content,/古典仙侠/);
   assert.match(messages[0].content,/第三人称/);
   assert.match(messages[0].content,/不输出选项、标签或状态块/);
-});
-
-test('决战前帮助家族需确认靠山和花费，决战后指向返乡委托',()=>{
-  const s=start();
-  const before=s.player.stones;
-  const plan=planStoryAction(s,'我决定帮助家族');
-  assert.match(plan.confirm,/驰援/);
-  assert.equal(s.player.stones,before);
-  assert.ok(performStoryAction(s,plan).ok);
-  assert.equal(s.tempest.current.choice,'0');
-  assert.equal(s.player.stones,before-12);
-  advanceTime(s,20);
-  assert.equal(planStoryAction(s,'我决定帮助家族').kind,'family');
 });

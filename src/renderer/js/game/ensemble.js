@@ -127,7 +127,7 @@ export function initEnsemble(s,seed){
   const sites=s.map.nodes.filter(n=>n.discovered!==false && n.status!=='ruined');
   if(!sites.length) return;
   const places=[...new Set([sites.find(n=>n.id===s.map.currentId)?.name,...sites.map(n=>n.name)].filter(Boolean))];
-  const w=s.ensemble={seed:String(seed||s.birthWorld?.seed||s.id),elapsed:0,places,sects:[...(s.tempest?.current.sides||[])],
+  const w=s.ensemble={seed:String(seed||s.id),elapsed:0,places,sects:[...(s.tempest?.current.sides||[])],
     zone:s.map.zone||s.biography?.zone,strangers:[],chronicle:[],archive:[],event:null};
   const count=8+draw(w.seed+'|初入仙途',25);
   for(let i=0;i<count;i++) w.strangers.push(newcomer(s,i));

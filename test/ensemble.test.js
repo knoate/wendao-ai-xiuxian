@@ -8,11 +8,19 @@ import {planStoryAction,performStoryAction} from '../src/renderer/js/game/story-
 
 const start=(extra={})=>createGameState({name:'沈遥',rootId:'dual',gender:'女',backgroundId:'rogue',
   startSceneId:'qixuanmen_gate',creation:{},
-  worldSettings:{societySeed:'abc',era:'peace',omen:'lake',patron:'local',house:'steady'},...extra});
+  rngSeed:20261228,...extra});
 function reload(s){
   const copy=JSON.parse(JSON.stringify(s));
   ensureStateDefaults(copy);
   return copy;
+}
+/** 群像世界随开局种子推演，测试按键扫一个种子锁定场景。 */
+function seededWorld(predicate){
+  for(let seed=20261228;seed<20261500;seed+=1){
+    const s=start({rngSeed:seed});
+    if(predicate(s)) return s;
+  }
+  throw new Error('未找到符合条件的世界种子');
 }
 
 test('不同世界人数不固定，奇命可缺席或多人共存，入道人数也独立抽取',()=>{
@@ -65,7 +73,7 @@ test('闭关分段和读档不会重抽争鸣，陌生人之间也会结下交�
 });
 
 test('正文与开局看得到异人的行迹，未相熟时不泄露命格，旁人的突破不晋升玩家',()=>{
-  const s=start();
+  const s=seededWorld(x=>cast(x).some(n=>n.way.fate==='reborn'));
   const n=cast(s).find(n=>n.way.fate==='reborn');
   const [title,,clue]=fates.reborn;
   const input='打听'+n.name+'的近况';
@@ -151,10 +159,14 @@ test('寿尽的修士留名故人卷，岁首入道者不受坐化人数影响',
 });
 
 test('跨年后新人的命格和修行进度不随读档或分段闭关变化',()=>{
-  const s=start({worldSettings:{societySeed:'world13'}});
+  const s=seededWorld(x=>{
+    const y=reload(x);
+    advanceTime(y,365);
+    return cast(y).some(n=>n.way.fate==='modern') && cast(y).length>cast(x).length;
+  });
   let b=reload(s);
   const before=cast(s).length;
-  assert.equal(cast(b).filter(n=>n.way.fate==='modern').length,3);
+  assert.ok(cast(b).some(n=>n.way.fate==='modern'));
   advanceTime(s,365);
   advanceTime(b,359);
   b=reload(b);

@@ -1,6 +1,5 @@
 import {recordFactionContest} from './faction-book.js';
-import { familyLetter, storyEvent } from './story-events.js';
-import { familyOutcome } from './birth-world.js';
+import { storyEvent } from './story-events.js';
 import { count } from './marks.js';
 import { questDay } from './quest-progress.js';
 import { addItem, removeItem, countItem, upsertFaction } from './state.js';
@@ -41,22 +40,20 @@ function begin(s,world,start) {
     ...(s.factions||[]).filter(f=>f.type==='sect').map(f=>f.name),
     ...(s.map?.nodes||[]).filter(n=>n.type==='sect' && n.discovered!==false && n.status!=='ruined').map(n=>n.name),
     ...names].filter(Boolean).map(n=>n.trim().slice(0,24)))];
-  const birth=world.round===0?s.birthWorld:null;
-  const seed=birth?.seed||s.id;
+  const seed=s.id;
   const left=pool[world.round % pool.length];
   const rest=pool.filter(n=>n!==left);
   const right=rest[roll(seed+'|pair|'+start)%rest.length];
   const sides=[left,right];
-  if(birth) birth.sides=[...sides];
   for (const name of sides) {
-    if (!world.ranks.some(r=>r.name===name)) world.ranks.push({name,power:50+(birth?.power||0)*(name===left?8:-8)});
+    if (!world.ranks.some(r=>r.name===name)) world.ranks.push({name,power:50});
   }
   const strength=sides.map(name=>{
     const power=world.ranks.find(r=>r.name===name).power;
     const members=(s.npcs||[]).filter(n=>living(n) && n.faction===name).length;
     return 30+Math.round(power/4)+Math.min(members,4)*2+roll(seed+start+name)%11;
   });
-  return {start,age:0,sides,strength,kind:((s.birthWorld?.kind||0)+world.round)%tales.length,choice:'',scouted:false,supplied:false,claimed:false,winner:null};
+  return {start,age:0,sides,strength,kind:world.round%tales.length,choice:'',scouted:false,supplied:false,claimed:false,winner:null};
 }
 
 export function ensureTempest(s) {
@@ -77,7 +74,7 @@ export function ensureTempest(s) {
   return world;
 }
 
-const roundSeed=s=>(s.tempest.round===0 && s.birthWorld?.seed)||s.id;
+const roundSeed=s=>s.id;
 function swing(s,r,i) {
   return roll([roundSeed(s),r.start,r.kind,i,'援军'].join('|'))%21-10;
 }
@@ -173,14 +170,7 @@ function settle(s,w,r,day) {
     if (won) s.player.stones+=30;
     reward='驰援'+side+'，该宗声望'+signed(result?.delta || 0)+(won?'，灵石+30。':'。');
   }
-  if(w.round===0 && s.birthWorld && !s.birthWorld.result){
-    const result=familyOutcome(s,r);
-    upsertFaction(s,{name:s.biography.clan,type:'clan',reputation:result.change});
-    Object.assign(s.birthWorld,{result:result.text,prevailed:result.prevailed});
-    familyLetter(s,result.prevailed,r.sides[win],result.text);
-    reward+=result.text+'出生地九州榜已开启「家门余波」。';
-  }
-  if(w.round || !s.birthWorld) storyEvent(s,'tempest:'+w.round,tale.title+' · '+outcome+reward,{priority:r.choice?2:0});
+  storyEvent(s,'tempest:'+w.round,tale.title+' · '+outcome+reward,{priority:r.choice?2:0});
   const summary=outcome+(r.supplied?'已增援'+tale.benefit+'。':'')+reward;
   w.history.unshift({day,title:tale.title,summary,change:changes.join(' · ')});
   w.history.length=Math.min(24,w.history.length);

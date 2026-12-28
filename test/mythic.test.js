@@ -15,7 +15,9 @@ import {studyBlock} from '../src/renderer/js/game/story-study.js';
 import {isAtMarket,marketStock,buyItem,sellItem} from '../src/renderer/js/game/economy.js';
 import {hiddenTruth,publicPath} from '../src/renderer/js/game/ensemble.js';
 const start=(...traitIds)=>createGameState({name:'方越',gender:'男',rootId:'dual',backgroundId:'rogue',
-  startSceneId:'qixuanmen_gate',traitIds,creation:{mode:'free'},worldSettings:{societySeed:'world13'}});
+  startSceneId:'qixuanmen_gate',traitIds,creation:{mode:'free'},rngSeed:20261228});
+const world=(seed,...traitIds)=>createGameState({name:'方越',gender:'男',rootId:'dual',backgroundId:'rogue',
+  startSceneId:'qixuanmen_gate',traitIds,creation:{mode:'free'},rngSeed:seed});
 const load=s=>ensureStateDefaults(JSON.parse(JSON.stringify(s)));
 const foe=(skills=[])=>({...makeEnemy(0,0,7),skills,hp:2000,maxHp:2000,exp:0,stones:5});
 
@@ -93,7 +95,12 @@ test('与道合真按日增长，虚空行者跨越阻隔，三千大道仍需�
 });
 
 test('唯一神性招致敌视，观测者能够辨认奇命',()=>{
-  const s=start('sealed_god','seer');
+  let s=null;
+  for(let seed=20261228;seed<20261500&&!s;seed+=1){
+    const t=world(seed,'sealed_god','seer');
+    if(t.ensemble.strangers.some(n=>n.way.fate==='modern')) s=t;
+  }
+  assert.ok(s,'未找到带现世穿越者的世界种子');
   assert.equal(countItem(s,'sealed_seal'),1);
   upsertNpc(s,{name:'渡真',identity:'佛门僧人'});
   assert.ok(s.npcs.find(n=>n.name==='渡真').affinity<0);

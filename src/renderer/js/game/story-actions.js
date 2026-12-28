@@ -21,7 +21,6 @@ const action=(kind,run,confirm='')=>({kind,run,confirm});
 const blocked=message=>action('blocked',()=>fail(message));
 const unquote=s=>s.replace(/^[「《“]|[」》”]$/g,'');
 const label=q=>q.title.replace(/\s/g,'');
-const familyKey='familyFate';
 
 function number(text){
   if(/^\d+$/.test(text)) return Number(text);
@@ -49,43 +48,6 @@ function retreat(s,days){
     if(s.flags.dead || s.flags.ascended) break;
   }
   return {ok:true,message:'在'+s.cave.name+'闭关 '+elapsed+' 日，聚灵阵耗去 '+elapsed+' 枚灵石。'+notes.join(' ')};
-}
-
-function familyJourney(state,mode,defend){
-  const b=state.biography;
-  if(!b) return null;
-  if(!state.birthWorld?.result){
-    if(defend) return null;
-    const patron=state.birthWorld?.side;
-    const view=forecast(state);
-    const aid=view?.actions.find(a=>a.id===String(patron));
-    if(aid) return action('world',s=>intervene(s,s.tempest.round,aid.id),
-      '家门仰仗'+view.r.sides[patron]+'。要花费 '+aid.cost+' 枚灵石驰援该宗门吗？本轮不能改选。');
-    const debt=sagaOffers(state).find(a=>a.key==='oldDebt');
-    if(debt) return action('accept',s=>acceptSaga(s,debt),'接下「'+debt.title+'」，追查家门旧事？');
-    return blocked('眼下暂无新的家门委托，可在任务簿查看已有线索。');
-  }
-  const current=state.quests.find(q=>pending(q)&&q.arc?.key===familyKey);
-  const offer=sagaOffers(state).find(a=>a.key===familyKey);
-  if(!current && !offer) return blocked(state.birthWorld.ending?'家门余波已了结。':'请先回到'+b.zone+'，再接取家门余波。');
-  if(defend && state.birthWorld.prevailed) return blocked('家中并无劫修，等你回去开匣。');
-  const here=currentMapNode(state.map).name===b.home;
-  const dest=storyDestination(state,b.home);
-  if(!here){
-    const plan=dest && planTrip(state,dest,mode);
-    if(!plan?.ok) return blocked(plan?.message||'尚未找到回乡的路。');
-  }
-  return action('family',s=>{
-    const accepted=current?{ok:true,quest:current}:acceptSaga(s,offer);
-    if(!accepted.ok) return accepted;
-    const journey=here?{ok:true,message:'你已在'+b.home+'。'}:travelTo(s,dest,mode);
-    if(!journey.ok) return journey;
-    const prefix=(current?'':'你接下了「家门余波」。')+journey.message;
-    if(journey.event?.encounter || s.flags.dead) return {...journey,message:prefix};
-    if(!defend) return {...journey,message:prefix+(s.birthWorld.prevailed?'旧宅里还有一只宝匣待开。':'趁乱劫掠的修士还在此地。')};
-    const battle=questAction(s,accepted.quest.id,'fight');
-    return {...journey,message:prefix+(battle.message||''),encounter:battle.encounter};
-  });
 }
 
 function combat(s,target){
@@ -154,8 +116,6 @@ export function planStoryAction(s,raw){
   }
   const stance=forecast(s)?.actions.find(a=>['0','1','aid','claim','scout','supply'].includes(a.id)&&a.label.replace(/\s/g,'')===text);
   if(stance) return action('world',state=>intervene(state,state.tempest.round,stance.id),stance.label+'。'+stance.hint+(stance.cost?'，消耗 '+stance.cost+' 枚灵石。':''));
-  const family=text.match(/^(?:(?:返回|回到|赶回)([^，,]+)[，,])?(?:帮助|支援|援助)家族(击退(?:那些)?(?:趁火打劫的修士|趁乱劫修|劫修))?$/);
-  if(family && (!family[1]||family[1]===s.biography?.home && s.birthWorld?.result)) return familyJourney(s,'foot',!!family[2]);
   m=text.match(/^(?:接下|接取|揭下|领取)(?:这份|这个|这项)?(?:委托|任务|悬赏)?(.{0,45})$/);
   if(m){
     const name=unquote(m[1]);
@@ -218,8 +178,6 @@ export function performStoryAction(s,plan){
 export function ruleChoices(s){
   const q=tracked(s);
   const choices=[];
-  if(s.birthWorld?.result && !s.birthWorld.ending && !s.quests.some(t=>t.arc?.key===familyKey && pending(t)) &&
-      sagaOffers(s).some(o=>o.key===familyKey)) choices.push('接下「家门余波」');
   if(q){
     const dest=questDestination(s,q);
     if(dest && dest!==currentMapNode(s.map).name && storyDestination(s,dest)) choices.push('前往'+dest);

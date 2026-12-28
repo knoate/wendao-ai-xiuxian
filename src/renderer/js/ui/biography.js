@@ -1,6 +1,5 @@
-import {worldOriginText} from '../game/birth-world.js';
 import {el} from '../util/dom.js';
-import {lifeSettings} from '../game/biography.js';
+import {vowDetail} from '../game/biography.js';
 
 export function lifeRecord(state,preview=false){
   const b=state.biography;
@@ -12,8 +11,7 @@ export function lifeRecord(state,preview=false){
       el('span',{},[n.identity,n.age && n.age+'岁',n.realm,n.location,'好感 '+(n.affinity??0)].filter(Boolean).join(' · ')));
   });
   return el('section',{class:'bio-record'},
-    el('b',{},b.clan+' · '+b.temper+' · '+lifeSettings.vow[1][b.vow]),
-    !preview && state.birthWorld?el('p',{},worldOriginText(state)):null,
+    el('b',{},b.clan+' · '+b.temper+' · '+vowDetail(b.vow)),
     el('p',{},'立志时 · '+b.effect),
     el('details',{open:preview},el('summary',{},'前尘年谱 · 修行 '+b.elapsed+' 年'),
       ...b.timeline.map(e=>el('div',{class:'bio-year'},el('b',{},e.age+'岁'),el('span',{},e.text)))),

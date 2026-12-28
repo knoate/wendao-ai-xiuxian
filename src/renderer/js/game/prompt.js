@@ -8,7 +8,6 @@ import {legendaryContext} from './legend.js';
 import {mythicContext,stoneText} from './mythic.js';
 import {ensembleContext,societyRules} from './ensemble.js';
 import {storyBatch,eventContext} from './story-events.js';
-import { worldOriginText } from './birth-world.js';
 import { worldNewsPrompt } from './world-news.js';
 import { episodePrompt } from './npc-episode.js';
 import { guildContext } from './guild.js';
@@ -439,7 +438,6 @@ export function buildSnapshot(state,focus='') {
     `道号：${state.name}`,
     `灵根：${rootTitle(player)}　开局：${openingText}`,
     biographyText(state),
-    worldOriginText(state),
     legendaryContext(state),
     mythicContext(state),
     ensembleContext(state,focus),

@@ -108,12 +108,6 @@ export function sagaOffers(s){
   const known=m.nodes.filter(n=>n.discovered!==false && n.status!=='ruined');
   const other=known.find(n=>n!==here && roadRoute(m,n,{travel:1})) || here;
   const b=s.biography;
-  const world=s.birthWorld;
-  if(world?.result && !world.ending && zone===b.zone){
-    const steps=world.prevailed?[step('dig',b.home,'在'+b.home+'开封家门分得的宝匣')]:
-      [step('battle',b.home,'在'+b.home+'击退趁乱劫掠的修士')];
-    list.push(mission('familyFate','家门余波',world.result+steps[0].text+'，决定如何处置这笔资财。',steps,{enemy:'趁乱劫修'}));
-  }
   if(b && zone===b.zone && !stories.oldDebt && !s.quests.some(q=>q.arc?.key==='oldDebt' && pending(q))){
     list.push(mission('oldDebt',b.quest,b.story+' 线索与'+b.contact+'有关。先回'+b.home+'，再返'+b.site+'迎战。',
       [step('travel',b.home,'走访'+b.home+'的旧宅'),step('battle',b.site,'返回'+b.site+'，击退'+b.enemy)],
@@ -192,7 +186,6 @@ export function sagaChoices(s,q){
     if(goal.type==='dig') return [['dig','循图开匣']];
     return [];
   }
-  if(a.key==='familyFate') return [['restore','资助家门 · 家门声望 +12'],['keep','留作盘缠 · 灵石 +60，家门声望 −5']];
   if(a.key==='oldDebt'){
     const branches={rescue:['归还竹哨，守住旧约','售出竹哨，独吞酬金'],rival:['公开原页，化解旧怨','扣下原页，以怨报怨'],seal:['印记证实你是守谱一脉后人，交还族谱，认祖归宗','印记证实你是守谱一脉后人，带走族谱，隐姓埋名']};
     const [light,dark]=branches[a.past];
@@ -225,13 +218,7 @@ export function closeSaga(s,q,choice){
     return;
   }
   const dark=choice==='dark';
-  if(a.key==='familyFate'){
-    const restore=choice==='restore';
-    if(!restore) s.player.stones+=60;
-    upsertFaction(s,{name:s.biography.clan,type:'clan',reputation:restore?12:-5});
-    q.feedback=s.birthWorld.ending=restore?'资财送回家门，家门声望 +12。':'留下盘缠，灵石 +60，家门声望 −5。';
-    s.player.karma.push(q.title+' · '+q.feedback);
-  } else if(['dark','light'].includes(choice)){
+  if(['dark','light'].includes(choice)){
     const sign=dark?-1:1;
     history.path=(history.path||0)+sign;
     if(dark) s.player.stones+=60;

@@ -2,7 +2,6 @@ import {factionContext} from './faction-book.js';
 import {legendaryContext} from './legend.js';
 import {stoneText,mythicContext} from './mythic.js';
 import {ensembleContext,societyRules} from './ensemble.js';
-import { worldOriginText, worldFields } from './birth-world.js';
 import {biographyText} from './biography.js';
 import {rootTitle,realmTitle,getItemDef,traitTierOf} from './stats.js';
 import {currentMapNode} from './map.js';
@@ -105,7 +104,7 @@ export function openingFacts(s){
   const node=currentMapNode(s.map);
   const {q,lead,scene}=prologueScene(s);
   return {序章:prologues[o.prologue]||prologues.origin,引子:scene,首要行动:lead||q?.objectives[0]?.text,任务名:q?.title,期限:q?.arc?.days,道号:s.name,性别:p.gender,年龄:p.age,境界:realmTitle(p),灵根:rootTitle(p),出身:o.backgroundName,
-    命格:o.traitName,天赋:s.talent?.name,前半生:s.lifeSummary,家世年谱:biographyText(s),初局:worldOriginText(s),传承:o.legacyBoonName,
+    命格:o.traitName,天赋:s.talent?.name,前半生:s.lifeSummary,家世年谱:biographyText(s),传承:o.legacyBoonName,
     所在:s.location,地貌:node.desc,当地见闻:bulletin(s).slice(0,2).map(r=>r.node.name+'·'+r.event.title),
     相识:s.npcs.slice(0,6).map(n=>[n.name,n.relationship,n.location]),功法:p.skills,
     行囊:s.inventory.map(i=>getItemDef(s,i.id)?.name+'×'+i.qty),灵石:stoneText(p),起始任务:q?.desc};
@@ -120,7 +119,6 @@ export function localOpening(s){
   const identity=f.道号+'，年'+f.年龄+'，'+f.出身+'，身具'+f.灵根+'。'+(s.player.mortal?'如今尚未引气入体。':'一身修为已至'+f.境界+'。');
   const branch=prologueScene(s);
   const text=['【'+f.所在+'】',branch.scene,identity+(branch.scene?'':s.player.realm>0?'重返人间，旧日的山川已经换了模样。':hook),f.地貌,memories.join(''),
-    s.birthWorld?'故乡传来消息，'+s.birthWorld.sides.join('与')+'正为「'+worldFields.omen[1][s.birthWorld.omen]+'」相争。'+b.clan+'素来仰仗'+s.birthWorld.sides[s.birthWorld.side]+'，这一局的胜负，怕也要牵动家中生计。':'',
     s.ensemble?.chronicle[0]?.text,
     f.相识.length?'念及故人'+f.相识.slice(0,2).map(n=>n[0]).join('、')+'，你将眼下的处境又盘算了一遍。':'',!branch.scene && f.当地见闻.length?'耳边传来一则消息：'+f.当地见闻[0]+'。':'',
     '眼下的线索指向一件事：'+f.首要行动+'。'].filter(Boolean).join('\n\n');

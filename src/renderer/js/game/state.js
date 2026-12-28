@@ -11,7 +11,6 @@ import { storyEvent, observeDepartures } from './story-events.js';
 import { readWorldNews } from './world-news.js';
 import { episodeCandidate, writeEpisode } from './npc-episode.js';
 import { guildDay, reduceWorks } from './guild.js';
-import { birthWorld, worldOriginText } from './birth-world.js';
 import { ensureTempest, advanceTempest } from './tempest.js';
 import { restoreThreads, turnWheel } from './causality.js';
 import { advanceLives, normalizeDestiny } from './npc-destiny.js';
@@ -143,8 +142,9 @@ export function createGameState({
   startCombat,
   startSceneId,
   startScene: providedScene,
+  rngSeed,
   creation,
-  lifePath, lifeSettings, prologue, worldSettings
+  lifePath, prologue
 }) {
   const root = ROOTS.find((item) => item.id === rootId) || ROOTS[2];
   const bg = backgroundOf(backgroundId);
@@ -205,7 +205,7 @@ export function createGameState({
     karma: [],
     heartDemon: 0,
     gender: gender || '男',
-    rngSeed: Date.now() >>> 0,
+    rngSeed: Number.isFinite(rngSeed) ? rngSeed >>> 0 : Date.now() >>> 0,
     sect:
       bg.id === 'sect'
         ? { name: '七玄门', contribution: 0, rank: '记名弟子', note: '以记名弟子身份入山' }
@@ -387,13 +387,10 @@ export function createGameState({
   player.skills=player.skills.filter(name=>!studyBan(player,name,SKILLS[name]));
   player.hp=maxHp(player,state);
   player.spirit=maxSpirit(player,state);
-  if(creation || path || lifeSettings){
-    const bio=state.biography=buildBiography(state,path,lifeSettings);
-    if(worldSettings){
-      state.birthWorld=birthWorld(state,worldSettings);
-    }
+  if(creation || path){
+    const bio=state.biography=buildBiography(state,path);
     for(const bond of bio.bonds) upsertNpc(state,bond);
-    upsertFaction(state,{name:bio.clan,type:'clan',reputation:state.birthWorld?.initial??10,note:'少时家门 · '+bio.home});
+    upsertFaction(state,{name:bio.clan,type:'clan',reputation:10,note:'少时家门 · '+bio.home});
     addTimeline(state,{kind:'event',title:'少年立志 · '+bio.temper,text:bio.story});
   }
   for (const item of state.inventory) recordCodexItem(state, item.id, 0);
@@ -431,14 +428,6 @@ export function createGameState({
   }
   if(creation) setupOpening(state,creationRules(creation),traits);
   ensureStateDefaults(state);
-  if(state.birthWorld){
-    const {power,order,sides}=state.birthWorld;
-    const m=state.map;
-    m.order=order;
-    m.sectPower=Object.fromEntries([[sides[0],power],[sides[1],-power]]);
-    if(m.front?.sect && m.front.issuer===sides[0]) m.front.opponent=sides[1];
-    addTimeline(state,{kind:'world',title:'初入世局',text:worldOriginText(state)});
-  }
   if(creation){
     const offer=prologue && prologue!=='origin' && prologueOffer(sagaOffers(state),prologue);
     const branch=offer && acceptSaga(state,offer).quest;
@@ -1030,7 +1019,7 @@ export function ensureStateDefaults(state) {
   syncQuests(state);
   ensureTempest(state);
   ensureEcology(state);
-  if(state.opening.rules || state.birthWorld) initEnsemble(state,state.birthWorld?.societySeed);
+  if(state.opening.rules) initEnsemble(state,state.player?.rngSeed);
   restoreFactions(state);
   return state;
 }
@@ -1468,9 +1457,7 @@ function updateQuest(state,raw,internal) {
     const ending=({done:'已完成',failed:'未能完成',abandoned:'已放弃'})[quest.status];
     const fact='「'+quest.title+'」'+ending+'。'+(quest.feedback||quest.note||'');
     let scene='';
-    if(quest.status==='done' && quest.arc?.key==='familyFate'){
-      scene=quest.arc.choice==='restore'?'你把这笔资财留给了'+state.biography.clan+'。账簿翻过一页，家中总算有了周转的余地。':'你收好盘缠。走出旧宅时，身后的门轻轻合上了。';
-    }else if(quest.status==='done' && quest.arc?.key==='oldDebt'){
+    if(quest.status==='done' && quest.arc?.key==='oldDebt'){
       scene=state.chronicles.oldDebt.ending+'。一桩牵挂多年的旧事，至此有了答案。';
     }
     storyEvent(state,'quest:'+quest.id,fact,{priority:scene?3:2,scene});
@@ -1723,7 +1710,7 @@ export function syncRealmFromNarration(state, text) {
   const player = state?.player;
   if (!player || typeof text !== 'string' || !text) return [];
   // 群像世界里旁白中的进境也可能属于他人。角色必须通过实际修炼、突破结算。
-  if(state.ensemble || state.opening?.rules || state.birthWorld) return [];
+  if(state.ensemble || state.opening?.rules) return [];
   let best = null;
   REALM_MENTION.lastIndex = 0;
   let matched = REALM_MENTION.exec(text);

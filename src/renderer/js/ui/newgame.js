@@ -1,12 +1,8 @@
 import {ELEMENT_CHOICES,legendConflict} from '../game/legend.js';
 import {stoneText} from '../game/mythic.js';
-import { lifeSettings } from '../game/biography.js';
-import { worldFields, worldOriginText } from '../game/birth-world.js';
-import { forecast } from '../game/tempest.js';
 import { lifeRecord } from './biography.js';
 import { createGameState } from '../game/state.js';
-import { sagaOffers } from '../game/quest-sagas.js';
-import { prologues, prologueOffer, modes, creationRules, traitCost, openingFacts, localOpening } from '../game/opening.js';
+import { modes, creationRules, traitCost, openingFacts, localOpening } from '../game/opening.js';
 import { startSceneFromWorldStart } from '../game/worldstart.js';
 import { currentCombatOf, baselineCombat } from '../game/stats.js';
 import { el, clear } from '../util/dom.js';
@@ -1040,15 +1036,11 @@ export function openNewGame({
   const locks=new Set(preset?.locks||[]);
   let step=preset?.step||0;
   const rules=creationRules(preset?.creation);
-  let prologue=Object.hasOwn(prologues,preset?.prologue)?preset.prologue:'origin';
-  const worldSettings={societySeed:Date.now(),...preset?.worldSettings};
-  const upbringing={...preset?.lifeSettings};
   let aiOpening=preset?.aiOpening??true;
   const eligibleBoon=LEGACY_BOONS.find(b=>b.id===legacyBoonId);
   if(!eligibleBoon || eligibleBoon.cost>legacyPoints) legacyBoonId='';
   const randomAll=()=>{
     const next=snapshot();
-    next.worldSettings.societySeed=Date.now();
     if(!locks.has('identity')){
       next.gender=Math.random()<.5?'男':'女';
       next.name=randomName(next.gender);
@@ -1077,7 +1069,7 @@ export function openNewGame({
   };
 
   const snapshot = () => ({
-    immuneElement,prologue,worldSettings:{...worldSettings},lifeSettings:{...upbringing},step,creation:{...rules},aiOpening,locks:[...locks],
+    immuneElement,step,creation:{...rules},aiOpening,locks:[...locks],
     name: nameInput.value.trim(),
     gender: genderSelect.value,
     rootId,
@@ -1263,10 +1255,6 @@ export function openNewGame({
     .map(([key,label])=>radio(label,locks.has(key),yes=>yes?locks.add(key):locks.delete(key))));
   const randomTools=el('details',{class:'origin-tools'},el('summary',{},'随机锁定 · 勾选保留项'),locksRow,
     hint('随机开局保留境界、难度和传承。变更身世后需重新推演前半生。'));
-  const build=(label,backgroundId,rootId,rootElements,trait)=>button(label,()=>reopenWith({
-    ...snapshot(),backgroundId,rootId,rootElements,rootMode:'manual',traitIds:[trait],
-    lifePath:null,worldStart:null,startSceneCustomName:'',startSceneId:startSceneIdsFor(backgroundId)[0],step:1
-  }));
   const storageKey='wendao.creation.v1';
   const slots=el('select',{class:'input',id:'origin-slot'});
   function refreshSlots(){
@@ -1297,41 +1285,10 @@ export function openNewGame({
     }catch{toast('模板读取失败','warn');}
   }));
   panels[0].prepend(row(title('开局规则'),modeSelect),custom,modeHint);
-  const lifeHint=hint('');
-  const familyBox=el('div',{class:'bio-fields'});
-  for(const [id,[label,choices]] of Object.entries(lifeSettings)){
-    const select=el('select',{class:'input',id:'life-'+id},...Object.entries(choices).map(([key,text])=>el('option',{value:key},text)));
-    if(Object.hasOwn(choices,upbringing[id])) select.value=upbringing[id];
-    select.onchange=()=>{upbringing[id]=select.value;};
-    familyBox.append(el('label',{class:'field'},label,select));
-  }
-  panels[0].append(title('家门与旧事'),familyBox,lifeHint,
-    hint('默认随出身与五轮人生推演，也可自行指定。修行年限随第三步境界变化，影响实际年龄与故人存亡。'));
-  panels[0].append(title('推荐流派'),row(build('金系剑修','sect','dual',['metal','fire'],'swordheart'),
-    build('木系丹修','herbalist','dual',['wood','fire'],'herb'),build('山野体修','hunter','dual',['earth','metal'],'iron_body')),
-    hint('套用流派会替换灵根、出身、地点和命格，清除旧履历。'),title('本机模板'),templates);
+  panels[0].append(title('本机模板'),templates);
   const summary=el('div',{class:'origin-summary'});
   const sheet=el('div',{class:'origin-sheet'});
-  const routes=el('div',{class:'opening-routes',role:'group','aria-label':'选择序章'});
-  const routeHint=hint('');
-  const leadHint=el('div',{class:'opening-lead'});
-  routeHint.setAttribute('aria-live','polite');
-  for(const [key,name] of Object.entries(prologues)){
-    const card=button('',()=>{prologue=key;});
-    card.dataset.prologue=key;
-    card.append(el('strong',{},name),el('small'));
-    routes.append(card);
-  }
-  const worldBox=el('div',{class:'bio-fields'});
-  for(const [id,[label,choices]] of Object.entries(worldFields)){
-    const select=el('select',{class:'input',id:'world-'+id},...Object.entries(choices).map(([key,text])=>el('option',{value:key},text)));
-    if(Object.hasOwn(choices,worldSettings[id])) select.value=worldSettings[id];
-    select.onchange=()=>{worldSettings[id]=select.value;};
-    worldBox.append(el('label',{class:'field'},label,select));
-  }
-  const worldView=el('div',{class:'opening-lead','aria-live':'polite'});
-  const reroll=button('重推未指定项',()=>{worldSettings.roll=(Number(worldSettings.roll)||0)+1;});
-  panels[4].append(title('此生命卷'),routes,leadHint,routeHint,title('降世风云'),worldBox,reroll,worldView,sheet,radio('优先使用 AI 撰写序章（需已配置密钥，调用一次模型）',aiOpening,x=>aiOpening=x),
+  panels[4].append(sheet,radio('优先使用 AI 撰写序章（需已配置密钥，调用一次模型）',aiOpening,x=>aiOpening=x),
     hint('无密钥、请求失败或先行动时保留本地序章。若有未分配的属性点，开局后不再保留。'));
   panels[4].append(radio('成就只记录，不领奖励',daoQuiet,x=>daoQuiet=x),
     hint('开启后，新成就和里程碑不发奖励，日后不补发。可在世界 · 道途更改。'));
@@ -1356,8 +1313,6 @@ export function openNewGame({
     const state=createGameState({...config,creation:over?{...rules,mode:'custom',budget:0}:rules,
       startScene:worldStart?startSceneFromWorldStart(worldStart):null});
     const f=openingFacts(state),p=state.player;
-    const bio=state.biography;
-    lifeHint.textContent=bio.clan+' · '+bio.quest+' · '+bio.temper+'，'+bio.effect+'。';
     const combat=currentCombatOf(p,state);
     modeHint.textContent='命格 '+budget+' · 初始灵石 '+rules.stones+'% · 修炼收益 '+rules.exp+'%';
     const error=over?'命格超过预算，请在第四步移除命格或调整难度。':legendConflict(traitIds);
@@ -1370,30 +1325,7 @@ export function openNewGame({
     if(error) summary.append(el('div',{class:'origin-warning'},error));
     next.disabled=step===4 && !!error;
     if(step===4){
-      const view=forecast(state);
-      const order=state.birthWorld.order;
-      reroll.disabled=Object.keys(worldFields).every(key=>worldSettings[key] && worldSettings[key]!=='auto');
-      worldView.replaceChildren(el('strong',{},view.tale.title+' · '+view.r.sides.map((name,i)=>name+' '+view.scores[i]).join(' 对 ')),
-        el('div',{},worldOriginText(state)),el('div',{},view.news),
-        hint((order>0?'赶路危险降低一级。':order<0?'赶路危险提高一级。':'赶路危险不变。')+'开局后可在「天地风云」驰援、救助或静观。'));
-      const offers=sagaOffers(state);
       const intro=localOpening(state);
-      const starter=state.quests.find(q=>q.id===state.opening.firstQuestId);
-      const fallback=prologue!==state.opening.prologue;
-      prologue=state.opening.prologue;
-      for(const card of routes.children){
-        const key=card.dataset.prologue;
-        const offer=key===prologue?starter.arc:prologueOffer(offers,key);
-        card.disabled=key!=='origin'&&!offer;
-        card.setAttribute('aria-pressed',String(key===prologue));
-        card.lastChild.textContent=key==='origin'?state.quests[0].title:
-          offer?offer.title+(offer.days?' · 限 '+offer.days+' 日':''):
-          key==='news'?'本地暂无可接异闻':'暂无可接委托';
-      }
-      leadHint.replaceChildren(el('strong',{},f.序章+' · '+f.首要行动+(f.期限?'（限 '+f.期限+' 日）':'')),
-        el('div',{},f.引子||f.起始任务));
-      routeHint.textContent=(fallback?'原分支在此地不可用，已切回出身初途。':'')+
-        (starter.arc?'开局自动接取并追踪，原出身任务仍可完成。':'沿出身指引起步，其他委托可在九州榜接取。');
       const line=(key,value)=>el('div',{class:'origin-line'},el('b',{},key),el('span',{},value||'无'));
       sheet.replaceChildren(line('根骨',f.性别+' · '+p.age+' 岁 · 寿元 '+p.lifespan+' 年 · 福缘 '+p.luck+' · 魅力 '+p.charm),
         line('灵根',f.灵根+' · 灵根与难度合计修炼倍率 '+Number((currentRoot().exp*rules.exp/100).toFixed(3))+' 倍'),

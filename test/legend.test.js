@@ -15,7 +15,7 @@ import {studyManual,createSkillManual} from '../src/renderer/js/game/learning.js
 import {toggleCompanion} from '../src/renderer/js/game/npc-actions.js';
 
 const start=(...traitIds)=>createGameState({name:'方越',gender:'男',rootId:'dual',backgroundId:'rogue',
-  startSceneId:'qixuanmen_gate',traitIds,immuneElement:'water',creation:{mode:'free'},worldSettings:{societySeed:'world13'}});
+  startSceneId:'qixuanmen_gate',traitIds,immuneElement:'water',creation:{mode:'free'},rngSeed:'world13'});
 const load=s=>ensureStateDefaults(JSON.parse(JSON.stringify(s)));
 const foe=(element='metal')=>({...makeEnemy(0,0,7),name:'一阶妖狼',skills:[],element,hp:2000,maxHp:2000,exp:0,stones:5});
 

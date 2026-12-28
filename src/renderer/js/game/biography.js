@@ -37,18 +37,13 @@ const FAMILY_WEIGHTS={
   mortal:{clan:3,herbs:4,refuge:3}
 };
 
-export const lifeSettings={
-  family:['家门来历',{auto:'依出身推演',herbs:'杏林药户',clan:'旁支小族',refuge:'流亡寄养'}],
-  past:['少年旧事',{auto:'依五轮经历推演',rescue:'渡口救人',rival:'同窗反目',seal:'残印之谜'}],
-  vow:['十六岁立志',{auto:'依性情立志',guard:'守信护人',study:'求道问真',vengeance:'有怨必偿'}],
-  years:['修行年限',{normal:'随境界推演',swift:'少年早成',long:'积年苦修'}]
-};
-
 const vows={
   guard:['重诺','以守护故人为先，心魔最多降低 2，声望 +2',-2,2],
   study:['慎思','凡事先辨真伪，神识 +2',0,0],
   vengeance:['决绝','不肯忍下旧怨，物攻 +3，心魔 +3',3,0]
 };
+/** 立志的中文说明，供叙事与界面复用。 */
+export const vowDetail=vow=>vows[vow]?.[1]||'';
 const memories={
   rescue:['渡口救人','你下水救起同乡，两人将一对竹哨分持，约好以哨声求援。','竹哨回音','找回当年的竹哨，查清是谁向渡口发出了求救声。','截船水匪'],
   rival:['同窗反目','同窗将失窃的账册藏进你的书箱。你含冤离开，始终记得那枚墨印。','墨印沉冤','寻访账册的最后一位经手人，夺回当年的原页。','销账客'],
@@ -57,12 +52,11 @@ const memories={
 const years=[0,18,64,175,420,930,2100,5400,17000];
 const milestones=['引气入体','辟谷筑基','凝结金丹','碎丹成婴','神游天地','炼虚入道','法身合一','修至大乘','踏入渡劫'];
 
-export function buildBiography(state,path,settings={}){
+export function buildBiography(state,path){
   const p=state.player,bg=p.backgroundId;
   const tags=(path?.choices||[]).flatMap(c=>c.tags||[]);
   const has=(...k)=>k.some(t=>tags.includes(t));
-  const select=(key,fallback)=>Object.hasOwn(lifeSettings[key][1],settings[key]) && settings[key]!=='auto'?settings[key]:fallback;
-  const rng=createRng(hashText(`${p.rngSeed||Date.now()}|${state.id||state.name}|${state.name}|cast`));
+  const rng=createRng(hashText(`${p.rngSeed||Date.now()}|${state.name}|cast`));
   const pick=list=>list[rng.int(0,list.length-1)];
   /** 加权抽取：数值只表示相对可能，不必凑成 100。 */
   const weigh=table=>{
@@ -80,14 +74,14 @@ export function buildBiography(state,path,settings={}){
   if(has('clan','birth')) familyWeights.clan+=4;
   if(has('herb','kind')) familyWeights.herbs+=3;
   if(has('refuge','exile','alone')) familyWeights.refuge+=3;
-  const family=select('family',weigh(familyWeights));
+  const family=weigh(familyWeights);
   const pastWeights={rescue:3,rival:3,seal:2};
   if(has('ruthless','demon')) pastWeights.rival+=4;
   if(has('kind','herb')) pastWeights.rescue+=3;
   if(has('scholar','clan','lucky')) pastWeights.seal+=3;
   if(bg==='outcast') pastWeights.seal+=3;
   if(bg==='hunter'||bg==='mortal') pastWeights.rescue+=1;
-  const past=select('past',weigh(pastWeights));
+  const past=weigh(pastWeights);
   const vowWeights={guard:3,study:3,vengeance:2};
   if(past==='rescue') vowWeights.guard+=3;
   if(past==='rival') vowWeights.vengeance+=2;
@@ -95,11 +89,9 @@ export function buildBiography(state,path,settings={}){
   if(has('ruthless','demon')) vowWeights.vengeance+=4;
   if(has('scholar','root')) vowWeights.study+=3;
   if(has('kind')) vowWeights.guard+=3;
-  const vow=select('vow',weigh(vowWeights));
-  const pace=select('years','normal');
-  const scale={normal:1,swift:.55,long:1.65}[pace];
+  const vow=weigh(vowWeights);
   const span=(years[p.realm]||0)+Math.round((years[p.realm+1]||32000)*.25*p.stage/Math.max(1,maxStageOf(p.realm)));
-  const elapsed=p.mortal?0:Math.round(span*scale);
+  const elapsed=p.mortal?0:span;
   p.age=16+elapsed;
   const here=currentMapNode(state.map);
   const near=state.map.nodes.filter(n=>n.id!==here.id && n.status!=='ruined' && roadRoute(state.map,n,{travel:1}));
@@ -121,7 +113,7 @@ export function buildBiography(state,path,settings={}){
   }[household];
   const [temper,effect,demon,rep]=vows[vow];
   const [title,event,quest,story,enemy]=memories[past];
-  const timeline=[{age:7,text:householdText},{age:11,text:event},{age:16,text:'立下「'+lifeSettings.vow[1][vow]+'」之志。'}];
+  const timeline=[{age:7,text:householdText},{age:11,text:event},{age:16,text:'立下「'+vows[vow][1]+'」之志。'}];
   for(const choice of path?.choices||[]) timeline.push({age:choice.age,text:choice.title});
   if(elapsed>=2){
     const journey={
@@ -133,7 +125,7 @@ export function buildBiography(state,path,settings={}){
   }
   if(p.realm>0){
     for(let i=1;i<=p.realm;i++){
-      const age=16+Math.round(scale*years[i]);
+      const age=16+years[i];
       timeline.push({age,text:milestones[i]+'，'+['出关后重访旧宅。','独行各地，搜寻故人消息。','在山中闭关，重修旧日功法。'][(i+['guard','study','vengeance'].indexOf(vow))%3]});
     }
   }
@@ -275,7 +267,7 @@ export function buildBiography(state,path,settings={}){
       faction:clan,location:home.name,note:'从长辈留下的旧卷中得知你的名字。'});
   }
   const keyPerson=(past==='seal'?master:friend)||bonds.find(n=>n.relationship==='故人之后')||bonds[0];
-  return {zone:mapZone(state.map),family,clan,past,vow,temper,effect,pace,elapsed,timeline,bonds,departed,quest,story,enemy,
+  return {zone:mapZone(state.map),family,clan,past,vow,temper,effect,elapsed,timeline,bonds,departed,quest,story,enemy,
     contact:keyPerson?.name,home:home.name,site:here.name};
 }
 
@@ -287,7 +279,7 @@ export function biographyText(s){
     return n.name+'（'+n.relationship+(living(n)?'':'，已故')+'）';
   }).join('、');
   const result=s.chronicles?.oldDebt;
-  return (result?'旧事已决：'+result.ending+'。':'未了旧事：'+b.quest+'。')+'家门：'+b.clan+'。性情：'+b.temper+'，'+lifeSettings.vow[1][b.vow]+'。旧日关系：'+names+'。'+
+  return (result?'旧事已决：'+result.ending+'。':'未了旧事：'+b.quest+'。')+'家门：'+b.clan+'。性情：'+b.temper+'，'+vowDetail(b.vow)+'。旧日关系：'+names+'。'+
     (b.departed.length?'已故，不得作为在世人物出场：'+b.departed.join('、')+'。':'')+
     '年谱：'+b.timeline.map(e=>e.age+'岁'+e.text).join('；')+'。';
 }

@@ -4,7 +4,6 @@ import {lineageText,speciesRule} from './bestiary.js';
 import {profileRule,factionContext} from './faction-book.js';
 import {stoneText} from './mythic.js';
 import {ensembleContext} from './ensemble.js';
-import { worldOriginText } from './birth-world.js';
 import { worldNewsPrompt } from './world-news.js';
 import { episodePrompt } from './npc-episode.js';
 import { heritageText } from './heritage.js';
@@ -83,7 +82,6 @@ function characterSnapshot(state,focus) {
     `已知灵兽：${(state.beasts||[]).slice(-6).map(b=>b.name+"·"+lineageText(b)+petText(b)).join("；")}`,
     `在场与相识人物：${npcs || '无'}`,
     biographyText(state),
-    worldOriginText(state),
     ensembleContext(state,focus),
     factionContext(state,focus,true),
     commissionContext(state),

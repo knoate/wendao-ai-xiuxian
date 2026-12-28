@@ -8,7 +8,7 @@ import {parseStateDelta} from '../src/renderer/js/game/protocol.js';
 import {captureTurn,restoreTurn} from '../src/renderer/js/game/snapshots.js';
 
 const start=()=>createGameState({name:'方越',gender:'男',rootId:'dual',backgroundId:'rogue',startSceneId:'qixuanmen_gate',
-  creation:{mode:'free'},worldSettings:{societySeed:'world13'}});
+  creation:{mode:'free'},rngSeed:'world13'});
 const saved=s=>ensureStateDefaults(JSON.parse(JSON.stringify(s)));
 const faction='青云宗';
 const row=(s,name=faction)=>s.factionBook.find(r=>r.name===name);

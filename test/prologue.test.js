@@ -42,7 +42,12 @@ for(const [route,name] of [['oldDebt','故里来信'],['mentor','师门试心'],
 }
 test('三种少年旧事带来不同的来信',()=>{
   for(const [past,word] of [['seal','族谱'],['rescue','三声哨'],['rival','拓印']]){
-    const s=start('oldDebt',{lifeSettings:{past}});
+    let s;
+    for(let seed=1;seed<=800&&!s;seed+=1){
+      const t=start('oldDebt',{rngSeed:seed});
+      if(t.biography.past===past) s=t;
+    }
+    assert.ok(s,past);
     const facts=JSON.parse(openingMessages(s)[1].content);
     assert.ok(facts.引子.includes(word));
     assert.equal(tracked(s).arc.past,past);
