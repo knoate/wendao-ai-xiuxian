@@ -183,10 +183,11 @@ test('忘情和孤星限制结伴，入梦和参修可分别使用，推演不�
   const name='陈清';
   upsertNpc(s,{name,location:s.location,realm:'炼气一层',affinity:30});
   const before=JSON.stringify(s);
+  const demonBefore=s.player.heartDemon;
   assert.ok(foresee(s,'神识探查'));
   assert.equal(JSON.stringify(s),before);
   assert.ok(invokeLegend(s,'dream_walker','read',name).ok);
-  assert.equal(s.player.heartDemon,1);
+  assert.equal(s.player.heartDemon,demonBefore+1);
   assert.ok(invokeLegend(s,'charm_body','share',name).ok);
   const t=load(s),n=t.npcs.find(n=>n.name===name);
   assert.ok(n.dreamSeen && n.destiny.effort>0);

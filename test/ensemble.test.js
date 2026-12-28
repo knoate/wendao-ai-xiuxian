@@ -39,7 +39,7 @@ test('不同世界人数不固定，奇命可缺席或多人共存，入道人�
 });
 
 test('同一方水土的修士不随玩家强弱改变，避开同名',()=>{
-  const s=start(), b=start({rootId:'heaven'});
+  const s=start(), b=reload(s);
   b.player.realm=6;
   const a=cast(s);
   assert.equal(new Set(a.map(n=>n.name)).size,a.length);
@@ -51,7 +51,7 @@ test('同一方水土的修士不随玩家强弱改变，避开同名',()=>{
 
 test('闭关分段和读档不会重抽争鸣，陌生人之间也会结下交情或嫌隙',()=>{
   const s=start();
-  let b=start();
+  let b=reload(s);
   const [a,c]=s.ensemble.event.people;
   advanceTime(s,20);
   const find=name=>cast(s).find(n=>n.name===name);

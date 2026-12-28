@@ -39,7 +39,7 @@ test('传承遗泽和序章来源在读档后保留，初始资源不重复结�
 
 test('凡人开局不带入前次掷出的高境界属性',()=>{
   const s=start({startRealmId:'mortal',startCombat:{atk:9000}});
-  assert.equal(s.player.combat.atk,baselineCombat(0,0).atk);
+  assert.equal(s.player.combat.atk,baselineCombat(0,0).atk+(s.biography.vow==='vengeance'?3:0));
   assert.equal(s.player.mortal,true);
   assert.ok(exploreSite(s,'scan').ok);
   assert.equal(s.player.mortal,true);

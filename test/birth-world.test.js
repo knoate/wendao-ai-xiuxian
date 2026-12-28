@@ -13,7 +13,9 @@ const fame=s=>s.factions.find(f=>f.name===s.biography.clan).reputation;
 const fate=s=>sagaOffers(s).find(q=>q.key==='familyFate');
 
 test('命卷预览、建档和读档复现同一场风云，旧角色不重置',()=>{
-  const a=start(),b=start();
+  // 固定世局：同一 societySeed 下，玩家换了家世也该是同一场风云
+  const world={societySeed:'fate-1',era:'peace',house:'steady',omen:'lake',patron:'local'};
+  const a=start(world),b=start(world);
   assert.notEqual(a.id,b.id);
   assert.deepEqual(a.tempest,b.tempest);
   assert.deepEqual(a.birthWorld,b.birthWorld);

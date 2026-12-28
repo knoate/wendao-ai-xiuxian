@@ -2,6 +2,40 @@ import {living} from './npc-destiny.js';
 import { REALMS, realmTitle, maxStageOf } from './stats.js';
 import { currentMapNode } from './map.js';
 import { roadRoute, mapZone } from './journey.js';
+import { createRng } from '../util/rng.js';
+
+const hashText=text=>{
+  let hash=2166136261;
+  for(const char of String(text||'')){
+    hash^=char.codePointAt(0);
+    hash=Math.imul(hash,16777619);
+  }
+  return hash>>>0;
+};
+
+/** 开局人物的姓名池：按存档种子抽取，同一局稳定，换一局换人。 */
+const CAST={
+  surnames:['苏','顾','陆','柳','江','温','商','裴','宋','白','秦','叶','谢','崔','阮','孟','许','韩','邵','程'],
+  male:['承宗','守拙','见山','长庚','立本','知远','定川','秉烛','听澜','允中','元朗','季白','仲文','敬斋','怀瑾','松龄','守业','望津'],
+  female:['素娥','云绮','秋娘','婉娘','芷兰','予安','令仪','采薇','月如','清茹','织云','青荷','若蘅','素心','听雪','疏影'],
+  master:['清玄','玄素','长衡','守一','太朴','明烛','云笈','青崖','元符','抱拙'],
+  sister:['阿宁','阿沅','阿棠','阿禾','阿绒','阿蕖'],
+  brother:['阿砚','阿骐','阿满','阿禾','阿戌'],
+  elder:['守拙','仲文','敬斋','松龄','望津','秉烛','允中','元朗']
+};
+
+/** 出身只是倾向，不是定数：同一出身也可能落在别的门第。 */
+const FAMILY_WEIGHTS={
+  clan:{clan:6,herbs:2,refuge:2},
+  sect:{clan:6,herbs:2,refuge:2},
+  scholar:{clan:5,herbs:2,refuge:3},
+  rogue:{clan:3,herbs:4,refuge:3},
+  hunter:{clan:2,herbs:3,refuge:5},
+  herbalist:{clan:2,herbs:6,refuge:2},
+  merchant:{clan:4,herbs:3,refuge:3},
+  outcast:{clan:1,herbs:2,refuge:7},
+  mortal:{clan:3,herbs:4,refuge:3}
+};
 
 export const lifeSettings={
   family:['家门来历',{auto:'依出身推演',herbs:'杏林药户',clan:'旁支小族',refuge:'流亡寄养'}],
@@ -28,9 +62,40 @@ export function buildBiography(state,path,settings={}){
   const tags=(path?.choices||[]).flatMap(c=>c.tags||[]);
   const has=(...k)=>k.some(t=>tags.includes(t));
   const select=(key,fallback)=>Object.hasOwn(lifeSettings[key][1],settings[key]) && settings[key]!=='auto'?settings[key]:fallback;
-  const family=select('family',bg==='clan'||bg==='sect'?'clan':bg==='outcast'||bg==='hunter'?'refuge':'herbs');
-  const past=select('past',has('ruthless','demon')?'rival':has('kind','herb')?'rescue':bg==='outcast'||has('clan','lucky')?'seal':'rescue');
-  const vow=select('vow',has('ruthless','demon')?'vengeance':has('scholar','root')?'study':past==='rescue'?'guard':'study');
+  const rng=createRng(hashText(`${p.rngSeed||Date.now()}|${state.id||state.name}|${state.name}|cast`));
+  const pick=list=>list[rng.int(0,list.length-1)];
+  /** 加权抽取：数值只表示相对可能，不必凑成 100。 */
+  const weigh=table=>{
+    const entries=Object.entries(table).filter(([,weight])=>weight>0);
+    const total=entries.reduce((sum,[,weight])=>sum+weight,0);
+    let rest=rng.next()*total;
+    for(const [key,weight] of entries){
+      rest-=weight;
+      if(rest<0) return key;
+    }
+    return entries[entries.length-1][0];
+  };
+  // 家门由出身和五轮经历共同影响，不再一一对应
+  const familyWeights={...(FAMILY_WEIGHTS[bg]||FAMILY_WEIGHTS.rogue)};
+  if(has('clan','birth')) familyWeights.clan+=4;
+  if(has('herb','kind')) familyWeights.herbs+=3;
+  if(has('refuge','exile','alone')) familyWeights.refuge+=3;
+  const family=select('family',weigh(familyWeights));
+  const pastWeights={rescue:3,rival:3,seal:2};
+  if(has('ruthless','demon')) pastWeights.rival+=4;
+  if(has('kind','herb')) pastWeights.rescue+=3;
+  if(has('scholar','clan','lucky')) pastWeights.seal+=3;
+  if(bg==='outcast') pastWeights.seal+=3;
+  if(bg==='hunter'||bg==='mortal') pastWeights.rescue+=1;
+  const past=select('past',weigh(pastWeights));
+  const vowWeights={guard:3,study:3,vengeance:2};
+  if(past==='rescue') vowWeights.guard+=3;
+  if(past==='rival') vowWeights.vengeance+=2;
+  if(past==='seal') vowWeights.study+=2;
+  if(has('ruthless','demon')) vowWeights.vengeance+=4;
+  if(has('scholar','root')) vowWeights.study+=3;
+  if(has('kind')) vowWeights.guard+=3;
+  const vow=select('vow',weigh(vowWeights));
   const pace=select('years','normal');
   const scale={normal:1,swift:.55,long:1.65}[pace];
   const span=(years[p.realm]||0)+Math.round((years[p.realm+1]||32000)*.25*p.stage/Math.max(1,maxStageOf(p.realm)));
@@ -44,9 +109,19 @@ export function buildBiography(state,path,settings={}){
   const adopted=family==='refuge'||bg==='outcast';
   const clan=family==='clan'?surname+'氏旁支':family==='refuge'?'清溪义庄':'百草庐';
   const craft=family==='clan'?'守谱':family==='refuge'?'护送流民':'采药';
+  // 家里人未必齐全：有双亲、有单亲、有祖辈带大，也有被收留的
+  const household=adopted?'adopted':weigh({both:5,fatherless:1.2,motherless:1,elders:1.4});
+  const houseWord={clan:'这一房',herbs:'这间药庐',refuge:'这个家'}[family];
+  const householdText={
+    both:'在'+clan+'长大，随家人'+craft+'。',
+    fatherless:'父亲在你记事之前病故，母亲一个人撑着'+houseWord+'。',
+    motherless:'母亲走得早，父亲既当爹又当娘，把你拉扯大。',
+    elders:'父母常年在外奔走谋生，你由祖父祖母带大。',
+    adopted:'你被'+clan+'收留，跟着养父母'+craft+'。'
+  }[household];
   const [temper,effect,demon,rep]=vows[vow];
   const [title,event,quest,story,enemy]=memories[past];
-  const timeline=[{age:7,text:'在'+clan+'长大，随家人'+craft+'。'},{age:11,text:event},{age:16,text:'立下「'+lifeSettings.vow[1][vow]+'」之志。'}];
+  const timeline=[{age:7,text:householdText},{age:11,text:event},{age:16,text:'立下「'+lifeSettings.vow[1][vow]+'」之志。'}];
   for(const choice of path?.choices||[]) timeline.push({age:choice.age,text:choice.title});
   if(elapsed>=2){
     const journey={
@@ -69,38 +144,137 @@ export function buildBiography(state,path,settings={}){
   if(vow==='study') p.combat.sense+=2;
   if(vow==='vengeance') p.combat.atk+=3;
   const bonds=[],departed=[];
-  const remember=(raw,index=-1)=>{
+  const remember=raw=>{
     const n={...raw};
     const age=Number(n.age||16)+elapsed;
     const realm=typeof n.realm==='number'?n.realm:0;
     const mortal=realm===0 && n.stage==null;
     if(age>=(mortal?80:REALMS[realm].lifespan)){
       departed.push(n.name+'（'+n.relationship+'）');
-      return;
+      return null;
     }
     n.age=age;
     n.realm=typeof n.realm==='string'?n.realm:mortal?'凡人':realmTitle({realm,stage:n.stage||0});
-    if(index>=0) n.faction=index<3?clan:'';
+    if(raw.faction!==undefined) n.faction=raw.faction;
     if(n.name===state.name) n.name+='前辈';
-    if(!bonds.some(x=>x.name===n.name)) bonds.push(n);
+    const existing=bonds.find(x=>x.name===n.name);
+    if(existing) return existing;
+    bonds.push(n);
+    return n;
   };
-  const add=(i,name,relationship,gender,age,identity,location,affinity,rank=-1)=>{
-    const realm=rank<0?0:rank;
-    remember({name,gender,age,identity,location,relationship,affinity,realm,stage:rank<0?undefined:0,
-      note:i<3?'与你在'+clan+'共同生活过。':event,
-      life:{origin:clan,past:i<3?'曾在'+home.name+craft: title,goal:i<3?'守住一家人的生计':story}},i);
+  const used=new Set([state.name]);
+  const uniqueName=make=>{
+    for(let i=0;i<32;i++){
+      const name=make();
+      if(!used.has(name)){used.add(name);return name;}
+    }
+    const name=make()+rng.int(2,9);
+    used.add(name);
+    return name;
   };
-  add(0,surname+'远山',adopted?'养父':'父亲','男',43,clan+'管事',home.name,65,family==='clan'?1:-1);
-  add(1,'陆芸娘',adopted?'养母':'母亲','女',40,clan+'账房',home.name,70);
-  add(2,surname+'阿宁',adopted?'义妹':'妹妹','女',13,'家中幼女',home.name,52);
-  add(3,'许知夏',past==='rival'?'仇敌':'竹马之交','女',16,'同窗',home.name,past==='rival'?-65:46,Math.max(0,p.realm-1));
-  add(4,'顾长衡','师父','男',53,'授业师父',school.name,48,Math.min(REALMS.length-1,p.realm+1));
+  const guardianWork={
+    father:{
+      clan:['旁支管事','账房执笔','族中教习','库房掌钥','祠堂执事'],
+      herbs:['药庐坐堂','药材采买','炮制师傅','坐馆郎中'],
+      refuge:['义庄守夜','护送流民','渡口艄公','车行把式']
+    },
+    mother:{
+      clan:['账房女史','绣坊主事','灶上掌勺','族学女师'],
+      herbs:['药庐抓药','药圃照看','熬药女工'],
+      refuge:['义庄缝补','替人浆洗','赶集摆摊']
+    },
+    grandfather:{
+      clan:['族中长者','祠堂守谱人','旧宅看门人','乡里保正'],
+      herbs:['药圃老手','炮制老师傅','看铺老人'],
+      refuge:['义庄老执事','渡口老船工','替人看风水']
+    },
+    grandmother:{
+      clan:['族中长者','灶上老人','纺线为生'],
+      herbs:['晒药老人','药圃帮手','替人熬药'],
+      refuge:['义庄缝补','替人浆洗','照看别家孩童']
+    }
+  };
+  const siblingRoles={
+    妹妹:{gender:'女',identity:'家中幼女',age:[10,15]},
+    弟弟:{gender:'男',identity:'家中幼子',age:[8,14]},
+    姐姐:{gender:'女',identity:'待字长姐',age:[18,23]},
+    哥哥:{gender:'男',identity:'随父习业',age:[19,25]}
+  };
+  const add=unit=>{
+    const rank=unit.rank??-1;
+    return remember({name:unit.name,gender:unit.gender,age:unit.age,identity:unit.identity,location:unit.location,
+      relationship:unit.relationship,affinity:unit.affinity,realm:rank<0?0:rank,
+      stage:rank<0?undefined:(unit.stage??rng.int(0,maxStageOf(rank))),
+      faction:unit.household?clan:'',
+      note:unit.household?'与你在'+clan+'共同生活过。':event,
+      life:{origin:clan,past:unit.past||(unit.household?'曾在'+home.name+craft:title),
+        goal:unit.goal||(unit.household?'守住一家人的生计':story)}});
+  };
+  const personName=role=>{
+    if(role==='mother'||role==='grandmother') return uniqueName(()=>pick(CAST.surnames.filter(s=>s!==surname))+pick(CAST.female));
+    return uniqueName(()=>surname+pick(role==='grandfather'?CAST.elder:CAST.male));
+  };
+  const guardianSpec={
+    father:{gender:'男',relation:adopted?'养父':'父亲',age:[38,52],affinity:[58,72],
+      goals:['守住一家人的生计','让这一房不被看轻','攒够灵石供你入山门']},
+    mother:{gender:'女',relation:adopted?'养母':'母亲',age:[35,47],affinity:[64,78],
+      goals:['把一家人的日子过稳','替儿女寻一门好亲事','守好家里的账目']},
+    grandfather:{gender:'男',relation:'祖父',age:[58,72],affinity:[50,64],
+      goals:['盼着族里后辈有人出头','守着祖上传下的旧物','把祠堂的谱续完']},
+    grandmother:{gender:'女',relation:'祖母',age:[56,68],affinity:[54,68],
+      goals:['照看孙辈长大','把家里的针线活计做完','替全家求个平安']}
+  };
+  // 家中长辈是否有修为，跟着门第一起推演
+  const guardianRank=role=>{
+    const senior=role==='father'||role==='grandfather';
+    if(family==='clan') return rng.next()<(senior?.85:.35)?(senior&&rng.next()<.2?2:1):-1;
+    if(family==='herbs') return rng.next()<.3?0:-1;
+    return rng.next()<.12?0:-1;
+  };
+  const householdRoles=(({
+    both:['father','mother'],
+    fatherless:['mother'],
+    motherless:['father'],
+    elders:['grandfather','grandmother'],
+    adopted:['father','mother']
+  })[household]);
+  for(const role of householdRoles){
+    const spec=guardianSpec[role],rank=guardianRank(role);
+    add({name:personName(role),relationship:spec.relation,gender:spec.gender,age:rng.int(...spec.age),
+      identity:pick(guardianWork[role][family]),location:home.name,affinity:rng.int(...spec.affinity),rank,
+      stage:rank<0?undefined:rng.int(0,rank>0?1:2),goal:pick(spec.goals),household:true});
+  }
+  const siblingKinds=[];
+  const siblingPool=Object.keys(siblingRoles);
+  for(let i=0;i<weigh({0:2,1:6,2:2});i+=1){
+    const left=siblingPool.filter(role=>!siblingKinds.includes(role));
+    if(left.length) siblingKinds.push(pick(left));
+  }
+  for(const role of siblingKinds){
+    const spec=siblingRoles[role];
+    add({name:uniqueName(()=>surname+pick(spec.gender==='女'?CAST.sister:CAST.brother)),
+      relationship:adopted?'义'+(role==='哥哥'?'兄':role[0]):role,gender:spec.gender,age:rng.int(...spec.age),identity:spec.identity,
+      location:home.name,affinity:rng.int(44,58),household:true,
+      goal:pick(spec.gender==='女'?['想跟着你出门见见世面','盼着家里有人出息','守在家里照看爹娘','想学一门手艺傍身']:['想跟着你出门见见世面','盼着家里有人出息','守在家里照看爹娘','想随父学一门营生'])});
+  }
+  const friendGender=pick(['男','女']);
+  const friendName=uniqueName(()=>pick(CAST.surnames)+pick(friendGender==='女'?CAST.female:CAST.male));
+  const friendIdentity=friendGender==='女'?pick(['同窗','邻家女子','药庐学徒','同乡']):pick(['同窗','邻家少年','药庐学徒','同乡']);
+  const friendRelation=past==='rival'?'仇敌':friendGender==='女'?pick(['青梅之好','手帕之交','总角之交']):pick(['竹马之交','总角之交']);
+  const masterGender=pick(['男','男','女']);
+  const masterName=uniqueName(()=>pick(CAST.surnames)+pick(CAST.master));
+  const friend=add({name:friendName,relationship:friendRelation,gender:friendGender,age:16,identity:friendIdentity,
+    location:home.name,affinity:past==='rival'?-rng.int(55,75):rng.int(38,56),rank:Math.max(0,p.realm-1),stage:rng.int(0,2),
+    goal:pick(['与你结伴同入山门','想弄清当年那桩事的底细','寻一条自己的修行路'])});
+  const master=add({name:masterName,relationship:'师父',gender:masterGender,age:rng.int(45,68),
+    identity:pick(['授业师父','引路恩师','传功客卿']),location:school.name,affinity:rng.int(38,56),
+    rank:Math.min(REALMS.length-1,p.realm+1),past:'曾在'+school.name+'授业'});
   for(const n of path?.bonds||[]) remember(n);
   if(departed.length && !bonds.some(n=>n.faction===clan)){
-    bonds.push({name:state.name===surname+'怀安'?surname+'怀仁':surname+'怀安',age:29,gender:'男',realm:'炼气期三层',identity:'旧宅守卷人',relationship:'故人之后',affinity:22,
+    bonds.push({name:uniqueName(()=>surname+pick(CAST.male)),age:29,gender:'男',realm:'炼气期三层',identity:'旧宅守卷人',relationship:'故人之后',affinity:22,
       faction:clan,location:home.name,note:'从长辈留下的旧卷中得知你的名字。'});
   }
-  const keyPerson=bonds.find(n=>n.name.startsWith(past==='seal'?'顾长衡':'许知夏'))||bonds.find(n=>n.relationship==='故人之后')||bonds[0];
+  const keyPerson=(past==='seal'?master:friend)||bonds.find(n=>n.relationship==='故人之后')||bonds[0];
   return {zone:mapZone(state.map),family,clan,past,vow,temper,effect,pace,elapsed,timeline,bonds,departed,quest,story,enemy,
     contact:keyPerson?.name,home:home.name,site:here.name};
 }
