@@ -1,0 +1,47 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createGameState,ensureStateDefaults,settleSagaFight} from '../src/renderer/js/game/state.js';
+import {biographyMessages,parseBiography} from '../src/renderer/js/game/ai-biography.js';
+import {biographyText} from '../src/renderer/js/game/biography.js';
+import {localOpening,openingMessages} from '../src/renderer/js/game/opening.js';
+import {sagaOffers,sagaChoices} from '../src/renderer/js/game/quest-sagas.js';
+
+const start=(draft,prologue='origin')=>createGameState({name:'沈遥',gender:'女',rootId:'dual',
+  backgroundId:'rogue',startSceneId:'qixuanmen_gate',creation:{},worldSettings:{societySeed:123},
+  lifeSettings:{source:'ai',draft},prologue});
+const data={clan:'听潮坊',prose:'你在山脚下的听潮坊修补旧伞。常来买伞的林舟发现你只看一遍就能记住伞骨上的细纹，便托你复原一把从水里捞出的旧伞。伞上的纹路拼起来，恰好是山中那条不见了的栈道。',
+  bonds:[{name:'林舟',relationship:'旧客',identity:'船工',age:37,stones:50000}],
+  timeline:[{age:9,text:'开始修伞'},{age:9999,text:'未来'}]};
+const parse=d=>parseBiography(JSON.stringify(d),start());
+test('空白命卷无模板人物、旧事和固定年龄要求',()=>{
+  const s=start();
+  assert.equal(biographyText(s),'');
+  assert.equal(sagaOffers(s).some(x=>x.key==='oldDebt'),false);
+  assert.doesNotMatch(localOpening(s).text,/竹哨|同窗反目|残印之谜|undefined/);
+  assert.equal(parseBiography('请求失败',s),null);
+  assert.equal(parse({...data,prose:'<state>'+data.prose}),null);
+  const facts={出生点:s.location,出身:s.opening.backgroundName,命格:['过目不忘']};
+  assert.deepEqual(JSON.parse(biographyMessages(facts)[1].content),facts);
+});
+test('AI 身世在读档、故人、序章和后续剧情保持一致，过滤越权属性和未来事件',()=>{
+  const draft=parse(data);
+  assert.equal(draft.bonds[0].stones,undefined);
+  assert.equal(draft.timeline.length,1);
+  const s=ensureStateDefaults(JSON.parse(JSON.stringify(start(draft))));
+  assert.ok(s.npcs.some(n=>n.name==='林舟'));
+  assert.ok(localOpening(s).text.includes(data.prose));
+  assert.ok(openingMessages(s)[1].content.includes(data.prose));
+  assert.ok(biographyText(s).includes(data.prose));
+  assert.equal(sagaOffers(s).some(x=>x.key==='oldDebt'),false);
+});
+test('旧事可选，联系人必须真实存在，善恶结局沿用模型原文',()=>{
+  const hook={title:'听潮旧伞',contact:'林舟',lead:'沿栈道追查伞主',enemy:'拦路贼',light:'物归原主',dark:'私售旧伞'};
+  assert.equal(parse({...data,hook,bonds:[]}).quest,undefined);
+  const s=start(parse({...data,hook}),'oldDebt');
+  const q=s.quests.find(x=>x.arc?.key==='oldDebt');
+  assert.ok(localOpening(s).text.includes(hook.lead));
+  assert.ok(settleSagaFight(s,{sagaId:q.id,sagaIndex:0},'player'));
+  const choices=sagaChoices(s,q);
+  assert.ok(choices[0][1].includes(hook.light));
+  assert.ok(choices[1][1].includes(hook.dark));
+});

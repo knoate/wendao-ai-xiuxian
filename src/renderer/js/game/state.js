@@ -394,7 +394,9 @@ export function createGameState({
     }
     for(const bond of bio.bonds) upsertNpc(state,bond);
     upsertFaction(state,{name:bio.clan,type:'clan',reputation:state.birthWorld?.initial??10,note:'少时家门 · '+bio.home});
-    addTimeline(state,{kind:'event',title:'少年立志 · '+bio.temper,text:bio.story});
+    if(bio.source==='ai'){
+      if(bio.prose) addTimeline(state,{kind:'event',title:'前尘身世',text:bio.prose});
+    }else addTimeline(state,{kind:'event',title:'少年立志 · '+bio.temper,text:bio.story});
   }
   for (const item of state.inventory) recordCodexItem(state, item.id, 0);
 

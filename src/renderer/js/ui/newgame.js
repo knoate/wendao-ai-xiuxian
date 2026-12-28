@@ -1,5 +1,6 @@
 import {ELEMENT_CHOICES,legendConflict} from '../game/legend.js';
 import {stoneText} from '../game/mythic.js';
+import { biographyMessages,parseBiography } from '../game/ai-biography.js';
 import { lifeSettings } from '../game/biography.js';
 import { worldFields, worldOriginText } from '../game/birth-world.js';
 import { forecast } from '../game/tempest.js';
@@ -198,7 +199,7 @@ function randomName(gender = '男') {
 
 export function openNewGame({
   legacy = null, quiet=false,
-  initial = null,
+  initial = null, generateLife=null,
   onStart
 }) {
   const preset = initial && typeof initial === 'object' ? initial : null;
@@ -1042,7 +1043,12 @@ export function openNewGame({
   const rules=creationRules(preset?.creation);
   let prologue=Object.hasOwn(prologues,preset?.prologue)?preset.prologue:'origin';
   const worldSettings={societySeed:Date.now(),...preset?.worldSettings};
-  const upbringing={...preset?.lifeSettings};
+  const upbringing={source:'ai',years:preset?.lifeSettings?.years||'normal'};
+  let draft=null,draftKey='',writing=false,skipLife=!generateLife;
+  const lifeKey=({name,gender,rootId,rootElements,backgroundId,startSceneId,worldStart,
+    traitIds,startRealmId,lifePath,worldSettings,lifeSettings,legacyBoonId,immuneElement})=>
+    JSON.stringify([name,gender,rootId,rootElements,backgroundId,startSceneId,worldStart,
+      traitIds,startRealmId,lifePath,worldSettings,lifeSettings.years,legacyBoonId,immuneElement]);
   let aiOpening=preset?.aiOpening??true;
   const eligibleBoon=LEGACY_BOONS.find(b=>b.id===legacyBoonId);
   if(!eligibleBoon || eligibleBoon.cost>legacyPoints) legacyBoonId='';
@@ -1101,7 +1107,7 @@ export function openNewGame({
 
   const reopenWith = (next) => {
     openNewGame({
-      legacy, quiet:daoQuiet,
+      legacy, generateLife, quiet:daoQuiet,
       initial: next,
       onStart
     });
@@ -1136,8 +1142,8 @@ export function openNewGame({
     el(
       'div',
       { class: 'form-title-row' },
-      el('h4', { class: 'form-title' }, '五轮人生'),
-      el('span', { class: 'field-hint' }, '从六岁推演到十六岁，生成履历、天赋与羁绊。')
+      el('h4', { class: 'form-title' }, '五轮人生（可选）'),
+      el('span', { class: 'field-hint' }, '可跳过。主动选择的经历会作为 AI 写作依据。')
     ),
     el(
       'div',
@@ -1299,14 +1305,14 @@ export function openNewGame({
   panels[0].prepend(row(title('开局规则'),modeSelect),custom,modeHint);
   const lifeHint=hint('');
   const familyBox=el('div',{class:'bio-fields'});
-  for(const [id,[label,choices]] of Object.entries(lifeSettings)){
+  for(const [id,[label,choices]] of Object.entries({years:lifeSettings.years})){
     const select=el('select',{class:'input',id:'life-'+id},...Object.entries(choices).map(([key,text])=>el('option',{value:key},text)));
     if(Object.hasOwn(choices,upbringing[id])) select.value=upbringing[id];
     select.onchange=()=>{upbringing[id]=select.value;};
     familyBox.append(el('label',{class:'field'},label,select));
   }
-  panels[0].append(title('家门与旧事'),familyBox,lifeHint,
-    hint('默认随出身与五轮人生推演，也可自行指定。修行年限随第三步境界变化，影响实际年龄与故人存亡。'));
+  panels[0].append(title('身世推演'),familyBox,lifeHint,
+    hint('在最后一步由 AI 结合出生地、出身和命格撰写身世。修行年限影响实际年龄。'));
   panels[0].append(title('推荐流派'),row(build('金系剑修','sect','dual',['metal','fire'],'swordheart'),
     build('木系丹修','herbalist','dual',['wood','fire'],'herb'),build('山野体修','hunter','dual',['earth','metal'],'iron_body')),
     hint('套用流派会替换灵根、出身、地点和命格，清除旧履历。'),title('本机模板'),templates);
@@ -1331,6 +1337,47 @@ export function openNewGame({
   }
   const worldView=el('div',{class:'opening-lead','aria-live':'polite'});
   const reroll=button('重推未指定项',()=>{worldSettings.roll=(Number(worldSettings.roll)||0)+1;});
+  const lifeStatus=el('div',{class:'field-hint','aria-live':'polite'});
+  const lifeView=el('div');
+  const write=button('推演身世',async()=>{
+    if(!nameInput.value.trim()) return toast('请先取道号','warn');
+    if(writing || !generateLife || !preview()) return;
+    const config=snapshot(),key=lifeKey(config);
+    const state=createGameState({...config,startScene:worldStart?startSceneFromWorldStart(worldStart):null});
+    const f=openingFacts(state);
+    const messages=biographyMessages({
+      姓名:f.道号,性别:f.性别,年龄:f.年龄,出生点:f.所在,地貌:f.地貌,当地局势:worldFields.era[1][state.birthWorld.era],
+      家境:worldFields.house[1][state.birthWorld.house],出身:f.出身,出身说明:BACKGROUNDS.find(b=>b.id===backgroundId)?.desc,
+      命格:traitPool().filter(t=>traitIds.includes(t.id)).map(t=>[t.name,t.desc||traitSummary(t)]),
+      灵根:f.灵根,境界:f.境界,前半生:f.前半生,天赋:f.天赋,相识:f.相识,功法:f.功法
+    });
+    writing=true;
+    lifeStatus.textContent='正在撰写身世，请稍候…';
+    preview();
+    try{
+      const result=parseBiography(await generateLife(messages),state);
+      if(!body.isConnected) return;
+      if(key!==lifeKey(snapshot())) lifeStatus.textContent='角色设定已变，请重新推演。';
+      else if(result){
+        draft=result;
+        draftKey=key;
+        skipLife=false;
+        lifeStatus.textContent='已写入命卷，踏入仙途后保存。';
+      }else lifeStatus.textContent=draft?'重写失败，已保留原稿。':'未收到完整身世，请重试或跳过。';
+    }catch{
+      lifeStatus.textContent='推演失败，请检查模型配置后重试或跳过。';
+    }finally{
+      writing=false;
+      if(body.isConnected) preview();
+    }
+  });
+  const skip=button('跳过身世',()=>{
+    skipLife=true;
+    draft=null;
+    lifeStatus.textContent='已跳过，本局不预设身世。';
+  });
+  if(!generateLife) lifeStatus.textContent='未配置序章模型，本局不预设身世。可在设置中配置后重新开局。';
+  panels[4].append(title('前尘身世'),lifeStatus,row(write,skip),lifeView);
   panels[4].append(title('此生命卷'),routes,leadHint,routeHint,title('降世风云'),worldBox,reroll,worldView,sheet,radio('优先使用 AI 撰写序章（需已配置密钥，调用一次模型）',aiOpening,x=>aiOpening=x),
     hint('无密钥、请求失败或先行动时保留本地序章。若有未分配的属性点，开局后不再保留。'));
   panels[4].append(radio('成就只记录，不领奖励',daoQuiet,x=>daoQuiet=x),
@@ -1341,6 +1388,9 @@ export function openNewGame({
     if(!nameInput.value.trim()) return toast('请先取道号','warn');
     if(!preview()) return;
     const config=snapshot();
+    if(writing) return;
+    if(!draft && !skipLife){write.click();return;}
+    if(draft) config.lifeSettings.draft=draft;
     forceClose();
     onStart({...config,rootElement:rootElements[0]||''});
   },'primary');
@@ -1353,11 +1403,15 @@ export function openNewGame({
     const over=rules.budget>0 && cost>rules.budget;
     const budget=cost+' / '+(rules.budget||'不限');
     const config=snapshot();
+    if(draft && draftKey!==lifeKey(config)){
+      draft=null;
+      lifeStatus.textContent='角色设定已变，请重新推演。';
+    }
+    if(draft) config.lifeSettings.draft=draft;
     const state=createGameState({...config,creation:over?{...rules,mode:'custom',budget:0}:rules,
       startScene:worldStart?startSceneFromWorldStart(worldStart):null});
     const f=openingFacts(state),p=state.player;
-    const bio=state.biography;
-    lifeHint.textContent=bio.clan+' · '+bio.quest+' · '+bio.temper+'，'+bio.effect+'。';
+    lifeHint.textContent=[f.所在,f.出身,f.命格].filter(Boolean).join(' · ');
     const combat=currentCombatOf(p,state);
     modeHint.textContent='命格 '+budget+' · 初始灵石 '+rules.stones+'% · 修炼收益 '+rules.exp+'%';
     const error=over?'命格超过预算，请在第四步移除命格或调整难度。':legendConflict(traitIds);
@@ -1368,8 +1422,13 @@ export function openNewGame({
         ['法攻',combat.mAtk], ['灵石',stoneText(p)], ['命格',budget]
       ].map(([label,value])=>el('span',{},label+' ',el('b',{},String(value))))));
     if(error) summary.append(el('div',{class:'origin-warning'},error));
-    next.disabled=step===4 && !!error;
+    next.disabled=step===4 && (!!error || writing);
+    write.disabled=!generateLife || writing || !!error;
+    skip.disabled=writing || skipLife;
+    write.textContent=draft?'重写身世':'推演身世';
     if(step===4){
+      next.textContent=writing?'推演中…':draft||skipLife?'踏入仙途':'推演身世';
+      lifeView.replaceChildren(...(draft?[lifeRecord(state,true)]:[]));
       const view=forecast(state);
       const order=state.birthWorld.order;
       reroll.disabled=Object.keys(worldFields).every(key=>worldSettings[key] && worldSettings[key]!=='auto');
@@ -1402,7 +1461,7 @@ export function openNewGame({
         line('天赋',f.天赋),line('遗泽',f.传承),
         line('属性',Object.entries(COMBAT_LABELS).map(([k,n])=>n+' '+combat[k]).join(' · ')),
         line('功法',p.skills.join('、')),line('行囊',f.行囊.join('、')),line('羁绊',f.相识.map(x=>x[0]).join('、')),
-        lifeRecord(state,true),
+
         line('初始任务',f.任务名+' · '+f.起始任务),
         line('剩余点数',String(p.mortal?0:startPoints)),
         el('details',{class:'opening-preview'},el('summary',{},'预读本地序章 · '+f.序章),el('p',{},intro.text),

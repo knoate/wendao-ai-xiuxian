@@ -62,6 +62,19 @@ export function buildBiography(state,path,settings={}){
   const tags=(path?.choices||[]).flatMap(c=>c.tags||[]);
   const has=(...k)=>k.some(t=>tags.includes(t));
   const select=(key,fallback)=>Object.hasOwn(lifeSettings[key][1],settings[key]) && settings[key]!=='auto'?settings[key]:fallback;
+  const pace=select('years','normal');
+  const scale={normal:1,swift:.55,long:1.65}[pace];
+  const span=(years[p.realm]||0)+Math.round((years[p.realm+1]||32000)*.25*p.stage/Math.max(1,maxStageOf(p.realm)));
+  const elapsed=p.mortal?0:Math.round(span*scale);
+  p.age=16+elapsed;
+  const here=currentMapNode(state.map);
+  if(settings.source==='ai'){
+    const draft=settings.draft;
+    const clan=draft?.clan||here.name+'故里';
+    const bonds=[...(path?.bonds||[]),...(draft?.bonds||[]).map(n=>({...n,location:here.name}))];
+    return {...draft,source:'ai',zone:mapZone(state.map),home:here.name,site:here.name,
+      clan,bonds,departed:[],timeline:draft?.timeline||[],pace,elapsed,past:'ai',vow:'free'};
+  }
   const rng=createRng(hashText(`${p.rngSeed||Date.now()}|${state.id||state.name}|${state.name}|cast`));
   const pick=list=>list[rng.int(0,list.length-1)];
   /** 加权抽取：数值只表示相对可能，不必凑成 100。 */
@@ -96,12 +109,6 @@ export function buildBiography(state,path,settings={}){
   if(has('scholar','root')) vowWeights.study+=3;
   if(has('kind')) vowWeights.guard+=3;
   const vow=select('vow',weigh(vowWeights));
-  const pace=select('years','normal');
-  const scale={normal:1,swift:.55,long:1.65}[pace];
-  const span=(years[p.realm]||0)+Math.round((years[p.realm+1]||32000)*.25*p.stage/Math.max(1,maxStageOf(p.realm)));
-  const elapsed=p.mortal?0:Math.round(span*scale);
-  p.age=16+elapsed;
-  const here=currentMapNode(state.map);
   const near=state.map.nodes.filter(n=>n.id!==here.id && n.status!=='ruined' && roadRoute(state.map,n,{travel:1}));
   const home=near.find(n=>n.type==='town')||near[0]||here;
   const school=near.find(n=>n.type==='sect')||here;
@@ -287,6 +294,8 @@ export function biographyText(s){
     return n.name+'（'+n.relationship+(living(n)?'':'，已故')+'）';
   }).join('、');
   const result=s.chronicles?.oldDebt;
+  if(b.source==='ai') return [b.prose && '身世：'+b.prose,names && '旧日关系：'+names,
+    b.wish && '心愿：'+b.wish,result?'旧事已决：'+result.ending:b.quest && '未了旧事：'+b.story].filter(Boolean).join('\n');
   return (result?'旧事已决：'+result.ending+'。':'未了旧事：'+b.quest+'。')+'家门：'+b.clan+'。性情：'+b.temper+'，'+lifeSettings.vow[1][b.vow]+'。旧日关系：'+names+'。'+
     (b.departed.length?'已故，不得作为在世人物出场：'+b.departed.join('、')+'。':'')+
     '年谱：'+b.timeline.map(e=>e.age+'岁'+e.text).join('；')+'。';
