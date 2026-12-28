@@ -579,7 +579,21 @@ async function openNewGameDialog(rebirth) {
   } catch {
     /* 无传承数据时按零处理 */
   }
-  openNewGame({ legacy, quiet:!!rebirth?.previous?.daoQuiet, onStart: config=>startNewGame(config,rebirth?.previous===state && state?.ending ? rebirth : null) });
+  const generateLife=configuredFor(settings,'opening')?async messages=>{
+    const id=uid('biography');
+    let timer;
+    try{
+      const result=await Promise.race([
+        getApi().llm.chat(id,messages,{route:'opening',temperature:0.95,maxTokens:2200}),
+        new Promise(resolve=>{timer=setTimeout(()=>{
+          resolve(null);
+          Promise.resolve(getApi().llm.abort(id)).catch(()=>{});
+        },90000);})
+      ]);
+      return result?.ok?result.text:'';
+    }finally{clearTimeout(timer);}
+  }:null;
+  openNewGame({ legacy,generateLife, quiet:!!rebirth?.previous?.daoQuiet, onStart: config=>startNewGame(config,rebirth?.previous===state && state?.ending ? rebirth : null) });
 }
 
 async function startNewGame(config,rebirth) {

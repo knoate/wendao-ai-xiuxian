@@ -108,8 +108,11 @@ export function sagaOffers(s){
   const known=m.nodes.filter(n=>n.discovered!==false && n.status!=='ruined');
   const other=known.find(n=>n!==here && roadRoute(m,n,{travel:1})) || here;
   const b=s.biography;
-  if(b && zone===b.zone && !stories.oldDebt && !s.quests.some(q=>q.arc?.key==='oldDebt' && pending(q))){
-    list.push(mission('oldDebt',b.quest,b.story+' 线索与'+b.contact+'有关。先回'+b.home+'，再返'+b.site+'迎战。',
+  if(b?.quest && zone===b.zone && !stories.oldDebt && !s.quests.some(q=>q.arc?.key==='oldDebt' && pending(q))){
+    if(b.source==='ai'){
+      list.push(mission('oldDebt',b.quest,b.story+' 线索与'+b.contact+'有关。',
+        [step('battle',b.site,'在'+b.site+'迎战'+b.enemy)],{enemy:b.enemy,npc:b.contact,past:b.past}));
+    }else list.push(mission('oldDebt',b.quest,b.story+' 线索与'+b.contact+'有关。先回'+b.home+'，再返'+b.site+'迎战。',
       [step('travel',b.home,'走访'+b.home+'的旧宅'),step('battle',b.site,'返回'+b.site+'，击退'+b.enemy)],
       {enemy:b.enemy,npc:b.contact,past:b.past}));
   }
@@ -188,7 +191,7 @@ export function sagaChoices(s,q){
   }
   if(a.key==='oldDebt'){
     const branches={rescue:['归还竹哨，守住旧约','售出竹哨，独吞酬金'],rival:['公开原页，化解旧怨','扣下原页，以怨报怨'],seal:['印记证实你是守谱一脉后人，交还族谱，认祖归宗','印记证实你是守谱一脉后人，带走族谱，隐姓埋名']};
-    const [light,dark]=branches[a.past];
+    const [light,dark]=a.past==='ai'?[s.biography.light,s.biography.dark]:branches[a.past];
     return [['light',light+' · 声望 +5'],['dark',dark+' · 声望 −5，灵石 +60']];
   }
   if(['origin','remedy','mentor','bond','enemy'].includes(a.key)){
@@ -233,7 +236,7 @@ export function closeSaga(s,q,choice){
     if(a.key==='oldDebt'){
       const b=s.biography;
       history.oldDebt={choice,ending:q.feedback.split(' · ')[0],unlock:today(s)+360};
-      const change=b.vow==='study'||s.player.traits?.includes('no_emotion')?0:(b.vow==='vengeance'?-1:1)*sign;
+      const change=b.source==='ai'||b.vow==='study'||s.player.traits?.includes('no_emotion')?0:(b.vow==='vengeance'?-1:1)*sign;
       s.player.heartDemon=Math.max(0,Math.min(100,s.player.heartDemon-change*3));
       upsertFaction(s,{name:b.clan,type:'clan',reputation:5*sign});
       q.feedback+=' · '+(change>0?'践诺，心魔减轻':change<0?'违愿，心魔加重':'旧事已明')+' · 九州榜开启「经年故物」';

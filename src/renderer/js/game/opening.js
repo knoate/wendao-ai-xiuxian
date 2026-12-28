@@ -91,7 +91,9 @@ function prologueScene(s){
     seal:'信封用一枚残印封口。隔着灯火，印上的水纹恰好能与师父交给你的那张族谱接上。'
   };
   switch(a.key){
-    case 'oldDebt': return {q,lead,scene:'一封从'+b.home+'辗转送来的旧信，落款处只有“'+b.clan+'”几个字。'+letters[b.past]+'信末另有一行小字，提到了'+a.npc+'。',choices:['辨认信上的笔迹，查问送信人的来历','打听返回'+target+'的路上有何凶险']};
+    case 'oldDebt':
+      if(b.source==='ai') return {q,lead,scene:b.story,choices:['找'+a.npc+'了解详情','查探'+b.enemy+'的行踪']};
+      return {q,lead,scene:'一封从'+b.home+'辗转送来的旧信，落款处只有“'+b.clan+'”几个字。'+letters[b.past]+'信末另有一行小字，提到了'+a.npc+'。',choices:['辨认信上的笔迹，查问送信人的来历','打听返回'+target+'的路上有何凶险']};
     case 'mentor': return {q,lead,scene:'旧日授课时，'+a.npc+'常说，临敌先看退路。如今传来的口信里，师父只点了一个地名——'+target+'。末尾还有一句警示：有人拦路，切莫轻敌。',choices:['回想师父传授的应敌之法','打听拦路修士的来历与修为']};
     case 'shortage': return {q,lead,scene:'求药的告示才贴出来，墨迹还没干。'+target+'的药铺已断了货，眼下急缺三株凝露草。',choices:['清点行囊里的凝露草','向采药人打听凝露草的生长之处']};
     case 'wave': return {q,lead,scene:'一声急锣打断了四下的交谈。报信的人衣袖尽是血痕，指着舆图上的'+target+'说，兽群背后还有一头兽王。',choices:['向报信人询问兽王的弱点','查清沿途险地，准备应战']};
@@ -113,12 +115,12 @@ export function localOpening(s){
   const f=openingFacts(s);
   const [,hook,choice]=stories[s.player.backgroundId]||stories.rogue;
   const b=s.biography;
-  const memories=[b && '你在'+b.clan+'长大。'+b.timeline.find(e=>e.age===11).text+
+  const memories=[b?.source==='ai'?b.prose:b && '你在'+b.clan+'长大。'+b.timeline.find(e=>e.age===11).text+
     (b.elapsed?'自十六岁立志，已过去'+b.elapsed+'年。':''),f.前半生?.slice(0,125),f.命格 && '命格「'+f.命格+'」随身，往后吉凶，还得由你自己来定。',
     f.传承 && '前尘留下的「'+f.传承+'」，是这一世多出的一分倚仗。'].filter(Boolean);
   const identity=f.道号+'，年'+f.年龄+'，'+f.出身+'，身具'+f.灵根+'。'+(s.player.mortal?'如今尚未引气入体。':'一身修为已至'+f.境界+'。');
   const branch=prologueScene(s);
-  const text=['【'+f.所在+'】',branch.scene,identity+(branch.scene?'':s.player.realm>0?'重返人间，旧日的山川已经换了模样。':hook),f.地貌,memories.join(''),
+  const text=['【'+f.所在+'】',branch.scene,identity+(branch.scene||b?.source==='ai'?'':s.player.realm>0?'重返人间，旧日的山川已经换了模样。':hook),f.地貌,memories.join(''),
     s.ensemble?.chronicle[0]?.text,
     f.相识.length?'念及故人'+f.相识.slice(0,2).map(n=>n[0]).join('、')+'，你将眼下的处境又盘算了一遍。':'',!branch.scene && f.当地见闻.length?'耳边传来一则消息：'+f.当地见闻[0]+'。':'',
     '眼下的线索指向一件事：'+f.首要行动+'。'].filter(Boolean).join('\n\n');

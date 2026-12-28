@@ -144,7 +144,7 @@ export function createGameState({
   startScene: providedScene,
   rngSeed,
   creation,
-  lifePath, prologue
+  lifePath, prologue, biographyDraft
 }) {
   const root = ROOTS.find((item) => item.id === rootId) || ROOTS[2];
   const bg = backgroundOf(backgroundId);
@@ -388,10 +388,12 @@ export function createGameState({
   player.hp=maxHp(player,state);
   player.spirit=maxSpirit(player,state);
   if(creation || path){
-    const bio=state.biography=buildBiography(state,path);
+    const bio=state.biography=buildBiography(state,path,biographyDraft);
     for(const bond of bio.bonds) upsertNpc(state,bond);
-    upsertFaction(state,{name:bio.clan,type:'clan',reputation:10,note:'少时家门 · '+bio.home});
-    addTimeline(state,{kind:'event',title:'少年立志 · '+bio.temper,text:bio.story});
+    if(bio.source!=='ai' || bio.prose) upsertFaction(state,{name:bio.clan,type:'clan',reputation:10,note:'少时家门 · '+bio.home});
+    if(bio.source==='ai'){
+      if(bio.prose) addTimeline(state,{kind:'event',title:'前尘身世',text:bio.prose});
+    }else addTimeline(state,{kind:'event',title:'少年立志 · '+bio.temper,text:bio.story});
   }
   for (const item of state.inventory) recordCodexItem(state, item.id, 0);
 
