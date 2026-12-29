@@ -1,3 +1,4 @@
+import {findPerson} from './game/npc-details.js';
 import {wildEncounter,matchWild} from './game/ecology.js';
 import {staminaOf} from './game/stats.js';
 import {openFactionBook} from './ui/faction-book.js';
@@ -1099,7 +1100,7 @@ function settleStoryTime({ state, since, narrative, delta, encounter }) {
   }
   if (state.flags?.dead || state.flags?.ascended) return;
   const reserved = [encounter, ...(encounter?.enemies || []), ...(delta.npcs || [])].map(n => n?.name);
-  for (const pulse of advanceWorldPulse(state, { since, reserved:reserved.concat(delta.npcEpisode?.name), worldNews:delta.worldNews })) {
+  for (const pulse of advanceWorldPulse(state, { since, reserved:reserved.concat([].concat(delta.npcEpisode||[]).map(e=>e.name)), worldNews:delta.worldNews })) {
     addLog(state, 'world', pulse.text, { pulseKind: pulse.kind, location: pulse.location });
   }
 }
@@ -1383,9 +1384,9 @@ async function sendAction(rawText, { extraInstruction = '' } = {}) {
   for (const { name, count } of extractSpeakerNames(body || '')) {
     if (autoNpcAdded >= 2) break;
     if (count < 2 || name === state.name) continue;
-    if (state.npcs.some((npc) => npc.name === name)) continue;
-    if (upsertNpc(state, { name, note: '剧情中已相识，并非初次见面', relationship: '陌生', affinity: 0 })) {
-      applied.changes.push(`结识「${name}」`);
+    if (findPerson(state,name)) continue;
+    if (upsertNpc(state, { name, note: '剧情中已相识，并非初次见面', relationship: '陌生', affinity: 0 },body)) {
+      applied.changes.push(`结识「${findPerson(state,name)?.name||name}」`);
       autoNpcAdded += 1;
     }
   }

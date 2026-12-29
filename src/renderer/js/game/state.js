@@ -1,3 +1,4 @@
+import {namedPerson,completePerson,repairPeople,linkPerson,findPerson} from './npc-details.js';
 import {autonomousDay} from './autonomy.js';
 import {initPet,growPets} from './spirit-care.js';
 import {ensureEcology,advanceEcology,wildTravel} from './ecology.js';
@@ -9,7 +10,7 @@ import {createSkillManual} from './learning.js';
 import {initEnsemble} from './ensemble.js';
 import { storyEvent, observeDepartures } from './story-events.js';
 import { readWorldNews } from './world-news.js';
-import { episodeCandidate, writeEpisode } from './npc-episode.js';
+import { episodeCandidates, writeEpisode } from './npc-episode.js';
 import { guildDay, reduceWorks } from './guild.js';
 import { ensureTempest, advanceTempest } from './tempest.js';
 import { restoreThreads, turnWheel } from './causality.js';
@@ -372,7 +373,10 @@ export function createGameState({
   player.spirit=maxSpirit(player,state);
   if(creation || path){
     const bio=state.biography=buildBiography(state,path,biographyDraft);
-    for(const bond of bio.bonds) upsertNpc(state,bond);
+    for(const bond of bio.bonds) {
+      const named=namedPerson(state,bond,bio.prose);
+      if(upsertNpc(state,named,bio.prose)) linkPerson(state,bond.name,named.name);
+    }
     if(bio.source!=='ai' || bio.prose) upsertFaction(state,{name:bio.clan,type:'clan',reputation:10,note:'少时家门 · '+bio.home});
     if(bio.source==='ai'){
       if(bio.prose) addTimeline(state,{kind:'event',title:'前尘身世',text:bio.prose});
@@ -662,6 +666,7 @@ export function ensureStateDefaults(state) {
       }
       return next;
     });
+  repairPeople(state);
   let companionCount = 0;
   for (const npc of state.npcs) {
     if (!npc.companion) continue;
@@ -936,7 +941,7 @@ export function ensureStateDefaults(state) {
     let added = 0;
     for (const [name, count] of [...counts.entries()].sort((a, b) => b[1] - a[1])) {
       if (count < 2 || name === state.name) continue;
-      if (state.npcs.some((npc) => npc.name === name)) continue;
+      if (findPerson(state,name)) continue;
       if (
         upsertNpc(state, {
           name,
@@ -2092,23 +2097,36 @@ export function meetWanderer(state,name){
   return {ok:true,message};
 }
 
-export function upsertNpc(state, npc) {
+export function upsertNpc(state, npc, story='') {
   if (!npc?.name) return false;
+  npc=namedPerson(state,npc,story);
+  npc={...npc};
+  for(const k of ['realm','gender','identity','personality','appearance','faction','location','mood']){
+    if(/^(未知|不详|不明|境界不详|暂无|未透露|—)$/.test(npc[k])) delete npc[k];
+  }
   const name = identityName(state.npcs,npc);
   if (state.beasts?.some(b=>b.care?.human && b.status==='bonded' && b.name===name)) return false;
   if (!name) return false;
   const found = state.npcs.find((item) => item.name === name);
-  if (!npc.realm && !found?.realm && npc.identity) {
+  if (found && !npc.realm && (!found.realm||found.inferred?.realm) && npc.identity) {
     const preview=equipProfile({...npc,name},state.id,true);
     if (preview.realm) npc={...npc,realm:preview.realm};
   }
   if(state.factionBook && npcFactionBlock(state,{...npc,name},found)) return false;
   if (found) {
     const former=found.relationship;
+    if(npc.alias&&!found.alias) found.alias=npc.alias;
+    if(found.inferred?.identity && npc.identity && found.identity!==npc.identity){
+      for(const k of ['appearance','personality','mood']) if(found.inferred[k]) delete found[k];
+      if(found.life?.origin?.endsWith(' · '+found.identity)) delete found.life.origin;
+      delete found.tradeSkill;
+    }
+    if(found.inferred?.realm && !npc.realm && (npc.root||npc.skills?.length)) npc.realm='炼气期一层';
     for (const key of NPC_FIELDS) {
       if (['skills', 'traits', 'life'].includes(key)) continue;
       if (npc[key] === undefined || npc[key] === '') continue;
       if(found.way && ['realm','age','location','gender','identity','faction'].includes(key)) continue;
+      if(found.inferred) delete found.inferred[key];
       found[key] = key === 'age' ? Math.round(Number(npc.age)) : npc[key];
     }
     // 人物会自己长进：新本领并入旧本领，同名以新数据覆盖
@@ -2133,6 +2151,7 @@ export function upsertNpc(state, npc) {
         if (!found.traits?.length) found.traits=autoNpcTraits(found);
       }
     }
+    if(!found.tradeSkill) completePerson(state,found,story);
     Object.assign(found, normalizeNpcProfile(found));
     if (npc.affinity !== undefined) {
       found.affinity = normalizeAffinity(npc.affinity);
@@ -2155,7 +2174,6 @@ export function upsertNpc(state, npc) {
   const stranger=state.ensemble?.strangers.find(n=>n.name===name);
   if(stranger){
     if(stranger.location!==currentMapNode(state.map)?.name) return false;
-    state.ensemble.strangers=state.ensemble.strangers.filter(n=>n!==stranger);
     npc={...npc,...stranger};
   }
   const next = {
@@ -2171,16 +2189,21 @@ export function upsertNpc(state, npc) {
     if (npc[key] === undefined || npc[key] === '') continue;
     next[key] = key === 'age' ? Math.round(Number(npc.age)) : npc[key];
   }
-  equipProfile(Object.assign(next,{root:npc.root,elements:npc.elements}),state.id,true);
+  if(npc.alias) next.alias=npc.alias;
+  Object.assign(next,{skills:normalizeNpcSkills(npc.skills),root:npc.root,elements:npc.elements,life:normalizeNpcLife(npc.life)});
+  completePerson(state,next,story||'');
+  next.detailsVersion=1;
+  equipProfile(next,state.id,true);
   if(stranger?.foundation) next.foundation=stranger.foundation;
+  if(state.factionBook && npcFactionBlock(state,next,found)) return false;
+  if(stranger) state.ensemble.strangers=state.ensemble.strangers.filter(n=>n!==stranger);
   delete next.root;
   delete next.elements;
-  next.skills = normalizeNpcSkills(npc.skills);
   next.traits = normalizeNpcTraits(npc.traits);
   // 首次登场的人物才补默认命格与本领；已收录的人物读档时一律不补
   if (!next.skills.length) next.skills = autoNpcSkills(next);
   if (!next.traits.length) next.traits = autoNpcTraits(next);
-  next.life = normalizeNpcLife(npc.life);
+
   Object.assign(next, normalizeNpcProfile(next));
   next.affinity =
     npc.affinity !== undefined ? normalizeAffinity(npc.affinity) : affinityForRelation(next.relationship);
@@ -2822,27 +2845,35 @@ export function applyStateDelta(state, delta, {narrative='',journey=delta,commis
     }
   }
   if (delta.npcEpisode) {
-    const subject=episodeCandidate(state);
-    if (subject && writeEpisode(state,subject,delta.npcEpisode)) {
-      changes.push('众生有命「'+subject.name+'」');
-      addLog(state,'world',subject.destiny.episode.text);
+    // 固定本次名单，写入第一人后不再重新轮换。
+    const people=episodeCandidates(state);
+    for(const entry of [].concat(delta.npcEpisode).slice(0,3)){
+      const subject=people.find(n=>n.name===entry?.name);
+      if (subject && writeEpisode(state,subject,entry)) {
+        changes.push('众生有命「'+subject.name+'」');
+        addLog(state,'world',subject.destiny.episode.text);
+      }
     }
   }
   if(narrative||delta.factionProfiles||delta.npcs||delta.factions) registerFactions(state,narrative,delta);
   for (const raw of delta.npcs || []) {
-    const npc={...raw,name:identityName(state.npcs,raw)};
+    const named=namedPerson(state,raw,narrative);
+    const npc={...named,name:identityName(state.npcs,named)};
     delete npc.distinct;
     const existed = state.npcs.find((item) => item.name === npc.name);
     if (existed) {
-      if (existed.realm && !/^(未知|不详|不明|境界不详)$/.test(existed.realm)) delete npc.realm;
-      if (Number.isFinite(existed.age)) delete npc.age;
+      if (!existed.inferred?.realm && existed.realm && !/^(未知|不详|不明|境界不详)$/.test(existed.realm)) delete npc.realm;
+      if (!existed.inferred?.age && Number.isFinite(existed.age)) delete npc.age;
       if (Object.keys(npc).length===1) continue;
     }
     if (delta.encounter?.name===raw.name && npc.name!==raw.name &&
         delta.npcs.filter(x=>x.name===raw.name).length===1) delta.encounter.name=npc.name;
     const blocked=npcFactionBlock(state,npc,existed);
     if(blocked){events.push(blocked);continue;}
-    if (upsertNpc(state, npc)) changes.push(existed ? `人物近况「${npc.name}」` : `结识「${npc.name}」`);
+    if (upsertNpc(state,npc,narrative)) {
+      if(npc.alias || named.name!==raw.name) linkPerson(delta,raw.name,npc.name);
+      changes.push(existed ? `人物近况「${npc.name}」` : `结识「${npc.name}」`);
+    }
   }
   for (const raw of delta.beasts || []) {
     const result = upsertBeast(state, raw);
@@ -2869,8 +2900,9 @@ export function applyStateDelta(state, delta, {narrative='',journey=delta,commis
   for (const entry of delta.memoryAdd || []) {
     // 只有正文有此人且已收录时，才采纳模型明确给出的知情标记。
     const story = state.history?.at(-1);
-    const witnesses = Array.isArray(entry?.witnesses) ? entry.witnesses.filter(name =>
-      story?.role === 'assistant' && story.content?.includes(name) && state.npcs.some(n=>n.name === name)) : [];
+    const witnesses = Array.isArray(entry?.witnesses) ? entry.witnesses.map(name=>findPerson(state,name)?.name||name).filter(name =>
+      story?.role === 'assistant' && state.npcs.some(n=>n.name===name &&
+        (story.content?.includes(name)||(n.alias&&story.content?.includes(n.alias))))) : [];
     const record = addMemory(state, { ...entry, witnesses });
     if (!record) continue;
     const label = record.kind === 'event' ? '记下' : record.kind === 'promise' ? '记下承诺' : '记下伏笔';

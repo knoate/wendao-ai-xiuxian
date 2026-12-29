@@ -26,7 +26,7 @@ const TALENT_RARITY_LABELS = {
 
 const BONDS = {
   oldHerbalist: {
-    name: '老药翁',
+    name: '许松年', alias: '老药翁',
     gender: '男',
     age: 58,
     realm: 0,
@@ -37,7 +37,7 @@ const BONDS = {
     note: '幼时教你辨认草药，待你如半个孙辈。'
   },
   hunter: {
-    name: '赵猎户',
+    name: '赵长林', alias: '赵猎户',
     gender: '男',
     age: 41,
     realm: 0,
@@ -48,7 +48,7 @@ const BONDS = {
     note: '带你进过山，教你辨认兽径与陷阱。'
   },
   marketBoss: {
-    name: '钱掌柜',
+    name: '钱守信', alias: '钱掌柜',
     gender: '男',
     age: 47,
     realm: 0,
@@ -59,7 +59,7 @@ const BONDS = {
     note: '你在他铺中帮过工，他记得你的眼力。'
   },
   teacher: {
-    name: '周夫子',
+    name: '周文清', alias: '周夫子',
     gender: '男',
     age: 62,
     realm: 0,
@@ -70,7 +70,7 @@ const BONDS = {
     note: '教你识字算账，也讲过山外仙人的旧闻。'
   },
   clanElder: {
-    name: '沈家族老',
+    name: '沈怀章', alias: '沈家族老',
     gender: '男',
     age: 66,
     realm: 1,
@@ -82,7 +82,7 @@ const BONDS = {
     note: '在族中替你挡过几次责罚，对你寄予薄望。'
   },
   sectSenior: {
-    name: '陆师兄',
+    name: '陆明川', alias: '陆师兄',
     gender: '男',
     age: 22,
     realm: 0,

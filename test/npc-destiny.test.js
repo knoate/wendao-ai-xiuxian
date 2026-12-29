@@ -156,3 +156,23 @@ test('旧档连续五日异常冲境仅提供建议，确认后保留其他纪�
   advanceLives(good,360);
   assert.equal(rapidRise(good.npcs[0]),null);
 });
+
+test('亲属依生计行事，旬末纪事与人物志一致',()=>{
+  const s=setup();
+  s.time.day=10;
+  const m={name:'柳含烟',identity:'萧逸母亲',note:'性格温和慈爱，常年在家中整理草药',realm:'凡人',life:{goal:'盼孩子平安顺遂'}};
+  const f={name:'萧长风',identity:'萧一家主/操持家业者',realm:'凡人'};
+  s.npcs=[m,f];
+  const task=lifePlan(m,s.time);
+  assert.match(task,/药/);
+  assert.match(lifePlan(f,s.time),/族/);
+  advanceLives(s,1);
+  assert.equal(m.destiny.history.at(-1).text,task);
+  assert.notEqual(lifePlan(m,{...s.time,day:11}),task);
+  m.status='重伤';
+  assert.match(lifePlan(m,s.time),/静养/);
+  delete m.status;
+  m.note='已不再操心家事';
+  m.tradeSkill='辨识药材';
+  assert.equal(lifePlan(m,s.time),task);
+});

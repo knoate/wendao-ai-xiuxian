@@ -192,6 +192,7 @@ function renderNpcProfile(container, state, npc, ctx) {
         'div',
         { class: 'char-id' },
         el('div', { class: 'char-name' }, npc.name),
+        npc.alias?el('small',{},'称呼 · '+npc.alias):null,
         el('div', { class: 'char-sub' }, sub)
       )
     ),
@@ -401,7 +402,7 @@ function renderNpcProfile(container, state, npc, ctx) {
   const story=living(npc) && el('div',{class:'npc-episode'},
     el('h4',{},episode?'人物近况 · '+episode.date:'人物近况'),
     episode && el('div',{},episode.text),
-    episode && !cooldown && el('p',{},'下一步 · '+episode.next),
+    episode && (episode.task || !cooldown) && el('p',{},'下一步 · '+episode.next),
     !cooldown && !state.flags?.dead && !state.flags?.ascended && predict,status);
   const progress=progressText(npc);
   const entries = (title, rows) => rows?.length ? el('details', {class:'destiny-entries'},
@@ -415,7 +416,7 @@ function renderNpcProfile(container, state, npc, ctx) {
       npc.way && el('p',{},publicPath(npc,state)),
       el('strong',{},lifePlan(npc,state.time)),
       progress && el('p',{},progress),
-      el('p',{},'每旬自主行动，月末结交。'),
+      el('p',{},'随剧情轮流推演，未推演时按日常行动。'),
       npc.course && el('div',{class:'life-status'},
         el('strong',{},'行囊 · 灵石 '+npc.foundation.stones+' · 灵草 '+npc.course.herbs+' · 养气丹 '+npc.course.pills),
         lifeSummary(npc) && el('p',{},lifeSummary(npc)),
@@ -436,7 +437,7 @@ function renderNpcProfile(container, state, npc, ctx) {
       { class: 'meta-grid' },
       meta('年龄', Number.isFinite(npc.age) ? `${npc.age} 岁` : '不详'),
       meta('境界', npc.realm || '不详'),
-      meta('势力', npc.faction || '不详'),
+      meta('势力', npc.faction || '无所属势力'),
       meta('关系', relation),
       meta('初识', Number.isFinite(npc.firstMetTurn) ? `第 ${npc.firstMetTurn + 1} 回合` : '不详'),
       meta('近况', Number.isFinite(npc.updatedTurn) ? `第 ${npc.updatedTurn + 1} 回合` : '不详')
@@ -445,9 +446,9 @@ function renderNpcProfile(container, state, npc, ctx) {
       '战力',
       combat.hp > 0
         ? `气血 ${combat.hp} · 物攻 ${combat.atk} · 物防 ${combat.def} · 脚力 ${combat.spd} · 法攻 ${combat.mAtk} · 法防 ${combat.mDef}`
-        : '尚未显露修为。'
+        : '凡人，未修行。'
     ),
-    section('修行根基', foundationText(npc)||'尚未探明'),
+    section('修行根基', foundationText(npc)||(combat.hp?'尚未探明':'未引气入体')),
     section('命格', traitText),
     section('出身来历', life.origin || '尚无记载。'),
     section('过往经历', life.past || '尚无记载。'),
@@ -464,9 +465,9 @@ function renderNpcProfile(container, state, npc, ctx) {
         ? npc.skills
             .map((skill) => `${skill.name}（${NPC_SKILL_TYPE_LABELS[skill.type] || '手段'}）`)
             .join('、')
-        : '尚未显露手段。'
+        : npc.tradeSkill?'日常所长 · '+npc.tradeSkill:'尚未显露手段。'
     ),
-    section('近况', npc.note || '暂无更多往来。'),
+    section('近况', npc.note || [npc.location,npc.life?.goal].filter(Boolean).join(' · ') || '暂无更多往来。'),
     npc.lastInteraction ? section('最近往来', npc.lastInteraction) : ''
   );
 }

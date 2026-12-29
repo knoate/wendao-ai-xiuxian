@@ -25,7 +25,7 @@ export function normalizeDestiny(raw = {}) {
     })) : [];
   return {
     ...(Number.isSafeInteger(raw?.episode?.day) && typeof raw.episode.text==='string' && typeof raw.episode.next==='string'
-      ? {episode:{day:raw.episode.day,date:String(raw.episode.date||'').slice(0,32),
+      ? {episode:{...(typeof raw.episode.task==="string"?{task:raw.episode.task.slice(0,32)}:{}),day:raw.episode.day,date:String(raw.episode.date||'').slice(0,32),
         name:String(raw.episode.name||'').slice(0,40),text:raw.episode.text.slice(0,120),next:raw.episode.next.slice(0,32)}} : {}),
     effort: validEffort(Number(raw?.effort)),
     realm: String(raw?.realm || '').slice(0,200),
@@ -86,24 +86,57 @@ function cultivation(npc) {
   return {target, need, chance:specialChance(npc,major ? current.chance : 100)};
 }
 
+// 优先采用具体的生活线索。整理草药不代表会开方，求医也不代表是医师。
+const occupations = [
+  [/医修|医师|医者|郎中|大夫|坐诊|行医/, ['核对旧方中的药量','整理复诊脉案','比对相近药方的用法']],
+  [/丹师|炼丹/, ['核对丹方的配比','清理丹炉里的药渣','复盘上次开炉的火候']],
+  [/药童|药农|药师|采药|辨识药材|(?:整理|晾晒|挑拣|分拣|照料|贮藏|侍弄|打理).{0,6}(?:草药|药材|药圃)/,
+    ['翻晒药草，挑去受潮的叶片','按采收时节分装药材','检查药篓里的草药是否生虫','给新晒干的药材系上名签']],
+  [/家主|族长|主事长辈|操持家业|族老|族长老/, ['核对族中各房的用度','清点族库，核查出入簿','与族人商议下月开支','翻查族中积压的旧账']],
+  [/掌柜|商贩|行商|经商|账房|理账|生意/, ['核对进货账目','盘点存货，拟补货单','打听近来市价的涨跌']],
+  [/阵师|阵法师|布阵/, ['校验阵眼方位','比对地脉走向与阵图','推演阵纹的衔接']],
+  [/符师|画符|制符/, ['试调符墨的浓淡','校对残缺的符文','反复练习一道符的收笔']],
+  [/剑修|剑客|练剑|剑法|剑诀/, ['拆解剑招中的破绽','练习变招时的步法','校正出剑的角度']],
+  [/铁匠|锻造|炼器|铸剑/, ['挑拣矿料中的杂质','检查炉膛和风箱','比对淬火后的刃口']],
+  [/灵农|农夫|农户|种田|耕种/, ['挑选饱满的种子','巡看田埂有无缺口','清理田边水渠']],
+  [/猎户|猎人|兽迹/, ['沿兽径辨认足印','修补磨损的绳套','查看山口的兽踪']],
+  [/守卫|巡卫|护卫|守门|巡逻/, ['核对轮值名册','检查值守处的门锁','沿巡防路线排查盲点']],
+  [/掌门|宗主|长老|执事/, ['翻阅门下弟子的功课记录','核对门中物资用度','安排弟子轮值']],
+  [/夫子|先生|教书|书生|抄录/, ['校勘旧书中的错字','誊清昨日的札记','整理散页，重新装订']],
+  [/散修/, ['打听附近可接的差事','估算下月修行用度','寻找适合静修的落脚处']]
+];
+
 function pursuit(npc) {
-  const intent = [npc.life?.goal, npc.identity, npc.personality].filter(Boolean).join(' ');
-  if (/炼丹|丹师|药|医/.test(intent)) return ['采药辨性','整理药谱','试配新方'];
-  if (/剑|武|争强/.test(intent)) return ['磨炼招式','拆解旧招','演练身法'];
-  if (/商|掌柜|生意/.test(intent)) return ['盘点货物','打听市价','筹备新货'];
-  if (/寻|调查|追查|探/.test(intent)) return ['四处打听','核对线索','走访旧识'];
-  return cultivation(npc) ? ['静修吐纳','参悟功法','磨炼心境'] : ['料理日常','走访乡邻','研习手艺'];
+  const goal=npc.life?.goal || '';
+  if (/追查|调查|查明|寻人|寻找.*下落/.test(goal))
+    return ['核对线索中的地名','梳理尚未查明的疑点','打听可靠的消息来源'];
+  if (npc.companion) return ['整理随行的行囊','与同行人核对路线','察看沿途可歇脚之处'];
+  for (const clue of [npc.identity,npc.note,npc.tradeSkill,npc.alias,goal]) {
+    if (!clue) continue;
+    const match=occupations.find(([pattern])=>pattern.test(clue));
+    if (match) return match[1];
+  }
+  if (/父亲|母亲|娘亲|爹爹/.test([npc.identity,npc.relationship].join(' ')))
+    return ['替孩子收好换季的衣物','清点家中米粮与日用','修补家里磨破的旧衣'];
+  if (npc.age>0 && npc.age<14) return ['跟着长辈认字','帮家里收拾碗筷','在院中练习写字'];
+  if (cultivation(npc) || /修士|弟子|道友|师兄|师姐/.test(npc.identity))
+    return ['梳理行气时的滞涩之处','复习入门功法','静坐调息，稳固根基'];
+  const place=npc.location || '附近';
+  return ['打听'+place+'的粮价','修补随身的旧物','盘算下旬的衣食用度','在'+place+'打听短工的行情'];
 }
 
 export function currentTask(npc, time) {
   if (!living(npc)) return '生平已止';
+  if (/^(重伤|受伤|养伤|疗伤|病重|卧病)$/.test(npc.status)) return '静养休息，调理身体';
+  if (npc.status==='闭关') return '闭关静修';
   const episode=npc.destiny?.episode;
   if (episode?.next && time?.year && time.month && time.day) {
     const elapsed=((time.year-1)*12+time.month-1)*30+time.day-episode.day;
-    if (elapsed>=0 && elapsed<10) return '打算 · '+episode.next.replace(/[。！？]+$/,'');
+    if (elapsed>=0 && elapsed<10) return episode.task || '打算 · '+episode.next.replace(/[。！？]+$/,'');
   }
-  const cycle = ((time?.month || 1)-1)*3 + Math.floor(((time?.day || 1)-1)/10);
-  return pursuit(npc)[(roll(npc.name) + cycle) % 3];
+  const cycle = ((time?.year || 1)-1)*36 + ((time?.month || 1)-1)*3 + Math.floor(((time?.day || 1)-1)/10);
+  const tasks=pursuit(npc);
+  return tasks[(roll(npc.name) + cycle) % tasks.length];
 }
 
 export function lifePlan(npc, time) {

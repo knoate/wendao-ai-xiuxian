@@ -65,7 +65,7 @@ function characterSnapshot(state,focus) {
     .slice(0, 12)
     .map((npc) => {
       const traits = npcTraitNames(npc);
-      return `${npc.name}（${npc.realm||""}·${foundationText(npc)}·${npc.relationship || '陌生'}·好感${npcAffinity(npc)}${
+      return `${npc.name}${npc.alias?'（称呼：'+npc.alias+'）':''}（${npc.identity||""}·${npc.gender||""}·${npc.age||""}岁·${npc.realm||""}·${foundationText(npc)}·${npc.relationship || '陌生'}·好感${npcAffinity(npc)}${
         traits.length ? `·命:${traits.join('/')}` : ''
       }）`;
     })

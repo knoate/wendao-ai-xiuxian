@@ -60,7 +60,9 @@ export function buildBiography(state,path,draft){
   const here=currentMapNode(state.map);
   if(draft!==undefined){
     const clan=draft?.clan||here.name+'故里';
-    const bonds=[...(path?.bonds||[]),...(draft?.bonds||[]).map(n=>({...n,location:here.name}))];
+    const pathBonds=(path?.bonds||[]).map(n=>({...n,realm:typeof n.realm==='number'?
+      n.realm===0&&n.stage==null?'凡人':realmTitle({realm:n.realm,stage:n.stage||0}):n.realm}));
+    const bonds=[...pathBonds,...(draft?.bonds||[]).map(n=>({...n,location:here.name}))];
     return {...draft,source:'ai',zone:mapZone(state.map),home:here.name,site:here.name,
       clan,bonds,departed:[],timeline:draft?.timeline||[],elapsed,past:'ai',vow:'free'};
   }

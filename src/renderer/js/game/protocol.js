@@ -375,8 +375,8 @@ export function parseStateDelta(raw, options = {}) {
 
   const news=readWorldNews(obj.worldNews);
   if (news) delta.worldNews=news;
-  const episode=readEpisode(obj.npcEpisode);
-  if (episode) delta.npcEpisode=episode;
+  const episodes=[].concat(obj.npcEpisode || []).slice(0,3).map(readEpisode).filter(Boolean);
+  if (episodes.length) delta.npcEpisode=episodes.length===1?episodes[0]:episodes;
   if (Array.isArray(obj.npcs)) {
     const npcs = [];
     const textField = (value, max) => (typeof value === 'string' ? value.trim().slice(0, max) : '');

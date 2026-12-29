@@ -288,7 +288,7 @@ function compactNpcs(state) {
     .slice(0, NPC_SNAPSHOT_LIMIT)
     .sort((a, b) => a.index - b.index);
   const lines = ranked.map(({ npc }) => {
-    const known = [npc.realm, npc.identity, npc.relationship, lifeSummary(npc), foundationText(npc)].filter(Boolean).join('·');
+    const known = [npc.gender,npc.age && npc.age+'岁',npc.realm, npc.identity,npc.personality?.slice(0,20),npc.appearance?.slice(0,25), npc.relationship, lifeSummary(npc), foundationText(npc)].filter(Boolean).join('·');
     const affinity = `好感${npcAffinity(npc)}`;
     const traits = npcTraitNames(npc);
     const traitText = traits.length ? `·命:${traits.slice(0, 2).join('/')}` : '';
@@ -297,7 +297,7 @@ function compactNpcs(state) {
       : '';
     const goal = npc.life?.goal ? `·求:${String(npc.life.goal).slice(0, 20)}` : '';
     const note = npc.note ? `·${String(npc.note).slice(0, 24)}` : '';
-    return `${npc.name}（${known ? `${known}·` : ''}${affinity}${traitText}${skillText}${goal}${note}${
+    return `${npc.name}${npc.alias?'（称呼：'+npc.alias+'）':''}（${known ? `${known}·` : ''}${affinity}${traitText}${skillText}${goal}${note}${
       npc.companion ? '，同行' : ''
     }）`;
   });

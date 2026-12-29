@@ -1,3 +1,4 @@
+import {namedPerson} from './npc-details.js';
 // 只在主动推演时抽取。预览、建档和读档均沿用确认的底色。
 const tones=[
   ['福泽深厚',20,'写出受到的善意、可用的资源和主动选择的余地。允许好事单纯是好事。'],
@@ -41,7 +42,7 @@ export function biographyMessages(facts){
 把出生点的地貌、生计和风俗写进经历。写清主人公喜欢什么、在意谁、为何想修行。让命格自然影响选择和际遇，不照抄属性，不编造能力。家族期望也可以是支持，散修可以出于自由意愿独行，系统可以在幸福的生活中觉醒。
 除非已有事实明确要求，福泽深厚、平安顺遂、平凡寻道、奇遇连连均不安排丧亲、霸凌、背叛、虐待、血仇或被迫修行，不用阴谋、隐患或惨痛代价收尾。无需为制造冲突而写敌人或任务。尊重实际年龄、灵根、境界、已有经历和在世关系。不要在故事末尾附加无关传闻或各地公告。止于开局前，不替玩家行动或发放奖励。
 由你决定叙述顺序、人生转折、家庭结构和人物，不必有师父、亲人或仇敌，不套通用身世套路。只返回 JSON 对象：
-prose 为完整故事（约300至600字，允许分段），clan 为家门或曾栖身的小团体名，temper 为性情，vow 为个人心愿。bonds 为故事中仍在世且可在出生地相遇的人物数组，每人填写 name、relationship、identity、gender、age（当前岁数），无人则为空。可选 timeline 数组记录真实发生的若干 {age,text}，不强求特定年龄。
+prose 为完整故事（约300至600字，允许分段），clan 为家门或曾栖身的小团体名，temper 为性情，vow 为个人心愿。bonds 为故事中仍在世且可在出生地相遇的人物数组，每人在正文中交代具体姓名，不能以父母、姓氏加称呼或职位代替姓名。填写 name、relationship、identity、gender、age（当前岁数）、realm（未修行写凡人）、appearance、personality、mood、life（含 origin、past、goal），无人则为空。可选 timeline 数组记录真实发生的若干 {age,text}，不强求特定年龄。
 仅当故事自然留下适合战斗的旧事时才附 hook 对象，包含 title、lead（线索）、contact（bonds 中的人名）、enemy（对手名）、light（善意的处理方式）、dark（逐利的处理方式）；否则省略。所有叙事字段为纯文本。`},
     {role:'user',content:JSON.stringify(facts)}
   ];
@@ -66,9 +67,15 @@ export function parseBiography(raw,state){
     if(!name || !relationship || names.has(name) || !prose.includes(name)) continue;
     names.add(name);
     const age=Number(n.age);
-    bonds.push({name,relationship,identity:clean(n.identity,24)||'故人',
+    const details={};
+    for(const field of ['realm','appearance','personality','mood','note','faction']){
+      const v=clean(n[field],['appearance','personality','note'].includes(field)?120:40);
+      if(v) details[field]=v;
+    }
+    if(n.life) details.life=Object.fromEntries(['origin','past','goal'].map(k=>[k,clean(n.life[k],120)]));
+    bonds.push(namedPerson(state,{...details,name,relationship,identity:clean(n.identity,24)||relationship,
       gender:['男','女'].includes(n.gender)?n.gender:undefined,
-      age:Number.isInteger(age)&&age>0&&age<=50000?age:undefined});
+      age:Number.isInteger(age)&&age>0&&age<=50000?age:undefined},prose,[...names,...bonds.map(b=>b.name)]));
   }
   const timeline=[];
   for(const e of Array.isArray(data.timeline)?data.timeline.slice(0,12):[]){
@@ -79,6 +86,7 @@ export function parseBiography(raw,state){
   const h=data.hook;
   const hook={quest:clean(h?.title,20),story:clean(h?.lead,120),contact:clean(h?.contact,12),
     enemy:clean(h?.enemy,16),light:clean(h?.light,40),dark:clean(h?.dark,40)};
+  hook.contact=bonds.find(n=>n.alias&&n.alias===hook.contact)?.name||hook.contact;
   const linked=Object.values(hook).every(Boolean)&&bonds.some(n=>n.name===hook.contact);
   return {prose,clan,bonds,timeline,temper:clean(data.temper,24),wish:clean(data.vow,60),...(linked?hook:{})};
 }

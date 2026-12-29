@@ -56,3 +56,25 @@ test('杜绝跨人物、越阶、死亡与缺失资料的推演',()=>{
   n.dead=true;
   assert.equal(writeEpisode(s,n,event),false);
 });
+
+test('多人推演分开记录当下与打算，名单固定，存档后十日回归日常',()=>{
+ const s=game();
+ for(const name of ['柳含烟','萧远山','张三']) s.npcs.push({name,realm:'凡人',location:s.location});
+ const prompt=episodePrompt(s);
+ assert.match(prompt,/柳含烟/);
+ assert.doesNotMatch(prompt,/张三/);
+ assert.doesNotMatch(episodePrompt(s,s.npcs[1]),/沈衡/);
+ const task='比对账簿上两处落款';
+ const batch=[{...event,task},{name:'柳含烟',text:'柳含烟挑出受潮的药草，移到廊下。',task:'挑出受潮的药草',next:'明早翻晒余下的药材'},
+ {name:'张三',text:'张三提着灯笼查看屋檐漏水。',task:'查看屋檐漏水处',next:'找瓦匠修屋顶'}];
+ applyStateDelta(s,parseEvolutionDelta('character',JSON.stringify({npcEpisode:batch})).delta);
+ const loaded=ensureStateDefaults(JSON.parse(JSON.stringify(s)));
+ const [a,b,,outsider]=loaded.npcs;
+ assert.equal(currentTask(a,loaded.time),task);
+ assert.equal(currentTask(b,loaded.time),batch[1].task);
+ assert.equal(outsider.destiny?.episode,undefined);
+ advanceTime(loaded,10);
+ assert.ok(a.destiny.history.some(h=>h.kind==='task' && h.text===task));
+ assert.notEqual(currentTask(a,loaded.time),task);
+ assert.equal(readEpisode({...event,task:'突破至化神期'}),null);
+});
