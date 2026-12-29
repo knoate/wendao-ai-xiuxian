@@ -104,3 +104,32 @@ test('底色随身世存档，不修改人物属性或既有旧档',()=>{
   assert.equal(old.player.stones,s.player.stones);
   assert.equal(old.player.luck,s.player.luck);
 });
+
+test('开局亲族区分同地与远方，保留亲缘记忆，不强派寻亲任务',()=>{
+ const family=[
+  {name:'沈景川',relationship:'父亲',status:'已故',note:'曾教你修伞'},
+  {name:'苏氏',relationship:'母亲',status:'同地',identity:'伞匠',note:'教你挑竹子',age:12},
+  {name:'沈棠',relationship:'姐姐',status:'异地',location:'青牛镇'},
+  {name:'沈柏',relationship:'弟弟',status:'同地',age:60},
+  {name:'沈钧',relationship:'哥哥',status:'失联'}];
+ const draft=parse({...data,family});
+ const s=ensureStateDefaults(JSON.parse(JSON.stringify(start(draft))));
+ assert.equal(s.biography.family.length,5);
+ const mother=s.npcs.find(n=>n.relationship==='母亲');
+ assert.match(mother.name,/^苏..$/);
+ assert.equal(mother.gender,'女');
+ assert.ok(mother.age>s.player.age);
+ const brother=s.npcs.find(n=>n.relationship==='弟弟');
+ assert.equal(brother.gender,'男');
+ assert.ok(brother.age<s.player.age);
+ assert.ok(!s.npcs.some(n=>['沈景川','沈棠','沈钧'].includes(n.name)));
+ assert.match(biographyText(s),/沈景川·已故/);
+ assert.match(biographyText(s),/姐姐·沈棠·异地·青牛镇/);
+ assert.equal(s.quests.length,0);
+});
+test('生父母未知时不凭空捏造亲人，抚养者可同地建档',()=>{
+ const s=start(parse({...data,family:[{relationship:'生母',status:'身世不明',note:'自幼由养父抚养'},{relationship:'养父',name:'沈舟',status:'同地'}]}));
+ assert.match(biographyText(s),/生母·身世不明/);
+ assert.equal(s.npcs.filter(n=>n.relationship==='养父').length,1);
+ assert.ok(!s.npcs.some(n=>n.relationship==='生母'));
+});

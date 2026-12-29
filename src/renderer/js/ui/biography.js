@@ -5,7 +5,8 @@ export function lifeRecord(state,preview=false){
   const b=state.biography;
   if(!b) return null;
   const past=state.chronicles?.oldDebt;
-  const rows=b.bonds.map(person=>{
+  const family=b.source==='ai'?b.family||[]:[];
+  const rows=b.bonds.filter(person=>!family.some(r=>r.name===person.name)).map(person=>{
     const n=state.npcs.find(n=>n.name===person.name) || person;
     return el('div',{class:'bio-person'},el('b',{},n.name+' · '+n.relationship),
       el('span',{},[n.identity,n.age && n.age+'岁',n.realm,n.location,'好感 '+(n.affinity??0)].filter(Boolean).join(' · ')));
@@ -14,6 +15,9 @@ export function lifeRecord(state,preview=false){
     b.tone?el('div',{class:'field-hint'},'人生底色 · '+b.tone):null,
     el('b',{},[b.clan,b.temper].filter(Boolean).join(' · ')),
     b.prose?el('p',{style:'white-space:pre-line'},b.prose):el('p',{},'本局未撰写身世。'),
+    family.length?el('details',{open:preview},el('summary',{},'开局亲族 · '+family.length+' 人'),
+      ...family.map(r=>el('div',{class:'bio-person'},el('b',{},[r.relationship,r.name].filter(Boolean).join(' · ')),
+        el('span',{},[r.status,r.location,r.note].filter(Boolean).join(' · '))))):null,
     b.wish?el('p',{},'心愿 · '+b.wish):null,
     b.timeline.length?el('details',{},el('summary',{},'前尘年谱'),
       ...b.timeline.map(e=>el('div',{class:'bio-year'},el('b',{},e.age+'岁'),el('span',{},e.text)))):null,

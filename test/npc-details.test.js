@@ -53,3 +53,41 @@ test('亲属关系不会默认为陌生，也不继承被观察者的修为',()=
  assert.equal(s.npcs[0].relationship,'母亲');
  assert.equal(s.npcs[0].realm,'凡人');
 });
+test('旧版苏氏保留本姓和称呼，读档及再次出现不重复建人',()=>{
+ const s=start();
+ s.biography={prose:'母亲苏氏递来一只包袱。',bonds:[{name:'苏氏'}]};
+ s.npcs=[{id:'su',name:'苏氏',relationship:'友善',realm:'凡人',identity:'乡民',gender:'男',inferred:{identity:true,gender:true},detailsVersion:1}];
+ ensureStateDefaults(s);
+ const n=s.npcs[0];
+ assert.match(n.name,/^苏..$/);
+ assert.equal(n.alias,'苏氏');
+ assert.equal(n.gender,'女');
+ assert.equal(n.identity,'母亲');
+ assert.equal(s.biography.bonds[0].name,n.name);
+ const saved=n.name;
+ ensureStateDefaults(s);
+ upsertNpc(s,{name:'苏氏',mood:'欣慰'});
+ assert.equal(s.npcs.length,1);
+ assert.equal(s.npcs[0].name,saved);
+});
+test('新身世套名同步到正文年表，保留原有姓名与复姓',()=>{
+ const s=start();
+ const prose='萧远山是家中掌事的伯父，萧怀安平日守着玉矿的账房。母亲苏氏在院里晾晒药草，叮嘱你出门在外要懂得照顾自己。你从小就在这座老宅中长大。';
+ const bio=parseBiography(JSON.stringify({clan:'萧家',prose,bonds:['萧远山','萧怀安','苏氏'].map(name=>({name,relationship:'友善'})),timeline:[{age:5,text:'萧怀安教你写字'}]}),s);
+ assert.doesNotMatch(bio.prose,/萧远山|萧怀安/);
+ for(const n of bio.bonds.slice(0,2)) assert.ok(n.name.startsWith('萧')&&bio.prose.includes(n.name));
+ assert.equal(bio.timeline[0].text,bio.bonds[1].name+'教你写字');
+ assert.equal(bio.bonds[2].relationship,'母亲');
+ upsertNpc(s,{name:'萧远山'});
+ upsertNpc(s,{name:'欧阳氏'});
+ assert.equal(s.npcs[0].name,'萧远山');
+ assert.match(s.npcs[1].name,/^欧阳..$/);
+});
+test('姓氏称呼优先采用剧情中的本名或闺名',()=>{
+ for(const text of ['母亲苏氏，本名苏晚棠。','母亲苏氏，闺名晚棠。']){
+  const s=start();
+  upsertNpc(s,{name:'苏氏'},text);
+  assert.equal(s.npcs[0].name,'苏晚棠');
+  assert.equal(s.npcs[0].alias,'苏氏');
+ }
+});

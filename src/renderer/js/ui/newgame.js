@@ -1320,7 +1320,9 @@ export function openNewGame({
         draft={...result,tone:tone.name};
         draftKey=key;
         skipLife=false;
-        lifeStatus.textContent='踏入仙途后保存。重写会重新抽取不同的人生底色。';
+        lifeStatus.textContent=result.family.length
+          ?'已整理开局亲族。踏入仙途后保存，重写会重新抽取人生底色。'
+          :'本次推演未列出亲族。可重写身世补充，或沿用当前故事。';
       }else lifeStatus.textContent=draft?'重写失败，已保留原稿。':'未收到完整身世，请重试或跳过。';
     }catch{
       lifeStatus.textContent='推演失败，请检查模型配置后重试或跳过。';
@@ -1334,7 +1336,7 @@ export function openNewGame({
     draft=null;
     lifeStatus.textContent='已跳过，本局不预设身世。';
   });
-  if(generateLife) lifeStatus.textContent='每次推演或重写调用一次 AI，踏入仙途时直接使用已确认的身世。';
+  if(generateLife) lifeStatus.textContent='AI 将结合出身推演家人、成长经历与去向。每次推演或重写调用一次，开局沿用已确认的身世。';
   else lifeStatus.textContent='未配置身世推演模型，本局不预设身世。可在设置中配置后重新开局。';
   panels[4].append(title('前尘身世'),lifeStatus,row(write,skip),lifeView);
   panels[4].append(sheet,hint('若有未分配的属性点，开局后不再保留。'));

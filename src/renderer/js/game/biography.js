@@ -289,6 +289,8 @@ export function biographyText(s){
   const result=s.chronicles?.oldDebt;
   if(b.source==='ai') return [b.prose && '身世：'+b.prose,
     b.prose && b.clan && '家门：'+b.clan,b.prose && b.site && '开局地点：'+b.site,
+    b.family?.length && '开局亲族（亲缘固定，去向以后续剧情为准，已故者不可复生）：'+b.family.map(r=>
+      [r.relationship,r.name,r.status,r.location,r.note].filter(Boolean).join('·')).join('；'),
     b.temper && '性情：'+b.temper,names && '旧日关系：'+names,
     b.timeline?.length>0 && '年谱：'+b.timeline.map(e=>e.age+'岁'+e.text).join('；'),
     b.wish && '心愿：'+b.wish,result?'旧事已决：'+result.ending:b.quest && '未了旧事：'+b.story].filter(Boolean).join('\n');

@@ -585,7 +585,7 @@ async function openNewGameDialog(rebirth) {
     let timer;
     try{
       const result=await Promise.race([
-        getApi().llm.chat(id,messages,{route:'opening',temperature:0.95,maxTokens:2200}),
+        getApi().llm.chat(id,messages,{route:'opening',temperature:0.95,maxTokens:3600}),
         new Promise(resolve=>{timer=setTimeout(()=>{
           resolve(null);
           Promise.resolve(getApi().llm.abort(id)).catch(()=>{});

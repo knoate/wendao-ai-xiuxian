@@ -1,6 +1,9 @@
 import {createRng} from '../util/rng.js';
 
 const title=/^(?:([\u4e00-\u9fff])?(父|母|猎户|夫子|族老|家族老|掌柜|长老|管事|师兄|师姐|师弟|师妹|道友|夫人|执事|家主|掌门|宗主|师傅|师父|大叔|大娘)|.家长老|药铺掌柜|中年男子|中年妇人|青年男子|年轻女子|父亲|母亲|爹爹|娘亲|爹|娘|老药翁|店小二|老者|老人|少年|少女|妇人|路人|摊主|药童|守卫|弟子|黑衣人|白衣人|神秘人|陌生人|无名氏|某人|未知|不详)$/;
+const clanTitle=/^(欧阳|上官|司马|诸葛|慕容|南宫|皇甫|公孙|令狐|长孙|宇文|夏侯|[\u4e00-\u9fff])氏$/;
+const isTitle=name=>title.test(name)||clanTitle.test(name);
+export const namingRule='新人物按家风、辈分、地域和生计取名，单名双名交错，避免反复使用远山、怀安等惯用名。已登场人物沿用原名。姓加氏只是称呼，须保留本姓另给完整姓名，交代与主角的具体亲缘。';
 const missing=v=>!v || /^(?:未知|不详|不明|境界不详|暂无|无记录|不清楚|未透露|未说明|—)$/.test(v);
 const cultivator=/修士|弟子|长老|真人|散修|掌门|宗主|剑修|魔修|天骄|执事|道友|丹师|师兄|师姐|师妹|师弟/;
 function randomFor(key){
@@ -21,26 +24,38 @@ export function findPerson(s,name){
 }
 
 // 对同一存档和称呼稳定取名，不消耗游戏随机数。
-export function namedPerson(s,raw,story='',reserved=[]){
+export function namedPerson(s,raw,story='',reserved=[],newBiography=false){
   const name=typeof raw.name==='string'?raw.name.trim():'';
   if(!name) return raw;
   story=String(story||'');
   const existing=findPerson(s,name);
   if(!raw.distinct&&existing?.alias===name) return {...raw,name:existing.name};
   const match=title.exec(name);
-  if(!match) return raw;
+  const clan=clanTitle.exec(name);
+  const stock=newBiography && /^[\u4e00-\u9fff](远山|怀安)$/.test(name);
+  if(!match && !clan && !stock) return raw;
+  if(clan){
+    const mother=story.includes('母亲'+name)||story.includes('娘亲'+name)||story.includes(s.name+'之母'+name);
+    if(mother && (!raw.relationship || /^(友善|陌生|亲人|家人)$/.test(raw.relationship)))
+      raw={...raw,relationship:'母亲'};
+  }
   const kin=parent(s,raw);
-  const known=kin&&s.npcs.find(n=>n!==raw&&n.name!==name&&parent(s,n)===kin&&!title.test(n.name));
+  const known=!stock&&kin&&s.npcs.find(n=>n!==raw&&n.name!==name&&parent(s,n)===kin&&
+    !isTitle(n.name)&&(!clan||n.name.startsWith(clan[1])));
   if(known) return {...raw,name:known.name,alias:name};
   const rng=randomFor(s.id+'|'+name+'|'+(raw.faction||''));
   const pick=list=>list[rng.int(0,list.length-1)];
-  const surname=kin==='母亲'||name==='师父'?pick('沈陆柳温顾宋林裴江秦叶程'):
-    match[1] || (kin==='父亲'?s.name[0]:pick('沈陆柳温顾宋林裴江秦叶程'));
-  const stated=story.split(name).slice(1).map(t=>t.match(/^[，、（(：:\s]*(?:本名|名叫|名为|真名|叫做|名唤|名讳)[叫是为：:\s]*([\u4e00-\u9fff]{2,3})(?=[，。；、）)\s]|$)/)?.[1]).find(Boolean);
+  const surname=clan?.[1] || (stock?name[0]:kin==='母亲'||name==='师父'?pick('沈陆柳温顾宋林裴江秦叶程'):
+    match[1] || (kin==='父亲'?s.name[0]:pick('沈陆柳温顾宋林裴江秦叶程')));
+  const stated=story.split(name).slice(1).map(t=>t.match(/^[，、（(：:\s]*(?:本名|名叫|名为|真名|叫做|名唤|名讳|闺名|原名)[叫是为：:\s]*([\u4e00-\u9fff]{2,4})(?=[，。；、）)\s]|$)/)?.[1]).find(Boolean);
   const used=new Set([s.name,...s.npcs.map(n=>n.name),...reserved,...(s.ensemble?.strangers||[]).map(n=>n.name)]);
-  let full=stated && !title.test(stated)&&!used.has(stated)?stated:'';
-  while(!full||used.has(full)) full=surname+pick('清云怀听景知明远初秋玉长静怀昭亦灵书')+pick('安衡宁川舟言微容月澜松玉尘青行兰雪霜');
-  return {...raw,name:full,alias:name,identity:missing(raw.identity)?kin||match[2]||name:raw.identity};
+  // “苏氏，闺名晚棠”只给出了名，沿用已知的姓。
+  const explicit=clan && stated && stated.length<=2 && !stated.startsWith(surname)?surname+stated:stated;
+  let full=explicit && !isTitle(explicit)&&!used.has(explicit)?explicit:'';
+  const first='清云听景知明初秋玉长静昭亦灵书承庭如令怀元行映思嘉维成绍季修佩兰若以允敬素';
+  const last='衡宁川舟言微容月澜松玉尘青行兰雪霜茵棠芷绮禾筠岚瑾枝竹平柏然恪谦策砚朴淳泉照溪柳';
+  while(!full||used.has(full)) full=surname+(stock && rng.int(0,4)===0?'':pick(first))+pick(last);
+  return {...raw,name:full,...(stock?{}:{alias:name}),identity:missing(raw.identity)?kin||match?.[2]||(clan?'妇人':raw.identity):raw.identity};
 }
 
 export function completePerson(s,n,story=''){
@@ -58,7 +73,7 @@ export function completePerson(s,n,story=''){
     n[key]=value;
     (n.inferred??={})[key]=true;
   };
-  fill('gender',/母亲|娘亲|师姐|师妹|女修|女子|夫人|妇人|少女|大娘|姑娘/.test(role)?'女':
+  fill('gender',clanTitle.test(n.alias)||/母亲|娘亲|师姐|师妹|女修|女子|夫人|妇人|少女|大娘|姑娘/.test(role)?'女':
     /父亲|师兄|师弟|男修|男子|汉子|大叔|少年/.test(role)?'男':pick(['男','女']));
   const described=[n.note,...clauses.map(t=>t.split(t.includes(n.name)?n.name:n.alias)[1]?.split(/看着|望向|看向|注视|打量|扶起|遇见|听说|望着/)[0])].filter(Boolean).join('，');
   const statedRealm=described.match(/(?:炼气|练气)期?[一二三四五六七八九十0-9]+层|(?:筑基|结丹|金丹|元婴|化神|炼虚|合体|大乘|渡劫)(?:期)?(?:初期|中期|后期|大圆满)|凡人/)?.[0];
@@ -110,6 +125,7 @@ export function linkPerson(s,from,to){
   const ref=(obj,key)=>{if(obj?.[key]===from) obj[key]=to;};
   const names=list=>Array.isArray(list)?list.map(x=>x===from?to:x):list;
   ref(s.biography,'contact');
+  for(const n of s.biography?.family||[]) ref(n,'name');
   for(const n of s.biography?.bonds||[]) ref(n,'name');
   for(const q of s.quests||[]){
     ref(q,'npc');ref(q.arc,'npc');ref(q.arc,'enemy');
@@ -129,11 +145,15 @@ export function linkPerson(s,from,to){
 
 export function repairPeople(s){
   for(const n of s.npcs){
-    if(n.detailsVersion===1) continue;
+    if(n.detailsVersion===1 && !clanTitle.test(n.name)) continue;
     const named=namedPerson(s,n,s.biography?.prose||'');
     if(named.name!==n.name&&!s.npcs.some(x=>x.name===named.name)){
       linkPerson(s,n.name,named.name);
       Object.assign(n,named);
+    }
+    if(clanTitle.test(n.alias)){
+      if(n.inferred?.gender || missing(n.gender)) n.gender='女';
+      if(parent(s,n) && (n.inferred?.identity || missing(n.identity))) n.identity=parent(s,n);
     }
     completePerson(s,n);
     if(!n.realm) {n.realm='炼气期一层';(n.inferred??={}).realm=true;}
