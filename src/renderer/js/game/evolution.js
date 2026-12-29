@@ -1,3 +1,4 @@
+import { sceneRule, sceneContext } from './npc-scene.js';
 import {petText} from './spirit-care.js';
 import {foundationText,foundationRule} from './foundation.js';
 import {lineageText,speciesRule} from './bestiary.js';
@@ -80,7 +81,8 @@ function characterSnapshot(state,focus) {
     `已会功法：${(player.skills || []).join('、') || '无'}`,
     `门派：${player.sect?.name || '无门无派'}${player.sect?.rank ? `（${player.sect.rank}）` : ''}`,
     `已知灵兽：${(state.beasts||[]).slice(-6).map(b=>b.name+"·"+lineageText(b)+petText(b)).join("；")}`,
-    `在场与相识人物：${npcs || '无'}`,
+    sceneContext(state),
+    `相识人物：${npcs || '无'}`,
     biographyText(state),
     ensembleContext(state,focus),
     factionContext(state,focus,true),
@@ -115,13 +117,14 @@ const STAGE_SYSTEM = {
     '可用字段：',
     MEMORY_RULES,
     profileRule,
+    sceneRule,
     '势力声望变化另用 factions:[{"name":"势力名","type":"sect","reputation":5,"note":"近况"}]，声望填增减值。',
     '"exp": 修为增量（整数，寻常修炼约为本层需求的 5%-10%，苦修或机缘最多 30%；正文未写修炼则为 0 或省略）',
     '"hp"/"spirit": 气血、灵力变化量（整数，可为负；受伤、施法、恢复都要对应正文）',
     '年岁由日历结算，禁止自行增龄',
     STUDY_RULE, DESIGN_HINT,
     '只为主角明确学成的技能写 skills 和 skillDefs。旁观、尝试、失败、获得秘籍和他人施法均不算学会。skillDefs 每项给 name、kind(active/passive/art)、desc、element。主动给 power、cost、mechanic(direct/heal/shield/freeze/burn 等)，功法被动给 passive 如 {"spirit":10}。',
-    '"npcs": [{"name":"人物名","realm":"炼气三层","traits":["命格id"],"life":{"origin":"出身","past":"过往","goal":"所求"},"relationship":"关系","affinity":好感增减后的数值,"skills":[{"name":"新习得的术法","type":"attack","power":30}],"note":"一句话"}] 新结识、习得新本领或关系明显变化时给出，已有明确境界者由本地日历修行，禁止改写其境界及年龄',
+    '"npcs": [{"name":"人物名","realm":"炼气三层","traits":["命格id"],"life":{"origin":"出身","past":"过往","goal":"所求"},"relationship":"关系","affinity":好感增减后的数值,"skills":[{"name":"新习得的术法","type":"attack","power":30}],"note":"一句话"}] 新结识、进出场、习得新本领或关系明显变化时给出，已有明确境界者由本地日历修行，禁止改写其境界及年龄',
     '人物与主角遵循同一套规则：战力由境界、根基与命格决定，只随其自身境界和经历变化，不因是主角的敌人或朋友而虚高或削弱。',
     '"quests": [{"title":"任务名","status":"active|done|failed","desc":"…"}] 任务接取、推进或完成时给出，更新须复用原 id。结构化目标可写 objectives:[{text,type,target,count}]，type 为 collect|deliver|visit|learn|kill|realm|craft|explore|resolve，系统验证后结算；勿代扣交付物或重复发奖',
     '"sect": {"name":"门派名","rank":"身份","contribution":0} 门派身份变化时给出',

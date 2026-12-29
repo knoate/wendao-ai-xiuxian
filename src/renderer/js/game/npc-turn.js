@@ -1,3 +1,4 @@
+import { present, witnessedStory } from './npc-scene.js';
 import {living} from './npc-destiny.js';
 import {profileFor,writeEpisode} from './npc-episode.js';
 import {formatTime,normalizeTime} from './time.js';
@@ -5,12 +6,12 @@ import {questDay} from './quest-progress.js';
 import {extractJsonText} from './evolution.js';
 
 const stamp=t=>(questDay({time:t})-1)*24+t.hour;
-export const present=(s,n)=>!!n.companion || !!s.location && n.location===s.location;
+export { present };
 export function turnMessages(s,n,since,story=''){
   const from=normalizeTime(since),to=normalizeTime(s.time);
   const hours=Math.max(0,stamp(to)-stamp(from));
   const here=present(s,n);
-  const known=here?story.split(/[。！？\n]/).filter(line=>n.companion||[n.name,n.alias].some(x=>x&&line.includes(x))).join('。').slice(-600):'';
+  const known=witnessedStory(s,n,story);
   const context={
     主角:s.name,回合:s.turn,起点:formatTime(from),当前:formatTime(to),经过小时:hours,
     时间约束:!hours?'时间未推进，只写即时反应或维持原状。':hours<24?'仅推进眼前能做完的小步骤，不得跨日赶路或完成长期计划。':

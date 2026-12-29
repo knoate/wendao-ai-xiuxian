@@ -61,7 +61,7 @@ function combat(s,target){
     if(!sagaChoices(s,q).some(([key])=>key==='fight')) return blocked('请先前往'+questDestination(s,q)+'再迎战。');
     return action('fight',state=>questAction(state,q.id,'fight'));
   }
-  const local=s.npcs.filter(n=>living(n)&&!n.companion&&n.location?.split(' · ').includes(currentMapNode(s.map).name));
+  const local=s.npcs.filter(n=>!n.companion&&npcAtPlayerLocation(s,n));
   const enemies=local.filter(n=>pronoun?n.affinity<=-60:n.name===target);
   if(enemies.length===1){
     if(s.player.hp<=1) return blocked('气血不足，先服药或调息。');
@@ -109,7 +109,7 @@ export function planStoryAction(s,raw){
     const n=s.npcs.find(n=>n.name===name);
     if(!n) return null;
     if(!living(n)) return blocked(name+'已故。');
-    if(!n.companion && (!n.location || !npcAtPlayerLocation(s,n))) return blocked(name+'不在此地。');
+    if(!npcAtPlayerLocation(s,n)) return blocked(name+'不在此地。');
     if(invite[3]) return action('learn',state=>learnFromNpc(state,n));
     if(!!invite[1]===!!n.companion) return blocked(n.companion?'已在同行。':'此人没有同行。');
     return action('companion',state=>toggleCompanion(state,n));

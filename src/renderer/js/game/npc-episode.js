@@ -1,3 +1,4 @@
+import { present, sceneLocation } from './npc-scene.js';
 import {lifeSummary} from './autonomy.js';
 import {publicPath} from './ensemble.js';
 import { currentTask, living, remember, bondLabel } from './npc-destiny.js';
@@ -12,7 +13,7 @@ export function waitDays(state,npc) {
 // 每人独立冷却，先照顾没有近况的人，再按上次推演日期轮换。
 export function episodeCandidates(state) {
   if (!state?.time || state.flags?.dead || state.flags?.ascended) return [];
-  const priority=n=>Number(!!n.companion)*100+Number(!!n.location && n.location===state.location)*20+Math.abs(Number(n.affinity)||0);
+  const priority=n=>Number(!!n.companion)*100+Number(present(state,n))*20+Math.abs(Number(n.affinity)||0);
   return (state.npcs||[]).filter(n=>living(n)&&!waitDays(state,n))
     .sort((a,b)=>(a.destiny?.episode?.day??-1)-(b.destiny?.episode?.day??-1)||priority(b)-priority(a)).slice(0,3);
 }
@@ -27,7 +28,7 @@ export function profileFor(state,npc) {
   return {
     已结算经历:npc.course?.records.slice(-3).map(r=>r.text),师友灵兽:lifeSummary(npc),
     际遇:npc.way?publicPath(npc):undefined,姓名:npc.name,身份:npc.identity,境界:npc.realm,性情:npc.personality,门派:npc.faction,
-    所在:npc.location||'未知，不安排跨地相遇',同行:!!npc.companion,关系:npc.relationship,
+    所在:sceneLocation(state,npc),在场:present(state,npc),同行:!!npc.companion,关系:npc.relationship,
     近况:String(npc.note||'').slice(0,100),所长:npc.tradeSkill,身体状况:npc.status,所求:npc.life?.goal,过往:String(npc.life?.past||'').slice(0,70),参考日常:currentTask(npc,state.time),
     取材方向:['从本行日常里做一次有代价的选择','旧事留下的误会或小小转机','追求目标时发现自己判断有误','守诺与自身利益的取舍','一次寻常的尝试和意外收获'][(Math.floor(questDay(state)/10)+npc.name.codePointAt(0))%5],
     上次:recent && [recent.date,recent.text,recent.next],

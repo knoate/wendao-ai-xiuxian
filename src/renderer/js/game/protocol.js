@@ -384,6 +384,7 @@ export function parseStateDelta(raw, options = {}) {
       const name = textField(value?.name, 40);
       if (!name) continue;
       const npc = { name };
+      if (typeof value.present === 'boolean') npc.present = value.present;
       if (Array.isArray(value.elements)) npc.elements=value.elements.filter(x=>typeof x==='string').slice(0,2);
       for (const k of ['root','distinct']) if (textField(value[k],14)) npc[k]=textField(value[k],14);
       const gender = textField(value.gender, 4);

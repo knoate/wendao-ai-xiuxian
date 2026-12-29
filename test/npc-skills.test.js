@@ -99,6 +99,7 @@ test('向人物请教可习得对方技能并进入技能库', () => {
     realm: '炼气八层',
     identity: '七玄门弟子',
     relationship: '友善',
+    location: state.location,
     affinity: 60
   });
   const npc = state.npcs.find((item) => item.name === '厉飞雨');

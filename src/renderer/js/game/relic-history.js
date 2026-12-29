@@ -1,3 +1,4 @@
+import { present } from './npc-scene.js';
 import { manualSet } from './heritage.js';
 import { getItemDef, equipmentQuality, equipmentCost, equipmentLoad, equipmentCapacity } from './stats.js';
 import { getSkillDef } from './skills.js';
@@ -61,8 +62,7 @@ export function appraise(state,id) {
 
 export function canWitness(state,npc) {
   if (!npc?.name || npc.dead || npc.status==='dead' || npc.name===state.name) return false;
-  const here=state.location?.split(' · ')[0];
-  return npc.companion || !!(here && npc.location && (npc.location===state.location || npc.location===here));
+  return present(state, npc);
 }
 
 export function hostile(npc) {

@@ -1,3 +1,4 @@
+import { settleScene } from './npc-scene.js';
 import {namedPerson,completePerson,repairPeople,linkPerson,findPerson} from './npc-details.js';
 import {autonomousDay} from './autonomy.js';
 import {initPet,growPets} from './spirit-care.js';
@@ -2134,6 +2135,7 @@ export function upsertNpc(state, npc, story='') {
       if (['skills', 'traits', 'life'].includes(key)) continue;
       if (npc[key] === undefined || npc[key] === '') continue;
       if(found.way && ['realm','age','location','gender','identity','faction'].includes(key)) continue;
+      if (key === 'location' && found.location !== npc.location) delete found.sceneAbsentAt;
       if(found.inferred) delete found.inferred[key];
       found[key] = key === 'age' ? Math.round(Number(npc.age)) : npc[key];
     }
@@ -2517,7 +2519,10 @@ function addMapPlaces(state, entries) {
 
 function syncCompanionLocations(state) {
   for (const npc of state.npcs || []) {
-    if (npc.companion) npc.location = state.location;
+    if (npc.companion) {
+      if (npc.location !== state.location) delete npc.sceneAbsentAt;
+      npc.location = state.location;
+    }
   }
   for (const b of state.beasts || []) if (b.status==='bonded') b.location=state.location;
 }
@@ -2675,7 +2680,8 @@ export function leaveMapPlace(state) {
 /**
  * 应用模型返回的数值增量（已通过 protocol 白名单校验）。
  */
-export function applyStateDelta(state, delta, {narrative='',journey=delta,commissionBatch=null}={}) {
+export function applyStateDelta(state, delta, {narrative='',journey=delta,commissionBatch=null,sceneReports=null}={}) {
+  const origin = state.location, reports = sceneReports || [];
   excludeTravelCharge(state,delta,journey,narrative);
   const player = state.player;
   const changes = [];
@@ -2879,6 +2885,7 @@ export function applyStateDelta(state, delta, {narrative='',journey=delta,commis
     const blocked=npcFactionBlock(state,npc,existed);
     if(blocked){events.push(blocked);continue;}
     if (upsertNpc(state,npc,narrative)) {
+      reports.push({name:npc.name, present:npc.present, location:npc.location});
       if(npc.alias || named.name!==raw.name) linkPerson(delta,raw.name,npc.name);
       changes.push(existed ? `人物近况「${npc.name}」` : `结识「${npc.name}」`);
     }
@@ -3006,6 +3013,7 @@ export function applyStateDelta(state, delta, {narrative='',journey=delta,commis
     state.summary = delta.summary.trim().slice(0, 220);
   }
 
+  if (!sceneReports && (narrative || reports.length)) settleScene(state,narrative,reports,origin);
   syncQuests(state);
   syncFactions(state);
   return { changes, events };

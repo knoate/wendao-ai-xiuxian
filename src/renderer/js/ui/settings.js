@@ -1,3 +1,4 @@
+import { introSettings } from './intro.js';
 import {chatOptions,visionProbe} from './chat-options.js';
 import {routeEditor} from './model-routes.js';
 import { liteEffects,setLiteEffects } from './battle-quality.js';
@@ -1700,6 +1701,7 @@ export async function openSettings({ onSaved } = {}) {
       readingMotion,
       '减少界面动画'
     ),
+    introSettings(),
     el(
       'label',
       { class: 'checkbox-field' },

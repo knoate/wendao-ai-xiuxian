@@ -1,3 +1,4 @@
+import { present } from './npc-scene.js';
 import {noBond,limitBond} from './legend.js';
 import {storyEvent} from './story-events.js';
 import { plant } from './causality.js';
@@ -17,16 +18,13 @@ export function companionCount(state) {
 }
 
 export function npcAtPlayerLocation(state, npc) {
-  const where = String(npc?.location || '').trim();
-  const here = String(state?.location || '').trim();
-  if (!where || !here) return true;
-  return where.includes(here) || here.includes(where);
+  return present(state, npc);
 }
 
 const INTERACTION_KEYS = ['talk', 'gift', 'learn', 'offend'];
 
 export function canInteract(state, npc, action) {
-  if (!state || !living(npc)) return false;
+  if (!present(state,npc)) return false;
   const turns = npc.actionTurns || {};
   if (action) return Number(turns[action]) !== Number(state.turn);
   return INTERACTION_KEYS.some((key) => Number(turns[key]) !== Number(state.turn));
@@ -68,6 +66,7 @@ function applyAffinity(state,npc, delta) {
 
 export function talkToNpc(state, npc) {
   if (!state || !npc) return { ok: false, message: '人物不存在。' };
+  if (!present(state,npc)) return { ok:false, message:'此人不在场，需先与其会面。' };
   if (!canInteract(state, npc, 'talk')) return { ok: false, message: '本回合已与其交谈，且待下回。' };
   let recognition = '';
   for (const id of Object.values(state.player.equipment || {})) {
@@ -101,6 +100,7 @@ export function talkToNpc(state, npc) {
 
 export function giftToNpc(state, npc, itemId) {
   if (!state || !npc) return { ok: false, message: '人物不存在。' };
+  if (!present(state,npc)) return { ok:false, message:'此人不在场，需先与其会面。' };
   if (!canInteract(state, npc, 'gift')) return { ok: false, message: '本回合已赠过礼，且待下回。' };
   if (!itemId) return { ok: false, message: '请选择要赠出的物品。' };
   const def = getItemDef(state, itemId);
@@ -117,6 +117,7 @@ export function giftToNpc(state, npc, itemId) {
 
 export function learnFromNpc(state, npc, { random = Math.random } = {}) {
   if (!state || !npc) return { ok: false, message: '人物不存在。' };
+  if (!present(state,npc)) return { ok:false, message:'此人不在场，需先与其会面。' };
   if (!canInteract(state, npc, 'learn')) return { ok: false, message: '本回合已向其请教，且待下回。' };
   const affinity = npcAffinity(npc);
   const base = Math.max(2, Math.round(stageNeed(state.player) * 0.04));
@@ -154,6 +155,7 @@ export function learnFromNpc(state, npc, { random = Math.random } = {}) {
 
 export function offendNpc(state, npc) {
   if (!state || !npc) return { ok: false, message: '人物不存在。' };
+  if (!present(state,npc)) return { ok:false, message:'此人不在场，需先与其会面。' };
   if (!canInteract(state, npc, 'offend')) return { ok: false, message: '本回合已与其冲突，且待下回。' };
   applyAffinity(state,npc, -25);
   npc.relationship = relationForAffinity(npcAffinity(npc), npc.relationship);

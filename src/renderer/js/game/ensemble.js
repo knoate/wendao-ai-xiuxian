@@ -218,6 +218,7 @@ export function societyDay(s,time,people,remember,connect){
       if(destination!==n.location){
         remember(n,time,'为'+n.life.goal+'，从'+n.location+'前往'+destination+'。','journey');
         n.location=destination;
+        delete n.sceneAbsentAt;
       }
     }
     if(a.months%6===0){

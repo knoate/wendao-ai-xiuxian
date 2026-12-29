@@ -1,3 +1,4 @@
+import { present, sceneRule, sceneContext } from './npc-scene.js';
 import {lifeSummary,publicLives} from './autonomy.js';
 import {petText} from './spirit-care.js';
 import {ecologyContext} from './ecology.js';
@@ -139,6 +140,7 @@ const NPC_RULES = [
   '已知人物的年龄和明确境界以日历演化为准，禁止凭空跳阶。人物近况中的打算尚未实现，除非主角亲见或有人告知，不得让主角自动知晓私事。',
   '【人物协议】这个世界不为玩家一人而转动：有名有姓的人物和主角一样，有自己的境界、命格、本领与人生，不会因为与主角为敌就变弱，也不会因为亲近主角就凭空变强。剧情出现新的有名有姓的人物，或重要人物的身份、境界、势力、关系、近况变化时，在 <state> 中加入（无变化则省略）：',
   '"npcs":[{"name":"姓名","gender":"男|女","age":20,"realm":"炼气三层","identity":"身份","faction":"门派或势力","location":"所在地","personality":"性格","appearance":"外貌","traits":["命格id"],"life":{"origin":"出身来历","past":"过往经历","goal":"自己的所求所图"},"relationship":"陌生|友善|亲近|敬重|爱慕|敌视|仇敌|畏惧","affinity":0,"note":"近况与对玩家的态度","skills":[{"name":"术法名","type":"attack|poison|stun|heal","power":30,"value":8,"turns":3,"chance":30,"desc":"一句描述","element":"metal|fire|water|wood|thunder|ice|wind|earth|dark|light","effect":{"preset":"burst|slash|bloom|beam|storm|shield","projectile":"orb|blade|bolt|none","color":"#aabbcc"}}]}]',
+  sceneRule,
   '人物的战力由境界、根基与命格决定，与主角同一套规则，不需要另写属性；境界写清楚，战力便自动落在对应区间。',
   'traits 为该人物自己的命格，填命格 id，最多三个；凡人可以没有。命格属于人物本身，不会因主角需要而增减。',
   'life 写这个人物自己的人生：origin 出身来历，past 过往经历（可以是与主角无关的旧事），goal 他自己的所求所图，不要写成只围绕主角转的附庸。已有人物这些字段未变化时省略。',
@@ -266,7 +268,7 @@ const BEAST_SNAPSHOT_LIMIT = 8;
 function npcSnapshotScore(npc, state) {
   let score = 0;
   if (npc.companion) score += 10000;
-  if (npc.location && state.location && npc.location === state.location) score += 5000;
+  if (present(state,npc)) score += 5000;
   const affinity = npcAffinity(npc);
   score += Math.abs(affinity) * 8;
   if (npc.relationship && npc.relationship !== '陌生') score += 1200;
@@ -441,6 +443,7 @@ export function buildSnapshot(state,focus='',{separateOrigin=false}={}) {
     legendaryContext(state),
     mythicContext(state),
     ensembleContext(state,focus),
+    sceneContext(state),
     factionContext(state,focus),
     state.lifePath?.choices?.length
       ? `前半生：${state.lifePath.choices
@@ -710,7 +713,7 @@ export function buildMessages({
   const guide = [
     societyRules,
     narrativeGuide(state, userInput, prefs),
-    speakers.length ? '上段发言者：' + speakers.join('、') + '。仅供承接称谓，是否在场以上文为准。' : '',
+    speakers.length ? '上段发言者：' + speakers.join('、') + '。仅供承接称谓，是否在场以当前人物分组为准。' : '',
     optionsEnabled ? '选项可结合前述主角当前的术法和物品，勿拿世界设定中的宝物当作已有物品。' : ''
   ].filter(Boolean).join('\n');
   messages.push({role:'system',content:guide});

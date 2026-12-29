@@ -1,3 +1,4 @@
+import { sceneLocation } from '../game/npc-scene.js';
 import {lifeSummary} from '../game/autonomy.js';
 import {foundationText} from '../game/foundation.js';
 import { episodePrompt, waitDays, writeEpisode } from '../game/npc-episode.js';
@@ -76,6 +77,7 @@ function renderNpcProfile(container, state, npc, ctx) {
   const kind = npcRelationKind(relation);
   const affinity = npcAffinity(npc);
   const percent = Math.round((affinity + 100) / 2);
+  const away = !npcAtPlayerLocation(state,npc);
   const used = {
     talk: !canInteract(state, npc, 'talk'),
     gift: !canInteract(state, npc, 'gift'),
@@ -202,7 +204,7 @@ function renderNpcProfile(container, state, npc, ctx) {
       el('span', { class: `tag mini rel-${kind}` }, relation),
       npc.companion ? el('span', { class: 'tag mini npc-tag-companion' }, '同行') : null,
       npc.faction ? el('span', { class: 'tag mini' }, npc.faction) : null,
-      npc.location ? el('span', { class: 'tag mini' }, npc.location) : null
+      el('span', { class: 'tag mini' }, sceneLocation(state,npc))
     ),
     el(
       'div',
@@ -246,15 +248,15 @@ function renderNpcProfile(container, state, npc, ctx) {
     { class: 'npc-actions' },
     actionButton('交谈', () => finish(talkToNpc(state, npc)), {
       disabled: used.talk,
-      title: used.talk ? '本回合已交谈' : '闲聊片刻，提升好感'
+      title: away ? '此人不在场' : used.talk ? '本回合已交谈' : '闲聊片刻，提升好感'
     }),
     actionButton('赠礼', () => ctx.setGiftOpen(!ctx.giftOpen), {
       disabled: used.gift,
-      title: used.gift ? '本回合已赠礼' : '赠予物品，大幅提升好感'
+      title: away ? '此人不在场' : used.gift ? '本回合已赠礼' : '赠予物品，大幅提升好感'
     }),
     actionButton('请教', () => finish(learnFromNpc(state, npc)), {
       disabled: used.learn,
-      title: used.learn ? '本回合已请教' : '请教修行疑难，获得少量修为'
+      title: away ? '此人不在场' : used.learn ? '本回合已请教' : '请教修行疑难，获得少量修为'
     }),
     actionButton(
       '结仇',
@@ -271,14 +273,14 @@ function renderNpcProfile(container, state, npc, ctx) {
       {
         danger: true,
         disabled: used.offend,
-        title: used.offend ? '本回合已与其冲突' : '恶语相向，关系恶化'
+        title: away ? '此人不在场' : used.offend ? '本回合已与其冲突' : '恶语相向，关系恶化'
       }
     ),
     actionButton(
       npc.companion ? '请其离去' : '邀请同行',
       () => finish(toggleCompanion(state, npc)),
       {
-        disabled: false,
+        disabled: away && !npc.companion,
         title: canRecruit ? '可邀请其一同赶路与助战' : '好感、位置或同行人数不满足'
       }
     )
@@ -294,7 +296,7 @@ function renderNpcProfile(container, state, npc, ctx) {
       el(
         'span',
         { class: 'npc-cooldown' },
-        available ? '本回合可往来' : '本回合已充分往来'
+        away ? '离场中，需先会面' : available ? '本回合可往来' : '本回合已充分往来'
       )
     ),
     actions,
@@ -467,7 +469,7 @@ function renderNpcProfile(container, state, npc, ctx) {
             .join('、')
         : npc.tradeSkill?'日常所长 · '+npc.tradeSkill:'尚未显露手段。'
     ),
-    section('近况', npc.note || [npc.location,npc.life?.goal].filter(Boolean).join(' · ') || '暂无更多往来。'),
+    section('近况', npc.note || [sceneLocation(state,npc),npc.life?.goal].filter(Boolean).join(' · ') || '暂无更多往来。'),
     npc.lastInteraction ? section('最近往来', npc.lastInteraction) : ''
   );
 }

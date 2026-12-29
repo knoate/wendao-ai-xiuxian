@@ -1,3 +1,4 @@
+import { sceneLocation } from '../game/npc-scene.js';
 import {present} from '../game/npc-turn.js';
 import {living} from '../game/npc-destiny.js';
 import {bulletin} from '../game/regional-events.js';
@@ -675,7 +676,7 @@ function renderNpcs(container, state, handlers = {}) {
           el('span', { class: `tag mini rel-${kind}` }, relation)
         ),
         el('div',{class:'npc-plan'},lifePlan(npc,state.time)),
-        el('small',{class:'roster-state'},[npc.location,thisTurn(npc)?'本轮 · '+npc.turnLife.status:''].filter(Boolean).join(' · ')),
+        el('small',{class:'roster-state'},[sceneLocation(state,npc),thisTurn(npc)?'本轮 · '+npc.turnLife.status:''].filter(Boolean).join(' · ')),
         npc.destiny?.episode?.text || npc.note ? el('div', { class: 'npc-note' }, npc.destiny?.episode?.text || npc.note) : null
       );
   }

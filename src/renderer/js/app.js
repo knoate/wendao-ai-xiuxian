@@ -1,3 +1,5 @@
+import { playIntro, skipIntro } from './ui/intro.js';
+import { settleScene } from './game/npc-scene.js';
 import {evolveRoster,canRetryPerson} from './game/npc-turn.js';
 import {findPerson} from './game/npc-details.js';
 import {wildEncounter,matchWild} from './game/ecology.js';
@@ -259,6 +261,8 @@ async function boot() {
     ]);
     settings = nextSettings;
     applyReadingSettings(settings?.reading);
+    playIntro({automatic:true, reduceMotion:settings?.reading?.reduceMotion});
+    delete document.body.dataset.launch;
     loreEntries = nextLore;
     presets = nextPresets.map(normalizePreset);
 
@@ -296,6 +300,8 @@ async function boot() {
     openNewGameDialog();
   } catch (error) {
     console.error(error);
+    delete document.body.dataset.launch;
+    skipIntro();
     toast(`启动失败：${error.message}`, 'error', 6000);
   }
 }
@@ -1050,7 +1056,7 @@ async function callEvolutionStage(stage, ctx, tracker) {
           if(ctx.individualNpcs) delete parsed.delta.npcEpisode;
           const notes = reconcileStory(parsed.delta,ctx,stage.key);
           for (const note of [...(parsed.warnings || []),...notes]) addLog(ctx.state,'system',note);
-          const applied = applyStateDelta(ctx.state, parsed.delta,{narrative:ctx.narrative,journey:ctx.journey,commissionBatch:ctx.commissionBatch});
+          const applied = applyStateDelta(ctx.state, parsed.delta,{narrative:ctx.narrative,sceneReports:ctx.sceneReports,journey:ctx.journey,commissionBatch:ctx.commissionBatch});
           Object.assign(ctx.delta, parsed.delta);
           if (stage.key === 'map') ctx.mapReady = true;
           tracker.finish(stage.key, {
@@ -1096,6 +1102,7 @@ async function retryEvolutionStage(stage, ctx, tracker) {
     const applied = commit?.();
     if (applied) {
       if (stage.key === 'map') settleStoryTime(ctx);
+      if (stage.key === 'map' || stage.key === 'character') settleScene(ctx.state,ctx.narrative,ctx.sceneReports,ctx.sceneOrigin);
       for (const eventText of applied.events) addLog(current, 'story', eventText);
       toast(`${stage.label}已更新`, 'success');
     }
@@ -1128,7 +1135,7 @@ async function runEvolutionStages(ctx, tracker) {
   if(!results[EVOLUTION_STAGES.findIndex(stage=>stage.key==='character')]){
     const fallback=confirmedSkillDelta(ctx.state,ctx.narrative);
     if(Object.keys(fallback).length){
-      const applied=applyStateDelta(ctx.state,fallback,{narrative:ctx.narrative});
+      const applied=applyStateDelta(ctx.state,fallback,{narrative:ctx.narrative,sceneReports:ctx.sceneReports});
       Object.assign(ctx.delta,fallback);
       changes.push(...applied.changes);
       events.push(...applied.events);
@@ -1435,10 +1442,10 @@ async function sendAction(rawText, { extraInstruction = '' } = {}) {
   const realmBefore = realmTitle(state.player);
   const previousSkills=new Set(state.player.skills);
   if(individualNpcs) delete parsed.delta.npcEpisode;
-  const ctx = { individualNpcs,state, input: text, narrative: body || '', turn: state.turn, battlePending,
+  const ctx = { individualNpcs,state, sceneReports:[],sceneOrigin:state.location, input: text, narrative: body || '', turn: state.turn, battlePending,
     previousBattle, since: { ...state.time }, delta: parsed.delta, mapReady: !staged, encounter };
   if (!staged) parsed.warnings.push(...reconcileStory(parsed.delta,ctx));
-  const applied = applyStateDelta(state, parsed.delta,{narrative:body});
+  const applied = applyStateDelta(state, parsed.delta,{narrative:body,sceneReports:ctx.sceneReports});
   let autoNpcAdded = 0;
   for (const { name, count } of extractSpeakerNames(body || '')) {
     if (autoNpcAdded >= 2) break;
@@ -1487,6 +1494,7 @@ async function sendAction(rawText, { extraInstruction = '' } = {}) {
     addLog(state, 'story', event);
   }
   if (ctx.mapReady) settleStoryTime(ctx);
+  settleScene(state,ctx.narrative,ctx.sceneReports,ctx.sceneOrigin);
   if(individualNpcs){
     await runRoster(state,ctx.since,body,runTracker);
     if(getState()!==state){busy=false;currentReqId=null;updateComposerState();return;}

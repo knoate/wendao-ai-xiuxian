@@ -1,3 +1,4 @@
+import { present, sceneLocation } from './npc-scene.js';
 import {biographyText} from './biography.js';
 import { lifeContext } from './npc-destiny.js';
 import { uid } from '../util/id.js';
@@ -248,7 +249,7 @@ export function npcContext(state,input='',recent='') {
   input = String(input || '');
   const focus = (state.npcs || []).map(npc=>{
     const weight = (input.includes(npc.name) ? 30 : 0) + (recent.slice(-800).includes(npc.name) ? 12 : 0)
-      + (npc.companion ? 8 : 0) + (npc.location && npc.location === state.location ? 2 : 0);
+      + (npc.companion ? 8 : 0) + (present(state,npc) ? 2 : 0);
     return {npc,weight};
   }).filter(row=>row.weight).sort((a,b)=>b.weight-a.weight).slice(0,4);
   const rules = [
@@ -260,7 +261,7 @@ export function npcContext(state,input='',recent='') {
     const facts = ranked.filter(({item})=>item.witnesses?.includes(n.name)).slice(0,3).map(({item:m})=>
       (m.closedTurn != null ? '旧时所知，未必知道结局：' : '') + m.text.slice(0,54));
     const data = [
-      n.identity,n.relationship,lifeContext(n,state.time),n.location && '上次所在：'+n.location,
+      n.identity,n.relationship,lifeContext(n,state.time),'上次所在：'+sceneLocation(state,n),
       n.personality && '性格：'+String(n.personality).slice(0,48),
       n.voice && '口吻：'+n.voice,n.habit && '习惯：'+n.habit,
       n.mood && '上次情绪：'+n.mood,n.life?.goal && '所求：'+String(n.life.goal).slice(0,40),

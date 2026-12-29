@@ -1,3 +1,4 @@
+import { skipIntro } from '../ui/intro.js';
 import { installMobileApi } from './api.js';
 
 const VIEWS = [
@@ -151,6 +152,7 @@ async function boot() {
     buildNav();
     window.addEventListener('wendao:open-arts', () => setView('body'));
     window.__wendaoHandleBack = () => {
+      if (skipIntro()) return true;
       const closeButton = document.querySelector('#modal-root:not(.hidden) [data-close]');
       if (closeButton) {
         closeButton.click();

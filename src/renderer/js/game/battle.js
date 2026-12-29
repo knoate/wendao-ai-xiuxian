@@ -1,3 +1,4 @@
+import { present, markAtScene } from './npc-scene.js';
 import {bonded,initPet,need,petStats} from './spirit-care.js';
 import {settleWild} from './ecology.js';
 import {lineageText} from './bestiary.js';
@@ -156,10 +157,13 @@ export function createBattle(state, enemy, extraEnemies = []) {
   const player = state.player;
   player.rngSeed = ((player.rngSeed || 1) + 1) >>> 0;
   const targets = [enemy, ...(Array.isArray(extraEnemies) ? extraEnemies : [])].filter(Boolean);
+  for (const target of targets) {
+    if (target.npcId) markAtScene(state, state.npcs?.find(n => n.id === target.npcId));
+  }
   const playerRealm = Math.max(0, Math.round(Number(player.realm) || 0));
   const enemyGap = Math.max(0, Math.round(Number(enemy?.realm) || 0) - playerRealm);
   const allies = (state.npcs || [])
-    .filter((npc) => npc.companion && npc.name)
+    .filter((npc) => npc.companion && present(state,npc))
     .slice(0, 2)
     .map((npc) => {
       // 同伴出力取决于人物自身战力，不再只按主角攻击折算

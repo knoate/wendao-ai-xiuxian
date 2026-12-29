@@ -277,6 +277,8 @@ export function advanceWorldPulse(state, { rng = null, force = false, since, wor
       const npc = (state.npcs || []).find((item) => item.name === candidate.npc);
       if (npc) {
         npc.location = candidate.moveNpcTo;
+        delete npc.sceneAbsentAt;
+        if (npc.inferred) delete npc.inferred.location;
         npc.updatedTurn = state.turn;
       }
     }
