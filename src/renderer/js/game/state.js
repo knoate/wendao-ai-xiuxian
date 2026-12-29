@@ -644,6 +644,11 @@ export function ensureStateDefaults(state) {
         }
       }
       if (npc.destiny) next.destiny = normalizeDestiny(npc.destiny);
+      // 旧身世只接管已建档的亲人，不补造失联者，不重抽年龄、灵根或境界。
+      const bio=state.biography;
+      if(!next.kin && bio?.source==='ai' && Array.isArray(bio.family) && Array.isArray(bio.bonds) &&
+         bio.family.some(r=>r?.name===next.name && ['同地','异地'].includes(r.status)) &&
+         bio.bonds.some(b=>b?.name===next.name)) next.kin={};
       equipProfile(next,state.id);
       Object.assign(next, normalizeNpcProfile(next));
       if (next.firstMetTurn !== undefined) next.firstMetTurn = Math.max(0, Number(next.firstMetTurn) || 0);
@@ -2134,7 +2139,7 @@ export function upsertNpc(state, npc, story='') {
     for (const key of NPC_FIELDS) {
       if (['skills', 'traits', 'life'].includes(key)) continue;
       if (npc[key] === undefined || npc[key] === '') continue;
-      if(found.way && ['realm','age','location','gender','identity','faction'].includes(key)) continue;
+      if((found.way || found.kin) && ['realm','age','location','gender','identity','faction'].includes(key)) continue;
       if (key === 'location' && found.location !== npc.location) delete found.sceneAbsentAt;
       if(found.inferred) delete found.inferred[key];
       found[key] = key === 'age' ? Math.round(Number(npc.age)) : npc[key];
@@ -2152,7 +2157,7 @@ export function upsertNpc(state, npc, story='') {
       found.life = normalizeNpcLife({ ...found.life, ...npc.life, ...(found.way?{goal:found.life.goal}:{}) });
     }
     // A speaker stub may have been created just before the character stage.
-    if (!found.foundation && (npc.identity || npc.realm)) {
+    if (!found.kin && !found.foundation && (npc.identity || npc.realm)) {
       const profile=equipProfile({...found,root:npc.root,elements:npc.elements},state.id,true);
       if (profile.foundation) {
         found.foundation=profile.foundation;
@@ -2201,9 +2206,17 @@ export function upsertNpc(state, npc, story='') {
   }
   if(npc.alias) next.alias=npc.alias;
   Object.assign(next,{skills:normalizeNpcSkills(npc.skills),root:npc.root,elements:npc.elements,life:normalizeNpcLife(npc.life)});
+  if(npc.kin){
+    const {way,...kin}=npc.kin;
+    next.kin={...kin};
+    if(way){
+      if(npc.realm==='凡人') next.kin.apprentice={...way};
+      else next.way={...way};
+    }
+  }
   completePerson(state,next,story||'');
   next.detailsVersion=1;
-  equipProfile(next,state.id,true);
+  equipProfile(next,next.kin?.seed||state.id,true);
   if(stranger?.foundation) next.foundation=stranger.foundation;
   if(state.factionBook && npcFactionBlock(state,next,found)) return false;
   if(stranger) state.ensemble.strangers=state.ensemble.strangers.filter(n=>n!==stranger);

@@ -69,7 +69,7 @@ export function connect(a, b, delta, time, text) {
   }
 }
 
-function cultivation(npc) {
+export function cultivation(npc) {
   const {realm,stage,mortal} = npcRealmOf(npc);
   const raw = String(npc.realm || '').replace('练气','炼气').replace('金丹','结丹');
   const current = REALMS[realm];
@@ -152,6 +152,7 @@ export function progressText(npc) {
   const path=living(npc) && cultivation(npc);
   if (!path) return '';
   const n=npc.destiny?.realm===npc.realm ? validEffort(npc.destiny.effort) : 0;
+  if(npc.kin) return '积累 '+n+' / '+path.need+' · 修炼与冲关由角色演化决定。';
   return '积累 '+n+' / '+path.need+(npc.way?' · 按灵根、勤勉与际遇逐日积累。':' · 每日 +1，同地挚友每五日额外 +1。')+
     (path.chance<100?'大境界突破成功率 '+path.chance+'%，失败保留一半积累。':'');
 }
@@ -183,12 +184,19 @@ export function advanceLives(state, days, onDay) {
   const time = {...state.time};
   const news = [];
   const byName = new Map(npcs.map(n => [n.name,n]));
-  const paths = new Map(npcs.map(n => [n,cultivation(n)]));
+  // 亲属只累计可用时间，行动交由角色演化。寿元仍随全体人物结算。
+  let locals=npcs.filter(n=>!n.kin);
+  const paths = new Map(locals.map(n => [n,cultivation(n)]));
   for (let day=0; day<days && (npcs.length || state.ensemble || onDay); day++) {
     const date = formatDate(time);
     const seed = (state.ensemble?.seed||state.id) + date;
-    if (time.day === 30) meet(npcs,time,seed);
+    if (time.day === 30) meet(locals,time,seed);
     for (const npc of npcs) {
+      if(npc.kin){
+        if(npc.dreamDelay>0) npc.dreamDelay--;
+        else npc.kin.elapsedDays=Math.min(365,(npc.kin.elapsedDays||0)+1);
+        continue;
+      }
       const d = book(npc);
       if (time.day % 10 === 0 && !(time.day === 30 && d.history.at(-1)?.date === date)) {
         remember(npc,time,currentTask(npc,time),'task');
@@ -224,14 +232,17 @@ export function advanceLives(state, days, onDay) {
       recordRise(state,npc,time,text,success);
       if(!npc.way || state.npcs.includes(npc)) news.push(text);
     }
-    societyDay(state,time,npcs,remember,connect);
+    societyDay(state,time,locals,remember,connect);
     const {years}=addDays(time,1);
-    onDay?.(time,npcs,remember,connect);
+    onDay?.(time,locals,remember,connect);
     if (years) {
-      for (const npc of npcs) if (Number.isFinite(npc.age)) npc.age++;
+      for (const npc of npcs) {
+        if (Number.isFinite(npc.age)) npc.age++;
+      }
       const fresh=newGeneration(state,time,npcs);
       if(state.ensemble){
         npcs=npcs.filter(living).concat(fresh);
+        locals=npcs.filter(n=>!n.kin);
         byName.clear();
         for(const n of npcs) byName.set(n.name,n);
         for(const n of fresh) paths.set(n,cultivation(n));

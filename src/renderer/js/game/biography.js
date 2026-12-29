@@ -1,3 +1,4 @@
+import {present,sceneLocation} from './npc-scene.js';
 import {living} from './npc-destiny.js';
 import { REALMS, realmTitle, maxStageOf } from './stats.js';
 import { currentMapNode } from './map.js';
@@ -62,7 +63,7 @@ export function buildBiography(state,path,draft){
     const clan=draft?.clan||here.name+'故里';
     const pathBonds=(path?.bonds||[]).map(n=>({...n,realm:typeof n.realm==='number'?
       n.realm===0&&n.stage==null?'凡人':realmTitle({realm:n.realm,stage:n.stage||0}):n.realm}));
-    const bonds=[...pathBonds,...(draft?.bonds||[]).map(n=>({...n,location:here.name}))];
+    const bonds=[...pathBonds,...(draft?.bonds||[]).map(n=>({...n,location:n.kin?n.location:here.name}))];
     return {...draft,source:'ai',zone:mapZone(state.map),home:here.name,site:here.name,
       clan,bonds,departed:[],timeline:draft?.timeline||[],elapsed,past:'ai',vow:'free'};
   }
@@ -279,6 +280,20 @@ export function buildBiography(state,path,draft){
     contact:keyPerson?.name,home:home.name,site:here.name};
 }
 
+// 关系与共同经历属于身世，修为、去向和生死以当前人物为准。
+export function familyToday(s){
+  const b=s.biography;
+  if(b?.source!=='ai'||!Array.isArray(b.family)) return [];
+  return b.family.map(r=>{
+    if(!r.name || r.status==='已故' || r.status==='身世不明') return r;
+    const n=s.npcs.find(person=>person.name===r.name && person.kin);
+    if(!n) return r;
+    const status=!living(n)?'已故':present(s,n)?'同地':'异地';
+    return {...r,status,location:sceneLocation(s,n),age:n.age,realm:n.realm,faction:n.faction,
+      episode:living(n)?n.destiny?.episode:undefined};
+  });
+}
+
 export function biographyText(s){
   const b=s.biography;
   if(!b) return '';
@@ -288,9 +303,10 @@ export function biographyText(s){
   }).join('、');
   const result=s.chronicles?.oldDebt;
   if(b.source==='ai') return [b.prose && '身世：'+b.prose,
-    b.prose && b.clan && '家门：'+b.clan,b.prose && b.site && '开局地点：'+b.site,
-    b.family?.length && '开局亲族（亲缘固定，去向以后续剧情为准，已故者不可复生）：'+b.family.map(r=>
-      [r.relationship,r.name,r.status,r.location,r.note].filter(Boolean).join('·')).join('；'),
+    b.prose && b.clan && '家门：'+b.clan+(b.household?'（'+b.household+'）':''),b.prose && b.site && '开局地点：'+b.site,
+    b.family?.length && '开局亲族（下列近况优先于身世旧事，亲缘固定，异地经历须经传讯才为玩家所知，已故者不可复生）：'+familyToday(s).map(r=>
+      [r.relationship,r.name,r.status,r.location,r.realm,r.rootLabel,r.faction,
+        r.secluded?'隐修，外人不知其实力':'',r.note,r.episode && r.episode.date+'近况：'+r.episode.text].filter(Boolean).join('·')).join('；'),
     b.temper && '性情：'+b.temper,names && '旧日关系：'+names,
     b.timeline?.length>0 && '年谱：'+b.timeline.map(e=>e.age+'岁'+e.text).join('；'),
     b.wish && '心愿：'+b.wish,result?'旧事已决：'+result.ending:b.quest && '未了旧事：'+b.story].filter(Boolean).join('\n');

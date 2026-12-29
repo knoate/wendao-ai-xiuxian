@@ -1,11 +1,11 @@
 import {el} from '../util/dom.js';
-import {vowDetail} from '../game/biography.js';
+import {vowDetail,familyToday} from '../game/biography.js';
 
 export function lifeRecord(state,preview=false){
   const b=state.biography;
   if(!b) return null;
   const past=state.chronicles?.oldDebt;
-  const family=b.source==='ai'?b.family||[]:[];
+  const family=familyToday(state);
   const rows=b.bonds.filter(person=>!family.some(r=>r.name===person.name)).map(person=>{
     const n=state.npcs.find(n=>n.name===person.name) || person;
     return el('div',{class:'bio-person'},el('b',{},n.name+' · '+n.relationship),
@@ -13,11 +13,12 @@ export function lifeRecord(state,preview=false){
   });
   if(b.source==='ai') return el('section',{class:'bio-record'},
     b.tone?el('div',{class:'field-hint'},'人生底色 · '+b.tone):null,
-    el('b',{},[b.clan,b.temper].filter(Boolean).join(' · ')),
+    el('b',{},[b.clan,b.household,b.temper].filter(Boolean).join(' · ')),
     b.prose?el('p',{style:'white-space:pre-line'},b.prose):el('p',{},'本局未撰写身世。'),
-    family.length?el('details',{open:preview},el('summary',{},'开局亲族 · '+family.length+' 人'),
+    family.length?el('details',{open:preview},el('summary',{},(preview?'开局亲族':'亲族近况')+' · '+family.length+' 人'),
       ...family.map(r=>el('div',{class:'bio-person'},el('b',{},[r.relationship,r.name].filter(Boolean).join(' · ')),
-        el('span',{},[r.status,r.location,r.note].filter(Boolean).join(' · '))))):null,
+        el('span',{},[r.status,r.location,r.age&&r.age+'岁',r.realm,r.rootLabel,r.faction,r.secluded?'隐修':'',r.note].filter(Boolean).join(' · ')),
+        !preview && r.episode?el('span',{},r.episode.date+' · '+r.episode.text):null))):null,
     b.wish?el('p',{},'心愿 · '+b.wish):null,
     b.timeline.length?el('details',{},el('summary',{},'前尘年谱'),
       ...b.timeline.map(e=>el('div',{class:'bio-year'},el('b',{},e.age+'岁'),el('span',{},e.text)))):null,

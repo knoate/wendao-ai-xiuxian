@@ -1,3 +1,4 @@
+import {drawHousehold,householdFacts} from '../game/kinship.js';
 import { biographyMessages,parseBiography,drawLifeTone } from '../game/ai-biography.js';
 import {ELEMENT_CHOICES,legendConflict} from '../game/legend.js';
 import {stoneText} from '../game/mythic.js';
@@ -1302,7 +1303,9 @@ export function openNewGame({
     const state=createGameState({...config,startScene:worldStart?startSceneFromWorldStart(worldStart):null});
     const f=openingFacts(state);
     const tone=drawLifeTone(backgroundId,traitIds,draft?.tone);
+    const household=drawHousehold(state);
     const messages=biographyMessages({
+      家门推演:householdFacts(household),
       人生底色:tone.name,叙事倾向:tone.guide,
       姓名:f.道号,性别:f.性别,年龄:f.年龄,出生点:f.所在,地貌:f.地貌,
       出身:f.出身,出身说明:BACKGROUNDS.find(b=>b.id===backgroundId)?.desc,
@@ -1313,7 +1316,7 @@ export function openNewGame({
     lifeStatus.textContent='正在撰写身世，请稍候…';
     preview();
     try{
-      const result=parseBiography(await generateLife(messages),state);
+      const result=parseBiography(await generateLife(messages),state,household);
       if(!body.isConnected) return;
       if(key!==lifeKey(snapshot())) lifeStatus.textContent='角色设定已变，请重新推演。';
       else if(result){
@@ -1321,7 +1324,7 @@ export function openNewGame({
         draftKey=key;
         skipLife=false;
         lifeStatus.textContent=result.family.length
-          ?'已整理开局亲族。踏入仙途后保存，重写会重新抽取人生底色。'
+          ?'已整理开局亲族。踏入仙途后保存，重写会重新推演家境、亲族与人生底色。'
           :'本次推演未列出亲族。可重写身世补充，或沿用当前故事。';
       }else lifeStatus.textContent=draft?'重写失败，已保留原稿。':'未收到完整身世，请重试或跳过。';
     }catch{
@@ -1336,7 +1339,7 @@ export function openNewGame({
     draft=null;
     lifeStatus.textContent='已跳过，本局不预设身世。';
   });
-  if(generateLife) lifeStatus.textContent='AI 将结合出身推演家人、成长经历与去向。每次推演或重写调用一次，开局沿用已确认的身世。';
+  if(generateLife) lifeStatus.textContent='结合出身、家境和血脉推演亲人的灵根、修为与经历。每次推演或重写调用一次，开局沿用已确认的身世。';
   else lifeStatus.textContent='未配置身世推演模型，本局不预设身世。可在设置中配置后重新开局。';
   panels[4].append(title('前尘身世'),lifeStatus,row(write,skip),lifeView);
   panels[4].append(sheet,hint('若有未分配的属性点，开局后不再保留。'));

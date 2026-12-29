@@ -93,6 +93,20 @@ export function fateDetails(n){
   const [career,clue]=modernLives[previousLife]||modernLives[0];
   return [entry[0],'前世是现代'+career+'。'+entry[1],clue];
 }
+// 家人和群像共用修行、机缘与争夺规则。负编号不占用世界新生代的名额。
+function makeWay(slot,generation,fate,root,path,diligence,stock,roll){
+  const way={slot,generation,fate,root,path,diligence,
+    days:0,months:0,study:0,stock,streak:0,rest:0,wins:0,losses:0,fame:0,insight:0};
+  if(fate==='modern') way.previousLife=roll('前世',modernLives.length);
+  return way;
+}
+
+export function relativeWay(p){
+  const roll=(key,bound)=>draw(p.seed+'|'+key,bound);
+  const fate=roll('奇命',100)<30?rollFate(roll):'ordinary';
+  return makeWay(p.slot,0,fate,p.root,roll('道',paths.length),p.diligence,p.stock,roll);
+}
+
 function newcomer(s,slot,generation=0){
   const w=s.ensemble;
   const key=w.seed+'|'+slot+'|'+generation;
@@ -114,9 +128,7 @@ function newcomer(s,slot,generation=0){
   const realm=!generation && roll('境',100)<foundationChance?1:0;
   const stage=generation?0:realm?roll('阶',3):roll('层',Math.min(12,age-12));
   const location=w.places[roll('落脚',w.places.length)];
-  const way={slot,generation,fate,root,path:index,diligence:55+roll('勤',45),
-    days:0,months:0,study:0,stock:4,streak:0,rest:0,wins:0,losses:0,fame:0,insight:0};
-  if(fate==='modern') way.previousLife=roll('前世',modernLives.length);
+  const way=makeWay(slot,generation,fate,root,index,55+roll('勤',45),4,roll);
   return equipProfile({name,gender:roll('性',2)?'男':'女',age,realm:realmTitle({realm,stage}),location,identity,personality:tempers[roll('性情',tempers.length)],
     faction:w.sects[roll('师门',w.sects.length+1)]||'',relationship:'陌生',affinity:0,way,
     traits:[['herb_picker','sword_bone','keen','herb_picker','iron_body','keen'][index]],
@@ -141,7 +153,7 @@ function chronicle(s,time,text,people=[]){
 }
 function begin(s,time){
   const w=s.ensemble;
-  const list=cast(s).filter(n=>!n.companion);
+  const list=cast(s).filter(n=>!n.companion && !n.kin);
   if(list.length<2){w.event=null;return;}
   const cycle=Math.floor(w.elapsed/30);
   const i=(draw(w.seed,contests.length)+cycle)%contests.length;
@@ -279,12 +291,12 @@ export function newGeneration(s,time,list){
   const additions=[];
   const cohort=list.filter(n=>n.way);
   for(const n of list){
-    if(!n.way || !alive(n)) continue;
-    const {realm,stage}=npcRealmOf(n);
-    if(n.age<startRealmLifespan(realm,stage)) continue;
+    if((!n.way && !n.kin) || !alive(n)) continue;
+    const {realm,stage,mortal}=npcRealmOf(n);
+    if(n.age<startRealmLifespan(realm,stage,mortal)) continue;
     n.dead=true;
     n.companion=false;
-    const text=n.name+'寿尽坐化，享年'+n.age+'岁，止步于'+n.realm+'。';
+    const text=mortal?n.name+'寿终，享年'+n.age+'岁。':n.name+'寿尽坐化，享年'+n.age+'岁，止步于'+n.realm+'。';
     chronicle(s,time,text,[n]);
     w.archive.unshift({name:n.name,date:formatDate(time),text});
     w.archive.length=Math.min(36,w.archive.length);

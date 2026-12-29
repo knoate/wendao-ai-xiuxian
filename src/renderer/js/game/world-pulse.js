@@ -60,7 +60,7 @@ function placeText(value) {
 function remoteNpcs(state, usedNames) {
   const here = String(state?.location || '');
   return (state?.npcs || []).filter((npc) => {
-    if (!living(npc) || npc.companion || usedNames.has(npc.name)) return false;
+    if (!living(npc) || npc.kin || npc.companion || usedNames.has(npc.name)) return false;
     const loc = String(npc.location || '').trim();
     if (!loc) return false;
     return !here || (!here.includes(loc) && !loc.includes(placeText(here)));

@@ -1,3 +1,4 @@
+import {familyResolver,kinProfile,rootLabel} from './kinship.js';
 import {namedPerson,namingRule} from './npc-details.js';
 // 只在主动推演时抽取。预览、建档和读档均沿用确认的底色。
 const tones=[
@@ -41,8 +42,9 @@ export function biographyMessages(facts){
 依据人生底色安排整体情绪，不在故事里直说底色名称。已有经历、出身和命格的明确事实优先，底色只影响未确定的部分。若有既定变故，可以从此后的生活切入。
 把出生点的地貌、生计和风俗写进经历。写清主人公喜欢什么、在意谁、为何想修行。让命格自然影响选择和际遇，不照抄属性，不编造能力。家族期望也可以是支持，散修可以出于自由意愿独行，系统可以在幸福的生活中觉醒。
 除非已有事实明确要求，福泽深厚、平安顺遂、平凡寻道、奇遇连连均不安排丧亲、霸凌、背叛、虐待、血仇或被迫修行，不用阴谋、隐患或惨痛代价收尾。无需为制造冲突而写敌人或任务。尊重实际年龄、灵根、境界、已有经历和在世关系。不要在故事末尾附加无关传闻或各地公告。止于开局前，不替玩家行动或发放奖励。
-由你决定叙述顺序、人生转折、家庭结构和人物，不必有师父或仇敌，不套通用身世套路。
-先想清主角由谁养大。交代父亲、母亲各自的姓名、营生、去向和对主角的影响，用一件共同经历写出亲情。按年龄和家境决定是否有兄弟姐妹及排行，独生也合理。已有亲人沿用原名，孤儿、身世不明或特殊来历按既定事实写抚养者或未知缘由，不能强行认亲、制造离丧或寻亲任务。
+由你决定叙述顺序、人生转折与人物姓名，不必有师父或仇敌，不套通用身世套路。
+输入有「家门推演」时，按其中的家境、排行、年龄、境界和灵根写父母手足。已有明确亲缘和身世事实优先，无从得知的生父母不得擅自揭晓。亲族各有际遇和志向，凡俗职业不等于凡人，不可擅自抹去亲属已有的修为，也不可给凡人补修为。境界和年龄逐一照录到 family，未入道的孩子不施法，不透露隐修秘密。寿尽者按已故记录，无需渲染丧亲。家境不等于本人能支配的资源。
+先想清主角由谁养大。交代父亲、母亲各自的姓名、营生、去向和对主角的影响，用一件共同经历写出亲情。有家门推演时沿用手足人数和长幼；未提供时再按年龄和家境安排，独生也合理。已有亲人沿用原名，孤儿、身世不明或特殊来历按既定事实写抚养者或未知缘由，不能强行认亲、制造离丧或寻亲任务。
 必填 family 数组，分别记录父母、实际抚养者和故事里的手足。每人填写与 bonds 相同的资料，relationship 写父亲、母亲、哥哥、姐姐、弟弟、妹妹、养父、养母等具体称谓，status 取同地、异地、失联、已故、身世不明，location 写已知去向，note 写与主角的共同经历。只有确实不知姓名时可留空并说明原因。亲人不用再填 bonds。只返回 JSON 对象：
 ${namingRule}prose 为完整故事（约300至600字，允许分段），clan 为家门或曾栖身的小团体名，temper 为性情，vow 为个人心愿。bonds 为亲族以外仍在世且可在出生地相遇的人物数组，每人在正文中交代具体姓名，不能以父母、姓氏加称呼或职位代替姓名。填写 name、relationship、identity、gender、age（当前岁数）、realm（未修行写凡人）、appearance、personality、mood、life（含 origin、past、goal），无人则为空。可选 timeline 数组记录真实发生的若干 {age,text}，不强求特定年龄。
 仅当故事自然留下适合战斗的旧事时才附 hook 对象，包含 title、lead（线索）、contact（bonds 中的人名）、enemy（对手名）、light（善意的处理方式）、dark（逐利的处理方式）；否则省略。所有叙事字段为纯文本。`},
@@ -57,6 +59,7 @@ function clean(value,max){
 function relationOf(person){
   const role=clean(person?.relationship,16);
   const aliases={爹:'父亲',爹爹:'父亲',娘:'母亲',娘亲:'母亲',兄:'哥哥',弟:'弟弟',姐:'姐姐',妹:'妹妹',二哥:'哥哥',二姐:'姐姐',小妹:'妹妹',小弟:'弟弟'};
+  if(/^[二三四五六七八九][哥姐弟妹]$/.test(role)) return aliases[role[1]];
   return Object.hasOwn(aliases,role)?aliases[role]:role;
 }
 const kin=/^(?:父亲|母亲|生父|生母|养父|养母|继父|继母|祖父|祖母|外祖父|外祖母|哥哥|姐姐|弟弟|妹妹|大哥|大姐|长兄|长姐|兄长|胞兄|胞姐|胞弟|胞妹|抚养者|养育者)$/;
@@ -72,7 +75,8 @@ function kinDetails(n,age){
   return {...n,gender,age:years};
 }
 
-export function parseBiography(raw,state){
+export function parseBiography(raw,state,plan){
+  const resolve=plan && familyResolver(plan,state);
   let data;
   try{
     data=JSON.parse(String(raw).trim().replace(/^\x60{3}(?:json)?\s*/i,'').replace(/\x60{3}$/,''));
@@ -102,23 +106,34 @@ export function parseBiography(raw,state){
   for(let n of Array.isArray(data.bonds)?data.bonds.slice(0,18):[]){
     const name=clean(n?.name,12),relationship=relationOf(n);
     const relative=kin.test(relationship);
+    let member,status,location;
     if(relative){
-      const status=n.dead || /^(已故|去世|死亡|亡故|陨落)$/.test(n.status)?'已故':
+      const local=n.location===state.location || n.location===state.biography?.home;
+      status=n.dead || /^(已故|去世|死亡|亡故|陨落)$/.test(n.status)?'已故':
         /^(失联|失踪|下落不明)$/.test(n.status)?'失联':
         n.status==='身世不明'?'身世不明':
-        n.status==='异地'||(n.status!=='同地' && n.location && n.location!==state.location)?'异地':'同地';
-      const location=clean(n.location,40),note=clean(n.note,120);
+        n.status==='异地'||(n.status!=='同地' && n.location && !local)?'异地':'同地';
+      location=clean(n.location,40);
+      if(/^(未知|不明|不详|下落不明|异地|远方)$/.test(location)) location='';
+      const note=clean(n.note,120);
       if((!name || /^(未知|不详|无名)$/.test(name)) && status==='身世不明'){
         family.push({relationship,status,note});
         continue;
       }
       if(!name || names.has(name)) continue;
-      if(status!=='同地'){
+      n=kinDetails({...n,relationship},state.player.age);
+      if(resolve && status!=='身世不明'){
+        member=resolve(n);
+        n={...n,age:member.age,realm:member.realm};
+        if(member.expired) status='已故';
+      }
+      if(status!=='同地' && !(member && status==='异地' && location && location!==state.location)){
         names.add(name);
-        family.push({name,relationship,status,location,note});
+        family.push({name,relationship,status,location,note,...(status==='身世不明'?{}:{
+          realm:clean(n.realm,40),rootLabel:rootLabel(member),age:n.age
+        })});
         continue;
       }
-      n=kinDetails(n,state.player.age);
     }else if(!name || !relationship || names.has(name) || !prose.includes(name)) continue;
     names.add(name);
     const age=Number(n.age);
@@ -128,12 +143,16 @@ export function parseBiography(raw,state){
       if(v) details[field]=v;
     }
     if(n.life) details.life=Object.fromEntries(['origin','past','goal'].map(k=>[k,clean(n.life[k],120)]));
-    bonds.push(namedPerson(state,{...details,name,relationship,identity:clean(n.identity,24)||relationship,
+    bonds.push(namedPerson(state,{...details,name,relationship,
+      ...(member?{kin:kinProfile(member),root:member.root,elements:member.elements,
+        location:status==='异地'?location:state.location}:{}),
+      identity:clean(n.identity,24)||relationship,
       gender:['男','女'].includes(n.gender)?n.gender:undefined,
       age:Number.isInteger(age)&&age>0&&age<=50000?age:undefined},prose,[...names,...bonds.map(b=>b.name)]));
     if(relative){
       const person=bonds.at(-1);
-      family.push({name:person.name,relationship,status:'同地',location:state.location,note:person.note});
+      family.push({name:person.name,relationship,status,location:status==='异地'?location:state.location,
+        realm:person.realm,age:person.age,rootLabel:rootLabel(member),secluded:member?.secluded,note:person.note});
     }
   }
   const timeline=[];
@@ -147,5 +166,5 @@ export function parseBiography(raw,state){
     enemy:clean(h?.enemy,16),light:clean(h?.light,40),dark:clean(h?.dark,40)};
   hook.contact=bonds.find(n=>n.alias&&n.alias===hook.contact)?.name||hook.contact;
   const linked=Object.values(hook).every(Boolean)&&bonds.some(n=>n.name===hook.contact);
-  return {prose,clan,bonds,family,timeline,temper:clean(data.temper,24),wish:clean(data.vow,60),...(linked?hook:{})};
+  return {prose,clan,bonds,family,timeline,...(plan?{household:plan.house.name}:{}),temper:clean(data.temper,24),wish:clean(data.vow,60),...(linked?hook:{})};
 }

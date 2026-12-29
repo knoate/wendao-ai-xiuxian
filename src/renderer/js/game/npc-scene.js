@@ -112,7 +112,7 @@ export function settleScene(state, story, reports = [], origin = state.location)
   }
   for (const [npc, here] of changes) {
     if (here) {
-      if (!state.location || (npc.way && !npc.companion && !samePlace(state, npc.location))) continue;
+      if (!state.location || ((npc.way || npc.kin) && !npc.companion && !samePlace(state, npc.location))) continue;
       markAtScene(state, npc);
     } else if (npc.companion || samePlace(state, npc.location)) {
       npc.sceneAbsentAt = state.location;

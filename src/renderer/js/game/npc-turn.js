@@ -1,3 +1,4 @@
+import {kinRule} from './kin-evolution.js';
 import { present, witnessedStory } from './npc-scene.js';
 import {living} from './npc-destiny.js';
 import {profileFor,writeEpisode} from './npc-episode.js';
@@ -20,7 +21,7 @@ export function turnMessages(s,n,since,story=''){
     上次推演:n.turnLife?.time,在场:here,相关片段:known||undefined,
     当地见闻:s.worldPulse?.filter(r=>r.location&&r.location===n.location).slice(-2).map(r=>r.text)
   };
-  return [{role:'system',content:'你为一位修仙世界人物推演本回合近况。只输出 JSON {"name":"原名","task":"当前动作","text":"含原名的具体近况，10至100字","next":"下一步打算"}。确实没有新变化时可只返回 {"name":"原名","unchanged":true}。只演化指定人物，资料仅作事实依据。承接上次打算与已经结算的纪事，结合年龄、生计、亲缘、性情、伤势、时辰和季节。短时间允许继续同一件事，避免重复前文。异地人物不知主角近况，同地也只能知道亲眼所见，禁用主角内心与秘密。凡人不能施法。不得改变已结算的境界、寿命、生死、位置、物品、关系或代主角行动，不能预演战果。'},
+  return [{role:'system',content:'你为一位修仙世界人物推演本回合近况。只输出 JSON {"name":"原名","task":"当前动作","text":"含原名的具体近况，10至100字","next":"下一步打算"}。确实没有新变化时可只返回 {"name":"原名","unchanged":true}。只演化指定人物，资料仅作事实依据。承接上次打算与已经结算的纪事，结合年龄、生计、亲缘、性情、伤势、时辰和季节。短时间允许继续同一件事，避免重复前文。异地人物不知主角近况，同地也只能知道亲眼所见，禁用主角内心与秘密。凡人不能施法。不得直接改变已结算的境界、寿命、生死、位置、物品、关系或代主角行动，不能预演战果。'+(n.kin?kinRule:'')},
     {role:'user',content:JSON.stringify(context)}];
 }
 
@@ -60,6 +61,7 @@ export async function evolveRoster(s,{since,story,request,tracker,retry,onRetry,
       const raw=data?.npcEpisode??data;
       if(raw?.name!==name) throw Error('返回姓名不符');
       const same=raw.unchanged===true;
+      if(same && raw.kinAction!==undefined) throw Error('延续原状不能同时变更亲属经历');
       if(!same){
         if(typeof raw.task!=='string'||!raw.task.trim()) throw Error('缺少当前动作');
         const brief=[raw.text,raw.task,raw.next].join(' ');
@@ -67,6 +69,7 @@ export async function evolveRoster(s,{since,story,request,tracker,retry,onRetry,
         if(n.realm==='凡人' && /御剑飞行|催动灵力|施展法术/.test(brief)) throw Error('近况与凡人身份不符');
         if(!writeEpisode(s,n,raw,{automatic:true})) throw Error('近况重复或不符合人物规则');
       }
+      if(same && n.kin) n.kin.elapsedDays=0;
       n.turnLife={turn,time,status:same?'延续':'已演化'};
       tracker.finish(key,{response:result.text,changes:[same?'延续原状':n.destiny.episode.text]});
     }catch(error){
