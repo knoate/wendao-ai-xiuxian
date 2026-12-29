@@ -433,7 +433,7 @@ export function openBag({ state, onChanged, initialMode = 'items' } = {}) {
     for (const item of items) {
       const usable =
         item.kind === 'consumable' &&
-        (item.type === 'detox' || item.type === 'insight' || item.type === 'heal' ||
+        (item.type === 'cultivation' || item.type === 'detox' || item.type === 'insight' || item.type === 'heal' ||
           item.type === 'spirit' ||
           Number(item.effect?.heal) > 0 ||
           Number(item.effect?.spirit) > 0);

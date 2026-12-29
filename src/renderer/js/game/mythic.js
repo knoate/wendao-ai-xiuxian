@@ -46,6 +46,7 @@ export function mythicContext(s){
   const m=s.player.miracles||{};
   return '所持神迹（仅持有者有此特例，按实际触发描写，不替系统发奖、扣费或再次加成）：'+
     gifts.map(t=>t.name+'·'+(t.id==='rewrite_fate'&&m.rewritten?'已经用尽。':t.desc)).join('')+
+    (hasGift(s,'world_trade')?'描写万界商铺时，每件在售商品单独按「【物品名】 售价：数字枚下品灵石。说明：用途」列出，使用正整数。浏览不扣款、不发物，购买由商铺按钮结算。':'')+
     (hasGift(s,'quest_system')&&m.order?'系统当前任务「'+m.order.title+'」：'+m.order.target+'。由命格页核验和发奖。':'')+
     (m.shadows?'影军现有'+m.shadows+'名。':'');
 }

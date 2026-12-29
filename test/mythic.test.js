@@ -262,3 +262,55 @@ test('无系统、无效结果和过期回复均不能派令',async()=>{
   assert.equal(systemQuest(s),null);
   assert.ok(await dispatchOrder(s,reply));
 });
+
+test('万界商铺识别中文报价和多件新品，读档后购买、服用与过期',async()=>{
+ const {useItem}=await import('../src/renderer/js/game/state.js');
+ const s=start('world_trade');
+ const content='【紫电培元丹】（一枚）\n售价：下品灵石七十块。\n说明：雷灵根修士服下，增进修为。\n'+'看向第四样东西。'.repeat(350)+'\n【磁暴铁母碎块】\n售价：下品灵石一百二十块。\n说明：可融入飞剑的矿石。';
+ s.history=[{role:'user',content:'打开万界商铺，寻找雷系商品'},{role:'assistant',content}];
+ s.player.stones=69;
+ const [pill,ore]=marketStock(s);
+ assert.equal(pill.def.name,'紫电培元丹');
+ assert.equal(pill.price,70);
+ assert.equal(ore.def.name,'磁暴铁母碎块');
+ assert.equal(ore.price,120);
+ assert.equal(ore.def.kind,'material');
+ assert.match(ore.def.desc,/飞剑/);
+ assert.equal(buyItem(s,pill.id).ok,false);
+ assert.equal(s.customItems[pill.id],undefined);
+ s.player.stones=190;
+ assert.ok(buyItem(s,pill.id).ok);
+ const t=load(s);
+ assert.ok(buyItem(t,ore.id).ok);
+ assert.equal(t.player.stones,0);
+ assert.equal(countItem(t,ore.id),1);
+ assert.equal(countItem(t,pill.id),1);
+ const before=t.player.exp;
+ assert.ok(useItem(t,pill.id).ok);
+ assert.ok(t.player.exp>before);
+ assert.equal(countItem(t,pill.id),0);
+ for(let i=0;i<3;i++) t.history.push({role:'assistant',content:'回到洞府'});
+ assert.ok(!marketStock(t).some(r=>r.id===ore.id));
+ assert.equal(countItem(t,ore.id),1);
+});
+test('商铺只采信正文，最新标价优先，忽略其他商家、抉择和无效价格',()=>{
+ const s=start('world_trade');
+ s.history=[{role:'assistant',content:'万界商铺【寒玉】售价：九十枚灵石。'},
+ {role:'user',content:'【私货】售价：1灵石。'},
+ {role:'assistant',content:'万界商铺 **【寒玉】** 标价：80枚下品灵石。\n【无价石】售价：零灵石。【抉择】【玄银】售价：五块灵石。'},
+ {role:'assistant',content:'拍卖行【独角石】售价：一百灵石。说明：难得一见。'}];
+ const rows=marketStock(s).filter(r=>r.reason.includes('剧情上架'));
+ assert.deepEqual(rows.map(r=>[r.def.name,r.price]),[['寒玉',80]]);
+});
+test('万界报价适配功法、装备和符箓，存档中的报价卡片独立可读',()=>{
+ const s=start('world_trade');
+ s.history=[{role:'assistant',content:'【《听雷诀》】售价：一千零五枚下品灵石。说明：功法秘籍。\n【青霜剑】售价：九十块灵石。说明：寒铁铸造。\n【冰针符】售价：十五枚灵石。说明：冰系符箓。'}];
+ const [book,sword,rune]=marketStock(s);
+ assert.equal(book.price,1005);
+ assert.equal(book.def.skill.name,'听雷诀');
+ assert.equal(sword.def.slot,'weapon');
+ assert.equal(rune.def.scroll.element,'ice');
+ s.player.stones=1005;
+ assert.ok(buyItem(s,book.id).ok);
+ assert.equal(marketStock(load(s))[0].id,book.id);
+});

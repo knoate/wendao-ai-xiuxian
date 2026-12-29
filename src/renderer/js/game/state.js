@@ -1886,6 +1886,14 @@ export function useItem(state, id) {
   const def = getItemDef(state, id);
   if (!def) return { ok: false, message: '此物来历不明，无法使用。' };
   if (countItem(state, id) <= 0) return { ok: false, message: `你身上没有${def.name}。` };
+  if(def.type==='cultivation' && def.training>0){
+    if(isReadyToBreakthrough(state.player)) return {ok:false,message:'境界已圆满，丹药已保留。'};
+    const events=gainExp(state,Math.min(20,def.training));
+    if(!events.length) return {ok:false,message:'未能炼化，丹药已保留。'};
+    removeItem(state,id,1);
+    takePill(state.player,def);
+    return {ok:true,message:'服下'+def.name+'，'+events.join('，')};
+  }
   if (def.type === 'detox' && def.effect?.detox > 0) {
     const n = Math.min(state.player.pillToxicity || 0,def.effect.detox);
     if (!n) return {ok:false,message:'丹毒已清，无需服用。'};

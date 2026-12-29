@@ -1,3 +1,4 @@
+import {recentStories,listedGoods} from './story-market.js';
 import { recordWorks } from './guild.js';
 import { runeRecipes, glyph, traceScore } from './runes.js';
 import { designPlan, inscribe } from './forge.js';
@@ -272,12 +273,12 @@ function worldStock(state){
     if(!stock.has(id) && Number.isFinite(def?.value) && def.value>0)
       stock.set(id,{id,def,reason,price:prices.get(id)??Math.ceil(def.value*2)});
   };
-  const recent=(state.history||[]).filter(m=>m.role==='assistant').slice(-3).reverse()
-    .map(m=>String(m.content||'').split('【抉择】')[0].slice(-2400));
+  const recent=recentStories(state.history||[]);
+  for(const entry of listedGoods(state,recent)) stock.set(entry.id,entry);
   const goods=Object.entries({...ITEMS,...state.customItems}).filter(([,d])=>
     d?.name && !d.bound && !d.unique && !d.quest && !d.manual &&
     ['material','consumable','equipment','misc'].includes(d.kind));
-  for(const story of recent){
+  for(const {story} of recent){
     for(const [id,d] of goods) if(story.includes(d.name)) offer(id,'近日见闻 · '+d.name);
     for(const [pattern,title,ids] of tradeThemes) if(pattern.test(story))
       for(const id of ids) offer(id,title);
@@ -546,10 +547,14 @@ export function craftItem(state, recipeId, times = 1, manual = null) {
 
 export function buyItem(state, id) {
   const entry = marketStock(state).find((item) => item.id === id);
-  const def = getItemDef(state, id);
+  const def = entry?.def;
   if (!entry || !def) return { ok: false, message: '坊市并无此物。' };
   if ((state.player.stones || 0) < entry.price) {
     return { ok: false, message: `灵石不足，${def.name}售价 ${entry.price} 枚。` };
+  }
+  if(!getItemDef(state,id)){
+    if(Object.keys(state.customItems||{}).length>=400) return {ok:false,message:'自定义物品已达上限，未扣除灵石。'};
+    (state.customItems??={})[id]=def;
   }
   state.player.stones -= entry.price;
   addItem(state, id, 1,'买入');

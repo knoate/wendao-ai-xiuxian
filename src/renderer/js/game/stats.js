@@ -1144,6 +1144,7 @@ export function itemStatText(def) {
   const spirit = Number(effect.spirit ?? (def.type === 'spirit' ? def.value : 0));
   const breakthrough = Number(effect.breakthrough ?? (def.type === 'breakthrough' ? def.value : 0));
   const parts = [];
+  if(def.type==='cultivation') parts.push('基础修为 +'+def.training+'（受修炼倍率影响）');
   if (heal > 0) parts.push(`气血 +${heal}`);
   if (spirit > 0) parts.push(`灵力 +${spirit}`);
   if (breakthrough > 0) parts.push(`突破 +${breakthrough}%`);
