@@ -155,7 +155,7 @@ const STAGE_SYSTEM = {
 };
 
 /** 组装某一路演化的 messages。 */
-export function buildEvolutionMessages(kind, { state, input, narrative, battlePending, previousBattle }) {
+export function buildEvolutionMessages(kind, { state, input, narrative, battlePending, previousBattle, individualNpcs }) {
   const snapshot =
     kind === 'map' ? mapSnapshot(state) : kind === 'items' ? itemSnapshot(state,String(input || '') + String(narrative || '')) : characterSnapshot(state,String(input||'')+String(narrative||''));
   const story = String(narrative || '').trim().slice(-3500);
@@ -168,7 +168,7 @@ export function buildEvolutionMessages(kind, { state, input, narrative, battlePe
       kind==='character' && commissionRule,
       kind==='character' && foundationRule,
       kind==='character' && speciesRule,
-      kind==='character' && episodePrompt(state),
+      kind==='character' && !individualNpcs && episodePrompt(state),
       kind==='map' && worldNewsPrompt(state),
       kind==='map' && factionContext(state,story),
       kind==='items' && '委托中约定的谢礼、报酬与交付物由任务簿结算，不可因提及或承诺而写入物品增减。',

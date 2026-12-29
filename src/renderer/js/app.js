@@ -1,3 +1,4 @@
+import {evolveRoster} from './game/npc-turn.js';
 import {findPerson} from './game/npc-details.js';
 import {wildEncounter,matchWild} from './game/ecology.js';
 import {staminaOf} from './game/stats.js';
@@ -188,6 +189,29 @@ let currentReqId = null;
 let streamText = '';
 let rightTab = 'world';
 let runTracker = null;
+let rosterJob=null;
+function perPerson(){
+  return settings?.gen?.individualNpcs!==false && configuredFor(settings,'npc');
+}
+async function runRoster(state,since,story,tracker){
+  const job=rosterJob={stop:false,id:null};
+  currentReqId=null;
+  try{
+    await evolveRoster(state,{since,story,tracker,active:()=>!job.stop&&state===getState(),
+      request:async messages=>{
+        const id=job.id=uid('npc-life');
+        let timer;
+        try{
+          return await Promise.race([getApi().llm.chat(id,messages,{route:'npc',temperature:0.65,maxTokens:500}),
+            new Promise(resolve=>{timer=setTimeout(()=>{
+              resolve({ok:false,error:'人物推演超时'});
+              Promise.resolve(getApi().llm.abort(id)).catch(()=>{});
+            },90000);})]);
+        }finally{clearTimeout(timer);job.id=null;}
+      }});
+    if(getState()===state) touch(state);
+  }finally{rosterJob=null;}
+}
 
 /** 分阶段演化：正文只写故事，随后并行结算角色/地图/物品。默认开启，可在设置关闭回退到单请求模式。 */
 export function stagedEvolutionEnabled() {
@@ -339,6 +363,12 @@ function bindEvents() {
 
   $('#send-btn').addEventListener('click', () => sendAction($('#action-input').value));
   $('#stop-btn').addEventListener('click', async () => {
+    if(busy && rosterJob){
+      rosterJob.stop=true;
+      if(rosterJob.id) await getApi().llm.abort(rosterJob.id);
+      toast('已停止后续人物推演，保留本轮已完成的结果。','info');
+      return;
+    }
     if (busy && currentReqId) {
       await getApi().llm.abort(currentReqId);
       toast('正在中止生成……', 'info');
@@ -997,6 +1027,7 @@ async function callEvolutionStage(stage, ctx, tracker) {
       if (!parsed.errors.length) {
         if (stage.key==='map') ctx.journey=parsed.delta;
         return () => {
+          if(ctx.individualNpcs) delete parsed.delta.npcEpisode;
           const notes = reconcileStory(parsed.delta,ctx,stage.key);
           for (const note of [...(parsed.warnings || []),...notes]) addLog(ctx.state,'system',note);
           const applied = applyStateDelta(ctx.state, parsed.delta,{narrative:ctx.narrative,journey:ctx.journey,commissionBatch:ctx.commissionBatch});
@@ -1160,6 +1191,12 @@ async function playRuleAction(state,text,planned){
     Object.assign(state,draft);
     committed=true;
     const bubble=endStream(last.content);
+    if(!terminal && perPerson() && state.npcs.length){
+      runTracker=createRunTracker();
+      await runRoster(state,since,last.content,runTracker);
+      runTracker.complete();
+      if(state!==getState()) return;
+    }
     if(last.content!==result.facts) appendActionReceipt(result.facts);
     if(!terminal && !result.encounter){
       attachTurnActions(bubble,{onRegenerate:regenerateLastTurn,onUndo:undoLastTurn,onIllustrate:()=>reillustrateTurn(state,last,bubble)});
@@ -1218,6 +1255,7 @@ async function sendAction(rawText, { extraInstruction = '' } = {}) {
 
   const preset = pickPreset(presets, syncPresetSelection(state));
   const staged = stagedEvolutionEnabled();
+  const individualNpcs=perPerson();
   // 行动检定改为自动：从本轮行动里推断属性与难度，掷骰后直接写进本轮提示词
   const autoCheck = autoCheckFor(text,state);
   const check = autoCheck ? rollCheck(state, autoCheck) : null;
@@ -1230,7 +1268,7 @@ async function sendAction(rawText, { extraInstruction = '' } = {}) {
     choicePrompt: settings?.gen?.choicePrompt || '',
     check,
     narration: settings.gen?.narration,
-    narrativeOnly: staged
+    individualNpcs, narrativeOnly: staged
   });
   if (extraInstruction) {
     messages.push({ role: 'system', content: extraInstruction });
@@ -1376,7 +1414,8 @@ async function sendAction(rawText, { extraInstruction = '' } = {}) {
 
   const realmBefore = realmTitle(state.player);
   const previousSkills=new Set(state.player.skills);
-  const ctx = { state, input: text, narrative: body || '', turn: state.turn, battlePending,
+  if(individualNpcs) delete parsed.delta.npcEpisode;
+  const ctx = { individualNpcs,state, input: text, narrative: body || '', turn: state.turn, battlePending,
     previousBattle, since: { ...state.time }, delta: parsed.delta, mapReady: !staged, encounter };
   if (!staged) parsed.warnings.push(...reconcileStory(parsed.delta,ctx));
   const applied = applyStateDelta(state, parsed.delta,{narrative:body});
@@ -1428,6 +1467,10 @@ async function sendAction(rawText, { extraInstruction = '' } = {}) {
     addLog(state, 'story', event);
   }
   if (ctx.mapReady) settleStoryTime(ctx);
+  if(individualNpcs){
+    await runRoster(state,ctx.since,body,runTracker);
+    if(getState()!==state){busy=false;currentReqId=null;updateComposerState();return;}
+  }
   // 角色与物品演化都落地后再校验，允许使用刚获得的丹药或新学会的术法。
   if (!encounter && ctx.mapReady) {
     encounter = ambush(state);

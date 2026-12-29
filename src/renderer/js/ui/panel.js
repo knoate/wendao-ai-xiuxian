@@ -1,3 +1,5 @@
+import {present} from '../game/npc-turn.js';
+import {living} from '../game/npc-destiny.js';
 import {bulletin} from '../game/regional-events.js';
 import {petText} from '../game/spirit-care.js';
 import {ecologyPanel,ecologyNews} from './ecology.js';
@@ -601,23 +603,48 @@ function livesPanel(state,handlers){
 }
 
 function renderNpcs(container, state, handlers = {}) {
-  container.append(livesPanel(state,handlers));
   const npcs = state.npcs || [];
   container.append(el('h4', { class: 'right-title' }, `人物志 ${npcs.length}`));
-  if (!npcs.length) {
-    container.append(el('div', { class: 'empty-hint' }, '尚未结识人物。'));
-    return;
+  const search=el('input',{type:'search',class:'input',placeholder:'搜索姓名、称呼、关系或所在地', 'aria-label':'搜索人物'});
+  const only=el('input',{type:'checkbox'});
+  const groups=el('div',{class:'roster-groups'});
+  const thisTurn=n=>n.turnLife?.turn===state.turn;
+  const done=n=>thisTurn(n)&&n.turnLife.status!=='失败';
+  const count=npcs.filter(done).length;
+  container.append(search,el('label',{class:'checkbox-field'},only,'仅看本轮演化人物（'+count+'）'),groups,livesPanel(state,handlers));
+  const opened=new Map();
+  function render(){
+    groups.replaceChildren();
+    const query=search.value.trim().toLowerCase();
+    const matches=n=>[n.name,n.alias,n.identity,n.relationship,n.location,n.faction].some(x=>x&&String(x).toLowerCase().includes(query));
+    function group(title,rows,card,expand=false){
+      const list=rows.filter(matches);
+      if((query||only.checked)&&!list.length) return;
+      const section=el('details',{class:'roster-section',open:query||only.checked?true:opened.get(title)??expand},
+        el('summary',{},title+'（'+list.length+'）'),
+        el('div',{class:'npc-list'},...list.map(card)));
+      section.ontoggle=()=>{if(!query&&!only.checked&&section.isConnected) opened.set(title,section.open);};
+      groups.append(section);
+    }
+    if(!only.checked) group('主角',[state],()=>el('div',{class:'npc-note'},[state.name,realmTitle(state.player),state.location].join(' · ')));
+    const filtered=npcs.filter(n=>!only.checked||done(n));
+    const here=filtered.filter(n=>living(n)&&present(state,n)).sort((a,b)=>Number(!!b.companion)-Number(!!a.companion));
+    group('在场人物',here,card,true);
+    group('离场人物',filtered.filter(n=>living(n)&&!present(state,n)),card,!here.length);
+    group('已故人物',filtered.filter(n=>!living(n)),card);
+    if(!only.checked) group('妖兽与灵兽',state.beasts||[],n=>el('button',{class:'npc-item',onclick:()=>handlers.onOpenBeast?.(n)},[n.name,n.species,n.location].filter(Boolean).join(' · ')));
+    if(!groups.children.length) groups.append(el('div',{class:'empty-hint'},'暂无符合条件的人物。'));
   }
-  const list = el('div', { class: 'npc-list' });
-  const ordered = [...npcs].sort((a, b) => Number(Boolean(b.companion)) - Number(Boolean(a.companion)));
-  for (const npc of ordered) {
+  search.oninput=render;
+  only.onchange=render;
+  render();
+  function card(npc){
     const relation = npc.relationship || '陌生';
     const kind = npcRelationKind(relation);
     const affinity = npcAffinity(npc);
     const meta = [npc.realm, npc.identity].filter(Boolean).join(' · ') || '来历不明';
     const traits = npcTraitNames(npc);
-    list.append(
-      el(
+    return el(
         'button',
         { class: 'npc-item', onclick: () => handlers.onOpenNpc?.(npc) },
         el(
@@ -648,11 +675,10 @@ function renderNpcs(container, state, handlers = {}) {
           el('span', { class: `tag mini rel-${kind}` }, relation)
         ),
         el('div',{class:'npc-plan'},lifePlan(npc,state.time)),
-        npc.note ? el('div', { class: 'npc-note' }, npc.note) : null
-      )
-    );
+        el('small',{class:'roster-state'},[npc.location,thisTurn(npc)?'本轮 · '+npc.turnLife.status:''].filter(Boolean).join(' · ')),
+        npc.destiny?.episode?.text || npc.note ? el('div', { class: 'npc-note' }, npc.destiny?.episode?.text || npc.note) : null
+      );
   }
-  container.append(list);
 }
 
 function renderBeasts(container, state, handlers = {}) {

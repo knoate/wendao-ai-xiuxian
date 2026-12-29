@@ -1275,3 +1275,10 @@
 .api-options :is(select,textarea) { max-width:100%; box-sizing:border-box; }
 .api-options .field-hint { color:var(--muted); opacity:1; }
 .api-options > summary { color:var(--gold-strong); }
+
+.roster-section { border-bottom:1px solid var(--border); padding:4px 0; }
+.roster-section summary { cursor:pointer; color:var(--gold-strong); padding:12px 2px; }
+.roster-section .npc-list:not(:empty) { padding-bottom:10px; }
+.roster-groups { min-width:0; }
+.roster-groups .npc-note { overflow-wrap:anywhere; }
+.roster-state { color:var(--muted); font-size:12px; }

@@ -242,6 +242,7 @@ export async function openSettings({ onSaved } = {}) {
       ? '已开启帧率显示：左下角会实时显示帧率、最差帧耗时与卡顿次数。'
       : '已关闭帧率显示。';
   });
+  const individualNpcs=el('input',{type:'checkbox',id:'settings-individual-npcs',checked:settings.gen?.individualNpcs!==false});
   const stagedEvolution = el('input', { type: 'checkbox', id: 'settings-staged-evolution' });
   stagedEvolution.checked = localStorage.getItem('wendao:staged-evolution') !== '0';
   stagedEvolution.addEventListener('change', () => {
@@ -1262,6 +1263,7 @@ export async function openSettings({ onSaved } = {}) {
     temperature: temperature.value ? Number(temperature.value) : 0.9,
     topP: topP.value === '' ? null : Number(topP.value),
     maxTokens: Math.round(Number(maxTokens.value) || 1200),
+    individualNpcs:individualNpcs.checked,
     battleStory: battleStory.checked,
     narration: narration.read(),
     choicePrompt: choicePrompt.value.trim()
@@ -1407,6 +1409,7 @@ export async function openSettings({ onSaved } = {}) {
     maxTokens.value = next.gen?.maxTokens ?? 1200;
     narration.load(next.gen?.narration);
     choicePrompt.value = next.gen?.choicePrompt || '';
+    individualNpcs.checked=next.gen?.individualNpcs!==false;
     battleStory.checked = next.gen?.battleStory !== false;
     summaryEnabled.checked = next.summary?.enabled !== false;
     summaryBase.value = next.summary?.baseURL || '';
@@ -1718,7 +1721,9 @@ export async function openSettings({ onSaved } = {}) {
     el(
       'p',
       { class: 'field-hint' },
-      '开启后每回合共 4 次模型调用：正文 1 次，成功后角色演化、地图更新、物品演化并行各 1 次；正文失败不会触发演化，演化失败可在右下角「运行详情」里单独重试。关闭则回到正文末尾携带状态块的单请求模式。'
+      '开启后基础结算共 4 次模型调用：正文 1 次，成功后角色演化、地图更新、物品演化并行各 1 次；正文失败不会触发演化，演化失败可在右下角「运行详情」里单独重试。关闭则由正文携带状态块。'),
+    el('label',{class:'checkbox-field'},individualNpcs,'人物志 · 每回合逐人 AI 推演'),
+    el('p',{class:'field-hint'},'每位在世 NPC 每回合单独请求一次「人物近况」，含异地人物。人数越多，耗时和费用越高。停止可跳过余下人物。关闭后恢复每十日轮换、每轮最多三人的方式。'
     ),
     el(
       'p',

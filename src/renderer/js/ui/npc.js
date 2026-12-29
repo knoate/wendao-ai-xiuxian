@@ -371,7 +371,7 @@ function renderNpcProfile(container, state, npc, ctx) {
     }));
   const episode=d?.episode;
   const cooldown=waitDays(state,npc);
-  const status=el('p',{},cooldown?'距下次推演还有 '+cooldown+' 日。':'每人十日一次，手动推演会单独请求模型。');
+  const status=el('p',{},cooldown?'距下次手动推演还有 '+cooldown+' 日，自动推演不受此限制。':'手动推演会单独请求模型，十日一次。');
   const predict=actionButton('推演近况',async()=>{
     const turn=state.turn;
     const input=episodePrompt(state,npc);
@@ -416,7 +416,7 @@ function renderNpcProfile(container, state, npc, ctx) {
       npc.way && el('p',{},publicPath(npc,state)),
       el('strong',{},lifePlan(npc,state.time)),
       progress && el('p',{},progress),
-      el('p',{},'随剧情轮流推演，未推演时按日常行动。'),
+      el('p',{},'按世界时间推演，未更新时延续原近况。'),
       npc.course && el('div',{class:'life-status'},
         el('strong',{},'行囊 · 灵石 '+npc.foundation.stones+' · 灵草 '+npc.course.herbs+' · 养气丹 '+npc.course.pills),
         lifeSummary(npc) && el('p',{},lifeSummary(npc)),

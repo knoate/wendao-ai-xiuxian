@@ -1,7 +1,7 @@
 import {lifeSummary} from './autonomy.js';
 import {publicPath} from './ensemble.js';
 import { currentTask, living, remember, bondLabel } from './npc-destiny.js';
-import { formatDate } from './time.js';
+import { formatDate,formatTime } from './time.js';
 import { questDay } from './quest-progress.js';
 
 export function waitDays(state,npc) {
@@ -21,7 +21,7 @@ export function episodeCandidate(state) {
   return episodeCandidates(state)[0];
 }
 
-function profileFor(state,npc) {
+export function profileFor(state,npc) {
   const d=npc.destiny;
   const recent=d?.episode;
   return {
@@ -60,12 +60,14 @@ export function readEpisode(value) {
   return task?{name,text,next,task}:{name,text,next};
 }
 
-export function writeEpisode(state,npc,raw) {
+export function writeEpisode(state,npc,raw,{automatic=false}={}) {
   const e=readEpisode(raw);
   if (!e || !living(npc) || !state.npcs.includes(npc) || npc.name!==e.name ||
-      state.flags?.dead || state.flags?.ascended || waitDays(state,npc) ||
+      state.flags?.dead || state.flags?.ascended || (!automatic && waitDays(state,npc)) ||
       npc.destiny?.episode?.text===e.text || npc.destiny?.history?.some(h=>h.text===e.text)) return false;
   remember(npc,state.time,e.text,'episode');
-  npc.destiny.episode={...e,date:formatDate(state.time),day:questDay(state)};
+  const date=automatic?formatTime(state.time):formatDate(state.time);
+  if(automatic) npc.destiny.history.at(-1).date=date;
+  npc.destiny.episode={...e,date,day:questDay(state)};
   return true;
 }

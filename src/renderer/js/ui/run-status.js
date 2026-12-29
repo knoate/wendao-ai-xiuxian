@@ -1,5 +1,5 @@
 import { el, clear } from '../util/dom.js';
-import { openModal } from './modal.js';
+import { openModal, isModalOpen } from './modal.js';
 
 let bar = null;
 let barText = null;
@@ -52,16 +52,27 @@ function renderBar(tracker) {
   const narrative = tracker.stages.find((stage) => stage.key === 'narrative');
   const parts = [];
   if (running) {
-    parts.push(`${running.label}中`);
-    if (narrative?.ms) parts.push(`正文 ${fmt(narrative.ms)}`);
-    parts.push(fmt(tracker.elapsed()));
+    if(running.key.startsWith('npc-turn-')){
+      parts.push(running.label.replace('角色演化 · ','正在演化 '));
+    }else parts.push(running.label+'中');
+    if (!running.key.startsWith('npc-turn-') && narrative?.ms) parts.push(`正文 ${fmt(narrative.ms)}`);
+    if(!running.key.startsWith('npc-turn-')) parts.push(fmt(tracker.elapsed()));
   } else if (failed.length) {
     parts.push(`${failed.map((stage) => stage.label).join('、')}失败`);
     parts.push(fmt(tracker.elapsed()));
   } else {
-    parts.push(`完成 · 正文 ${fmt(narrative?.ms || 0)} · 共 ${fmt(tracker.elapsed())}`);
+    const count=tracker.stages.filter(s=>s.key.startsWith('npc-turn-')).length;
+    parts.push(['完成',narrative && '正文 '+fmt(narrative.ms),count && '人物 '+count+' 人','共 '+fmt(tracker.elapsed())].filter(Boolean).join(' · '));
   }
   barText.textContent = parts.join(' · ');
+  if(tracker.detail?.isConnected && isModalOpen()){
+    tracker.detail.querySelector('strong').textContent='本轮累计 '+fmt(tracker.elapsed());
+    const key=tracker.stages.map(s=>s.status+s.notes.length).join(',')+tracker.finished;
+    if(key!==tracker.detailKey){
+      tracker.detailKey=key;
+      openRunDetail(tracker,tracker.detail);
+    }
+  }
   bar.title = parts.join(' · ');
   bar.classList.remove('hidden');
   bar.classList.toggle('failed', failed.length > 0 && !running);
@@ -88,6 +99,8 @@ export function createRunTracker() {
         stage = { key, label, status: 'pending', ms: 0, notes: [] };
         stages.push(stage);
       }
+      tracker.finished=false;
+      finishedAt=0;
       stage.status = 'running';
       stage.label = label || stage.label;
       stage.model = model || stage.model || '';
@@ -123,6 +136,7 @@ export function createRunTracker() {
     },
     complete() {
       finishedAt = Date.now();
+      tracker.finished=true;
       renderBar(tracker);
       stopTicker();
     },
@@ -138,8 +152,12 @@ export function createRunTracker() {
   return tracker;
 }
 
-function openRunDetail(tracker) {
-  const body = el('div', { class: 'run-detail' });
+function openRunDetail(tracker,existing) {
+  const body = existing || el('div', { class: 'run-detail' });
+  tracker.detail=body;
+  const expanded=new Set([...body.querySelectorAll('.run-stage-response:not(.hidden)')].map(n=>n.dataset.key));
+  const top=body.parentElement?.scrollTop;
+  clear(body);
   const head = el(
     'div',
     { class: 'run-detail-head' },
@@ -151,6 +169,10 @@ function openRunDetail(tracker) {
     )
   );
   body.append(head);
+  if(!tracker.finished){
+    tracker.live=el('div',{class:'npc-plan','aria-live':'polite'},barText.textContent);
+    body.append(tracker.live);
+  }
 
   for (const stage of tracker.stages) {
     const card = el('div', { class: `run-stage ${stage.status}` });
@@ -191,7 +213,7 @@ function openRunDetail(tracker) {
       );
     }
     if (stage.response) {
-      const pre = el('pre', { class: 'run-stage-response hidden' }, stage.response);
+      const pre = el('pre', { class: 'run-stage-response'+(expanded.has(stage.key)?'':' hidden'),dataset:{key:stage.key} }, stage.response);
       actions.append(
         el(
           'button',
@@ -208,7 +230,8 @@ function openRunDetail(tracker) {
     body.append(card);
   }
 
-  openModal({ title: '运行详情', body, width: '560px' });
+  if(existing) body.parentElement.scrollTop=top;
+  else openModal({ title: '运行详情', body, width: '560px', onClose:()=>{tracker.detail=null;} });
 }
 
 /** 清掉悬浮条（例如读档、开新局）。 */

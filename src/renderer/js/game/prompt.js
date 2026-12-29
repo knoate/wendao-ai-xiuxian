@@ -551,6 +551,7 @@ export function buildMessages({
   choicePrompt = '',
   narration,
   check = null,
+  individualNpcs=false,
   narrativeOnly = false
 }) {
   const activePreset = preset || FALLBACK_PRESET;
@@ -639,7 +640,7 @@ export function buildMessages({
 
   if (!narrativeOnly) {
     messages.push({role:'system',content:worldNewsPrompt(state)});
-    const extra=episodePrompt(state);
+    const extra=!individualNpcs && episodePrompt(state);
     if (extra) messages.push({role:'system',content:extra});
   }
   if (state.summary) {

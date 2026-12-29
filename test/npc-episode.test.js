@@ -78,3 +78,64 @@ test('多人推演分开记录当下与打算，名单固定，存档后十日�
  assert.notEqual(currentTask(a,loaded.time),task);
  assert.equal(readEpisode({...event,task:'突破至化神期'}),null);
 });
+
+import {evolveRoster,turnMessages} from '../src/renderer/js/game/npc-turn.js';
+
+test('逐人推演覆盖超过三人、异地和同日连续回合，跨年按世界小时计算',async()=>{
+ const s=game();
+ s.npcs.push(...['柳眉','苏叶','林秋','陈白'].map(name=>({name,realm:'凡人',location:'远村'})),{name:'故人',dead:true});
+ s.turn=6;
+ const since={year:1,month:12,day:30,hour:23};
+ s.time={year:2,month:1,day:1,hour:1};
+ const calls=[],labels=[];
+ const tracker={start:(k,v)=>labels.push(v),finish(){},fail(k,v){assert.fail(v)}};
+ const request=async messages=>{
+   const ctx=JSON.parse(messages[1].content);
+   calls.push(ctx);
+   const name=ctx.人物.姓名;
+   return {ok:true,text:JSON.stringify({name,text:name+'在灯下将旧账翻到第'+ctx.回合+'页。',task:'逐行核对旧账',next:'核对另一页账簿'})};
+ };
+ const opts={since,story:'沈衡翻到一处旧账。主角独自想起前世的秘密。',request,tracker};
+ await evolveRoster(s,opts);
+ assert.equal(calls.length,5);
+ assert.equal(calls[0].经过小时,2);
+ assert.match(calls[0].相关片段,/沈衡翻到/);
+ assert.equal(calls[1].相关片段,undefined);
+ assert.match(labels[4],/陈白 5\/5/);
+ await evolveRoster(s,opts);
+ assert.equal(calls.length,5);
+ const loaded=ensureStateDefaults(JSON.parse(JSON.stringify(s)));
+ loaded.turn++;
+ await evolveRoster(loaded,{...opts,since:{...s.time}});
+ assert.equal(calls.length,10);
+ assert.equal(calls[5].经过小时,0);
+ assert.match(calls[5].人物.上次[1],/第6页/);
+ assert.equal(loaded.npcs[0].turnLife.turn,7);
+ assert.equal(JSON.parse(turnMessages(loaded,loaded.npcs[0],{year:1,month:1,day:1,hour:1})[1].content).经过小时,8640);
+});
+test('单人返回失败不中断后续，保持原状不刷纪事，取消丢弃迟到结果',async()=>{
+ const s=game();
+ s.npcs.push({name:'苏叶'},{name:'阿青'},{name:'白露'});
+ const failed=[];
+ let live=true,i=0;
+ await evolveRoster(s,{since:s.time,tracker:{start(){},finish(){},fail(k){failed.push(k)}},active:()=>live,
+  request:async()=>{
+   i++;
+   if(i===1) return {ok:true,text:'坏格式'};
+   if(i===2) return {ok:true,text:'{"name":"苏叶","unchanged":true}'};
+   live=false;
+   return {ok:true,text:'{"name":"阿青","unchanged":true}'};
+  }});
+ assert.equal(i,3);
+ assert.equal(failed.length,2);
+ assert.equal(s.npcs[0].turnLife.status,'失败');
+ assert.equal(s.npcs[1].turnLife.status,'延续');
+ assert.equal(s.npcs[1].destiny,undefined);
+ assert.equal(s.npcs[2].turnLife,undefined);
+});
+test('独立推演模式不再要求正文或角色结算捎带人物近况',()=>{
+ const state=game();
+ assert.doesNotMatch(buildEvolutionMessages('character',{state,individualNpcs:true})[0].content,/npcEpisode/);
+ const {messages}=buildMessages({state,loreEntries:[],userInput:'听雨',individualNpcs:true});
+ assert.ok(!messages.some(m=>m.content.includes('npcEpisode')));
+});
