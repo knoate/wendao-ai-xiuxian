@@ -139,3 +139,32 @@ test('独立推演模式不再要求正文或角色结算捎带人物近况',()=
  const {messages}=buildMessages({state,loreEntries:[],userInput:'听雨',individualNpcs:true});
  assert.ok(!messages.some(m=>m.content.includes('npcEpisode')));
 });
+
+test('只重试第四人，连续失败可再试，过时和已成功的请求不重复结算',async()=>{
+ const s=game();
+ s.npcs.push(...['林素琴','萧景瑶','萧千山','萧景琛'].map(name=>({name,realm:'凡人'})));
+ let target,button;
+ const names=[];
+ const tracker={start(){},finish(){},fail(key,msg,fn){assert.equal(key,'npc-turn-3');button=fn;}};
+ const options={since:{...s.time},story:'院里炉火未熄。',tracker,onRetry:t=>{target=t;},request:async m=>{
+   const name=JSON.parse(m[1].content).人物.姓名;
+   names.push(name);
+   if(name==='萧千山'&&names.length<7) return {ok:true,text:JSON.stringify({name,text:'过短',task:'查看炉火',next:'歇息'})};
+   return {ok:true,text:JSON.stringify({name,text:name+'将院中晾晒的药草仔细收好。',task:'收拾药草',next:'检查炉火'})};
+ }};
+ await evolveRoster(s,options);
+ assert.equal(names.length,5);
+ button();
+ const first=target;
+ s.turn++;
+ await evolveRoster(s,{...options,retry:first});
+ s.turn--;
+ assert.equal(names.length,5);
+ await evolveRoster(s,{...options,retry:first});
+ button();
+ assert.notEqual(first,target);
+ await evolveRoster(s,{...options,retry:target});
+ await evolveRoster(s,{...options,retry:target});
+ assert.deepEqual(names.slice(5),['萧千山','萧千山']);
+ assert.ok(s.npcs.every(n=>n.turnLife.status==='已演化'&&n.destiny.history.length===1));
+});

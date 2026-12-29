@@ -1,4 +1,4 @@
-import {evolveRoster} from './game/npc-turn.js';
+import {evolveRoster,canRetryPerson} from './game/npc-turn.js';
 import {findPerson} from './game/npc-details.js';
 import {wildEncounter,matchWild} from './game/ecology.js';
 import {staminaOf} from './game/stats.js';
@@ -193,11 +193,31 @@ let rosterJob=null;
 function perPerson(){
   return settings?.gen?.individualNpcs!==false && configuredFor(settings,'npc');
 }
-async function runRoster(state,since,story,tracker){
+async function retryPerson(state,since,story,tracker,target){
+  if(busy) return toast('请等本轮推演结束后再重试','warn');
+  if(getState()!==state || runTracker!==tracker || !canRetryPerson(state,target))
+    return toast('回合或人物状态已变化，不能重试旧近况','warn');
+  busy=true;
+  updateComposerState();
+  try{
+    await runRoster(state,since,story,tracker,target);
+    if(getState()!==state) return;
+    renderAll();
+    await saveNow(state).catch(error=>toast('存档失败：'+error.message,'error'));
+  }finally{
+    busy=false;
+    tracker.complete();
+    updateComposerState();
+  }
+}
+
+async function runRoster(state,since,story,tracker,retry){
   const job=rosterJob={stop:false,id:null};
   currentReqId=null;
   try{
-    await evolveRoster(state,{since,story,tracker,active:()=>!job.stop&&state===getState(),
+    await evolveRoster(state,{since,story,tracker,retry,
+      onRetry:target=>retryPerson(state,since,story,tracker,target),
+      active:()=>!job.stop&&state===getState(),
       request:async messages=>{
         const id=job.id=uid('npc-life');
         let timer;

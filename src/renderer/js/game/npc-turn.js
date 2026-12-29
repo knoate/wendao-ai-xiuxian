@@ -23,21 +23,36 @@ export function turnMessages(s,n,since,story=''){
     {role:'user',content:JSON.stringify(context)}];
 }
 
+export function canRetryPerson(s,retry){
+  const {npc,failed,name,episode}=retry;
+  return s.turn===failed.turn && stamp(normalizeTime(s.time))===stamp(failed.time) &&
+    !s.flags?.dead && !s.flags?.ascended && s.npcs.includes(npc) && living(npc) &&
+    npc.name===name && npc.turnLife===failed && failed.status==='失败' && npc.destiny?.episode===episode;
+}
+
 // 每人独立结算，失败不抹去旧近况，停止后不再向后续人物发请求。
-export async function evolveRoster(s,{since,story,request,tracker,active=()=>true}){
+export async function evolveRoster(s,{since,story,request,tracker,retry,onRetry,active=()=>true}){
   if(s.flags?.dead||s.flags?.ascended) return;
   const turn=s.turn,time=normalizeTime(s.time);
-  const people=s.npcs.filter(n=>living(n)&&n.turnLife?.turn!==turn);
+  if(retry && !canRetryPerson(s,retry)) return;
+  const people=retry?[retry.npc]:s.npcs.filter(n=>living(n)&&n.turnLife?.turn!==turn);
   const valid=()=>active()&&s.turn===turn&&stamp(normalizeTime(s.time))===stamp(time)&&!s.flags?.dead&&!s.flags?.ascended;
   for(const [i,n] of people.entries()){
     if(!valid()) break;
     if(!living(n)||!s.npcs.includes(n)) continue;
-    const key='npc-turn-'+i;
+    const key=retry?.key??('npc-turn-'+i);
     const name=n.name;
-    tracker.start(key,'角色演化 · '+name+' '+(i+1)+'/'+people.length);
+    const label=retry?.label??('角色演化 · '+name+' '+(i+1)+'/'+people.length);
+    tracker.start(key,label);
     try{
-      const result=await request(turnMessages(s,n,since,story));
-      if(!valid()||result?.aborted){tracker.fail(key,'已停止，保留原近况');break;}
+      const messages=turnMessages(s,n,since,story);
+      if(retry) messages[0].content+='本次为重试。请核对姓名与时辰，避开已写入的近况，完整填写 task、text 和 next。如无新进展，请使用 unchanged。';
+      const result=await request(messages);
+      if(!valid()||result?.aborted){
+        tracker.fail(key,'已停止，保留原近况',retry && onRetry?()=>onRetry(retry):null);
+        break;
+      }
+      if(retry && !canRetryPerson(s,retry)){tracker.fail(key,'人物近况已更新');break;}
       if(!s.npcs.includes(n)||!living(n)||n.name!==name) throw Error('人物已变化');
       if(!result?.ok) throw Error(result?.error||'请求失败');
       const data=JSON.parse(extractJsonText(result.text));
@@ -54,8 +69,13 @@ export async function evolveRoster(s,{since,story,request,tracker,active=()=>tru
       n.turnLife={turn,time,status:same?'延续':'已演化'};
       tracker.finish(key,{response:result.text,changes:[same?'延续原状':n.destiny.episode.text]});
     }catch(error){
-      if(valid()&&s.npcs.includes(n)) n.turnLife={turn,time,status:'失败'};
-      tracker.fail(key,error.message||'推演失败');
+      let again=null;
+      if(valid() && s.npcs.includes(n) && living(n) && n.name===name && (!retry||canRetryPerson(s,retry))){
+        const failed=n.turnLife={turn,time,status:'失败'};
+        const target={npc:n,failed,name,key,label,episode:n.destiny?.episode};
+        if(onRetry) again=()=>onRetry(target);
+      }
+      tracker.fail(key,error.message||'推演失败',again);
     }
   }
 }

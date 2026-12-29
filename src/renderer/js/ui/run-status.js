@@ -205,10 +205,10 @@ function openRunDetail(tracker,existing) {
           {
             class: 'primary small',
             onclick: () => {
-              stage.retry();
+              stage.retry?.();
             }
           },
-          `重试${stage.label}`
+          stage.key.startsWith('npc-turn-')?'重试此人':`重试${stage.label}`
         )
       );
     }
