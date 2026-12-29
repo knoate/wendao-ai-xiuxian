@@ -1,3 +1,4 @@
+import {prepareChat,chatPayload} from '../../../shared/chat-options.js';
 import {
   llmCallLabel,
   estimateMessagesTokens,
@@ -60,16 +61,11 @@ export function createLlm({ store, fs }) {
 
   async function chat(reqId, messages, opts = {}) {
     const route = opts.route || 'narrative';
-    const cfg = await store.getApiConfig(route);
-    if (cfg.error) return {ok:false,error:cfg.error};
-    if (!cfg.apiKey) {
-      return { ok: false, error: '尚未配置 API Key，请先在「设置」中填写。' };
-    }
-
-    const model = opts.model || cfg.model;
-    const temperature = opts.temperature ?? cfg.temperature;
-    const topP = opts.topP ?? cfg.topP;
-    const maxTokens = opts.maxTokens ?? cfg.maxTokens;
+    let cfg;
+    try { cfg=await prepareChat(store,messages,opts); }
+    catch(error){return {ok:false,error:error.message};}
+    const {model,temperature,topP,maxTokens}=cfg;
+    messages=cfg.messages;
     const startedAt = Date.now();
     let status = 'ok';
     let errorText = '';
@@ -77,16 +73,18 @@ export function createLlm({ store, fs }) {
 
     await bindListener();
     try {
-      const result = await getWendao().chat({
-        reqId,
-        baseURL: cfg.baseURL,
-        apiKey: cfg.apiKey,
-        model,
-        messages,
-        temperature: Number(temperature) || 0.7,
-        topP: Number(topP) || 1,
-        maxTokens: Math.round(Number(maxTokens) || 2048)
-      });
+      const payload=chatPayload(cfg);
+      const send=()=>getWendao().chat({reqId,baseURL:cfg.baseURL,apiKey:cfg.apiKey,model,messages,
+        temperature,topP:topP??1,maxTokens,payload,headers:cfg.headers});
+      let result=await send();
+      if(payload.stream && result?.incompatible && cfg.retry()){
+        delete payload.stream_options;
+        result=await send();
+        if(result?.incompatible && cfg.retry()){
+          payload.stream=false;
+          result=await send();
+        }
+      }
       if (!result?.ok) {
         status = result?.aborted ? 'aborted' : 'error';
         errorText = result?.error || '模型请求失败';

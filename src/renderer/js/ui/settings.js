@@ -1,3 +1,4 @@
+import {chatOptions,visionProbe} from './chat-options.js';
 import {routeEditor} from './model-routes.js';
 import { liteEffects,setLiteEffects } from './battle-quality.js';
 import { narrationSettings } from './narration-settings.js';
@@ -121,10 +122,11 @@ export async function openSettings({ onSaved } = {}) {
     class: 'input',
     id: 'settings-top-p',
     type: 'number',
-    step: '0.05',
+    step: 'any',
     min: '0',
     max: '1',
-    value: settings.gen.topP ?? 1
+    placeholder: '留空不发送',
+    value: settings.gen.topP ?? ''
   });
   const maxTokens = el('input', {
     class: 'input',
@@ -1245,9 +1247,20 @@ export async function openSettings({ onSaved } = {}) {
   });
   toggleImageProvider();
 
+  const advanced=chatOptions(settings,topP,baseURL,async()=>{
+    if(!await save()) return '请检查参数';
+    const {code,messages}=visionProbe();
+    const result=await api.llm.chat(uid('test'),messages,{testOnly:true,maxTokens:80,temperature:0});
+    return !result.ok?'测试失败 · '+result.error:result.text?.includes(code)?'看图测试通过':'未识别图中数字';
+  });
+  function validOptions(){
+    try{advanced.read();return true;}
+    catch(e){advanced.node.open=true;advanced.node.scrollIntoView();toast(e.message,'warn');return false;}
+  }
   const collectGen = () => ({
-    temperature: Number(temperature.value) || 0.9,
-    topP: Number(topP.value) || 1,
+    advanced:advanced.read(),
+    temperature: temperature.value ? Number(temperature.value) : 0.9,
+    topP: topP.value === '' ? null : Number(topP.value),
     maxTokens: Math.round(Number(maxTokens.value) || 1200),
     battleStory: battleStory.checked,
     narration: narration.read(),
@@ -1388,7 +1401,9 @@ export async function openSettings({ onSaved } = {}) {
     baseURL.value = next.baseURL || '';
     model.value = next.model || '';
     temperature.value = next.gen?.temperature ?? 0.9;
-    topP.value = next.gen?.topP ?? 1;
+    topP.value = next.gen?.topP ?? '';
+    advanced.load(next.gen?.advanced);
+    apiKey.value='';
     maxTokens.value = next.gen?.maxTokens ?? 1200;
     narration.load(next.gen?.narration);
     choicePrompt.value = next.gen?.choicePrompt || '';
@@ -1405,6 +1420,7 @@ export async function openSettings({ onSaved } = {}) {
   };
 
   const save = async () => {
+    if(!validOptions()) return null;
     const patch = {
       baseURL: baseURL.value.trim(),
       model: model.value.trim(),
@@ -1434,6 +1450,7 @@ export async function openSettings({ onSaved } = {}) {
 
   const renderProfiles = (list) => {
     routes.setProfiles(list);
+    advanced.profiles(list||[]);
     clear(profileListBox);
     if (!list?.length) {
       profileListBox.append(el('div', { class: 'empty-hint' }, '还没有保存的方案。'));
@@ -1606,6 +1623,9 @@ export async function openSettings({ onSaved } = {}) {
   const body = el(
     'div',
     { class: 'form' },
+    el('div',{class:'inline-row'},
+      el('button',{class:'ghost small',onclick:()=>body.querySelector('#channel-library').scrollIntoView()},'接口库'),
+      el('button',{class:'ghost small',onclick:()=>{routes.root.open=true;routes.root.scrollIntoView();}},'接口组 · 功能分配')),
     el('h4', { class: 'form-title' }, '叙事模型（OpenAI 兼容）'),
     el(
       'label',
@@ -1632,11 +1652,11 @@ export async function openSettings({ onSaved } = {}) {
     el('h4', { class: 'form-title' }, '生成参数'),
     el(
       'div',
-      { class: 'form-grid three' },
+      { class: 'form-grid' },
       el('label', { class: 'field' }, el('span', {}, '温度'), temperature),
-      el('label', { class: 'field' }, el('span', {}, 'Top P'), topP),
-      el('label', { class: 'field' }, el('span', {}, '最大 Tokens'), maxTokens)
+      el('label', { class: 'field' }, el('span', {}, '默认输出 Tokens'), maxTokens)
     ),
+    advanced.node,
     narration.node,
     el(
       'label',
@@ -1739,7 +1759,7 @@ export async function openSettings({ onSaved } = {}) {
       '每 5 回合自动整理前情提要'
     ),
     routes.root,
-    el('h4', { class: 'form-title' }, '接口方案'),
+    el('h4', { class: 'form-title',id:'channel-library' }, '接口库 · 添加模型渠道'),
     el(
       'div',
       { class: 'inline-row' },
@@ -1755,6 +1775,7 @@ export async function openSettings({ onSaved } = {}) {
               toast('请先填写方案名称', 'warn');
               return;
             }
+            if(!validOptions()) return;
             const result = await api.profiles.save({
               name,
               baseURL: baseURL.value.trim(),
@@ -1773,7 +1794,7 @@ export async function openSettings({ onSaved } = {}) {
             toast('方案已保存', 'success');
           }
         },
-        '保存当前为方案'
+        '保存为接口方案'
       )
     ),
     el('small', { class: 'field-hint' }, '保存当前接口、密钥与生成参数；同名方案会被覆盖。'),

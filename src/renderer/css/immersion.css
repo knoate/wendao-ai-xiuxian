@@ -1267,3 +1267,11 @@
 .life-status strong,.lives-panel button.text-btn { color:#dfc287; font-size:14px }
 .lives-panel button.text-btn { padding:6px 14px 0 0 }
 .lives-panel article,.life-status { overflow-wrap:anywhere }
+
+.api-options > :is(div,details) { margin-top: 16px; }
+.api-options .checkbox-field { display:flex; align-items:center; gap:10px; }
+.api-options input[type=checkbox] { width:18px; height:18px; min-height:0; flex:none; }
+.api-options textarea { width:100%; min-height:96px; font-family:monospace; }
+.api-options :is(select,textarea) { max-width:100%; box-sizing:border-box; }
+.api-options .field-hint { color:var(--muted); opacity:1; }
+.api-options > summary { color:var(--gold-strong); }

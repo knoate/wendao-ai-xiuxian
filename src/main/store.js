@@ -260,6 +260,7 @@ export function setSettings(patch = {}) {
   if (typeof patch.apiKey === 'string' && patch.apiKey.trim()) {
     api.keyCipher = encryptKey(patch.apiKey.trim());
   }
+  if(api.baseURL!==raw.api.baseURL || api.keyCipher!==raw.api.keyCipher) delete api.channel;
   const gen = { ...raw.gen, ...(patch.gen || {}) };
   const image = { ...DEFAULT_SETTINGS.image, ...(raw.image || {}) };
   const summary = { ...DEFAULT_SETTINGS.summary, ...(raw.summary || {}) };
@@ -395,6 +396,8 @@ export function getApiConfig(route = 'narrative') {
         apiKey: summaryKey || decryptKey(raw.api.keyCipher),
         temperature: summary.temperature ?? raw.gen.temperature,
         topP: raw.gen.topP,
+        channel: summary.baseURL && summary.baseURL!==raw.api.baseURL ? undefined : raw.api.channel,
+        advanced: summary.baseURL && summary.baseURL!==raw.api.baseURL ? undefined : raw.gen.advanced,
         maxTokens: summary.maxTokens ?? raw.gen.maxTokens
       };
     }
@@ -403,7 +406,8 @@ export function getApiConfig(route = 'narrative') {
     baseURL: raw.api.baseURL,
     model: model || raw.api.model,
     apiKey: decryptKey(raw.api.keyCipher),
-    ...raw.gen
+    ...raw.gen,
+    channel: raw.api.channel
   };
 }
 
@@ -483,7 +487,8 @@ export function applyProfile(id) {
     api: {
       baseURL: profile.api?.baseURL || '',
       model: profile.api?.model || '',
-      keyCipher: profile.api?.keyCipher || ''
+      keyCipher: profile.api?.keyCipher || '',
+      channel: profile.id
     },
     gen: { ...DEFAULT_SETTINGS.gen, ...(profile.gen || {}) },
     modelRoutes: normalizeRoutes(raw.modelRoutes),

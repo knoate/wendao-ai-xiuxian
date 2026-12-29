@@ -295,3 +295,38 @@ test('功能请求使用所选模型，三路并行演化日志保留独立用�
   assert.equal((await llm.chat('missing',[],{route:'map'})).ok,false);
   assert.equal(requests.length,3);
 });
+
+test('手机端接口方案保存高级参数并实际下发，自动回退时不记录额外请求头',async t=>{
+ const {store,fs}=await freshStore();
+ const requests=[],original=globalThis.Capacitor;
+ t.after(()=>{globalThis.Capacitor=original;});
+ globalThis.Capacitor={Plugins:{Wendao:{chat:async r=>{
+   requests.push(structuredClone(r));
+   return r.payload.stream?{ok:false,incompatible:true}:{ok:true,text:'收到'};
+ }}}};
+ const gen={topP:null,advanced:{headers:{'X-Client':'header-value'},body:{seed:42},json:true,outputLimit:4096}};
+ const profile=await store.saveProfile({name:'额外参数',baseURL:'https://relay.invalid',model:'test',apiKey:'dummy',gen});
+ await store.setSettings({modelRoutes:{choices:{source:'profile:'+profile.id}}});
+ const llm=createLlm({store,fs});
+ const r=await llm.chat('test_advanced',[{role:'user',content:'JSON'}],{route:'choices',temperature:0});
+ assert.ok(r.ok);
+ assert.deepEqual(requests.map(r=>r.payload.stream),[true,true,false]);
+ const last=requests.at(-1);
+ assert.equal(last.payload.temperature,0);
+ assert.equal(last.payload.seed,42);
+ assert.equal(last.payload.max_tokens,4096);
+ assert.equal(last.payload.top_p,undefined);
+ assert.equal(last.headers['X-Client'],'header-value');
+ assert.equal(last.payload.response_format.type,'json_object');
+ assert.ok(!JSON.stringify(await llm.logs()).includes('header-value'));
+});
+
+test('载入方案后叙事与按功能指定的同一方案共用 RPM',async()=>{
+ const {prepareChat}=await import('../src/shared/chat-options.js');
+ const {store}=await freshStore();
+ const p=await store.saveProfile({name:'限速',baseURL:'https://rpm.invalid',model:'test',apiKey:'dummy',gen:{advanced:{rpm:1}}});
+ await store.applyProfile(p.id);
+ await store.setSettings({modelRoutes:{map:{source:'profile:'+p.id}}});
+ await prepareChat(store,[]);
+ await assert.rejects(prepareChat(store,[],{route:'map'}),/每分钟/);
+});

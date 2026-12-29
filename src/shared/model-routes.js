@@ -40,6 +40,7 @@ export function normalizeRoutes(input) {
 }
 
 export function modelRoute(routes,route) {
+  if(/^profile:[\w-]{1,100}$/.test(route)) return {source:route,model:''};
   const task=tasks.get(route);
   if(!task) return {source:route==='summary'?'summary':'narrative',model:''};
   const entry=normalizeRoutes(routes)[route];
@@ -56,5 +57,5 @@ export function profileConfig(profile,apiKey,override) {
   if(!profile?.api?.baseURL || !apiKey || !(override||profile.api.model))
     return {error:'指定的接口方案不存在或没有可用密钥，请在设置中重新选择该功能的模型。'};
   return {baseURL:profile.api.baseURL,model:override||profile.api.model,apiKey,
-    temperature:profile.gen?.temperature,topP:profile.gen?.topP,maxTokens:profile.gen?.maxTokens};
+    advanced:profile.gen?.advanced,channel:profile.id,temperature:profile.gen?.temperature,topP:profile.gen?.topP,maxTokens:profile.gen?.maxTokens};
 }

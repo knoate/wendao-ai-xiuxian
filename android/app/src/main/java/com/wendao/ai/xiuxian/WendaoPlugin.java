@@ -229,8 +229,8 @@ public class WendaoPlugin extends Plugin {
             call.resolve(errorResult("temperature 必须在 0 到 2 之间"));
             return;
         }
-        if (!Double.isFinite(topP) || topP <= 0 || topP > 1) {
-            call.resolve(errorResult("topP 必须大于 0 且不超过 1"));
+        if (!Double.isFinite(topP) || topP < 0 || topP > 1) {
+            call.resolve(errorResult("topP 必须大于等于 0 且不超过 1"));
             return;
         }
         if (maxTokens <= 0) {
@@ -238,26 +238,19 @@ public class WendaoPlugin extends Plugin {
             return;
         }
 
-        final String payloadWithOptions;
-        final String payloadWithoutOptions;
-        try {
-            JSONObject payload = new JSONObject();
-            payload.put("model", model);
-            payload.put("messages", messages);
-            payload.put("temperature", temperature);
-            payload.put("top_p", topP);
-            payload.put("max_tokens", maxTokens);
-            payload.put("stream", true);
-            payload.put("stream_options", new JSONObject().put("include_usage", true));
-            payloadWithOptions = payload.toString();
-            payload.remove("stream_options");
-            payloadWithoutOptions = payload.toString();
-        } catch (JSONException e) {
-            call.resolve(errorResult("聊天请求参数格式无效"));
+        JSObject body = call.getObject("payload");
+        if (body == null) {
+            call.resolve(errorResult("聊天请求缺少参数"));
             return;
         }
-
+        final String payloadText = body.toString();
         ChatRequest chatRequest = new ChatRequest();
+        try {
+            chatRequest.headers = readRequestHeaders(call.getObject("headers", new JSObject()));
+        } catch (IllegalArgumentException e) {
+            call.resolve(errorResult("请求头格式无效"));
+            return;
+        }
         ChatRequest existing = activeChats.putIfAbsent(reqId, chatRequest);
         if (existing != null) {
             call.resolve(errorResult("相同 reqId 的聊天请求正在进行"));
@@ -273,8 +266,7 @@ public class WendaoPlugin extends Plugin {
                 requestId,
                 url,
                 authorizationKey,
-                payloadWithOptions,
-                payloadWithoutOptions
+                payloadText
             ));
         } catch (RejectedExecutionException e) {
             activeChats.remove(reqId, chatRequest);
@@ -288,8 +280,7 @@ public class WendaoPlugin extends Plugin {
         String reqId,
         URL url,
         String apiKey,
-        String payloadWithOptions,
-        String payloadWithoutOptions
+        String payloadText
     ) {
         try {
             JSObject result = performChat(
@@ -297,8 +288,7 @@ public class WendaoPlugin extends Plugin {
                 reqId,
                 url,
                 apiKey,
-                payloadWithOptions,
-                payloadWithoutOptions
+                payloadText
             );
             call.resolve(chatRequest.aborted ? abortedResult() : result);
         } catch (ChatAbortedException e) {
@@ -320,31 +310,20 @@ public class WendaoPlugin extends Plugin {
         String reqId,
         URL url,
         String apiKey,
-        String payloadWithOptions,
-        String payloadWithoutOptions
+        String payloadText
     ) throws Exception {
         HttpURLConnection connection = openChatConnection(
             url,
             apiKey,
-            payloadWithOptions.getBytes(StandardCharsets.UTF_8),
+            payloadText.getBytes(StandardCharsets.UTF_8),
             chatRequest
         );
         int status = connection.getResponseCode();
 
-        if (status == HttpURLConnection.HTTP_BAD_REQUEST) {
-            connection.disconnect();
-            ensureChatActive(chatRequest);
-            connection = openChatConnection(
-                url,
-                apiKey,
-                payloadWithoutOptions.getBytes(StandardCharsets.UTF_8),
-                chatRequest
-            );
-            status = connection.getResponseCode();
-        }
-
         if (status < 200 || status >= 300) {
-            return errorResult("模型接口返回 " + status + "：" + readErrorResponse(connection));
+            JSObject result = errorResult("模型接口返回 " + status + "：" + readErrorResponse(connection));
+            result.put("incompatible", status == 400 || status == 422);
+            return result;
         }
 
         String contentType = connection.getContentType();
@@ -370,6 +349,10 @@ public class WendaoPlugin extends Plugin {
         connection.setUseCaches(false);
         connection.setDoOutput(true);
         connection.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+        connection.setInstanceFollowRedirects(false);
+        for (Map.Entry<String, String> header : chatRequest.headers.entrySet()) {
+            connection.setRequestProperty(header.getKey(), header.getValue());
+        }
         connection.setRequestProperty("Accept", "text/event-stream, application/json");
         connection.setRequestProperty("Authorization", "Bearer " + apiKey);
         connection.setFixedLengthStreamingMode(payload.length);
@@ -950,6 +933,7 @@ public class WendaoPlugin extends Plugin {
     }
 
     private static class ChatRequest {
+        Map<String, String> headers;
         private volatile boolean aborted;
         private volatile HttpURLConnection connection;
 

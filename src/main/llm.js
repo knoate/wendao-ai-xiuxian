@@ -1,3 +1,4 @@
+import {chatPayload} from '../shared/chat-options.js';
 function normalizeEndpoint(baseURL) {
   let url = String(baseURL || '').trim().replace(/\/+$/, '');
   if (!url) throw new Error('请先在设置中填写 API Base URL');
@@ -21,27 +22,20 @@ export async function streamChat({
   messages,
   temperature = 0.9,
   topP = 1,
-  maxTokens = 1200,
+  maxTokens = 1200, stream=true, body, headers, retry=()=>true,
   signal,
   onDelta
 }) {
   const endpoint = normalizeEndpoint(baseURL);
   if (!apiKey) throw new Error('尚未配置 API Key');
 
-  const payload = {
-    model,
-    messages,
-    temperature,
-    top_p: topP,
-    max_tokens: maxTokens,
-    stream: true,
-    // 让兼容接口在最后一帧回传 token 用量；不认识该字段的接口会在下面重试
-    stream_options: { include_usage: true }
-  };
+  const payload=chatPayload({model,messages,temperature,topP,maxTokens,stream,body});
   const request = (body) =>
     fetch(endpoint, {
       method: 'POST',
+      redirect:'error',
       headers: {
+        ...headers,
         'Content-Type': 'application/json',
         Authorization: `Bearer ${apiKey}`
       },
@@ -50,9 +44,10 @@ export async function streamChat({
     });
 
   let res = await request(payload);
-  if (res.status === 400) {
+  if (stream && [400,422].includes(res.status) && retry()) {
     const { stream_options: ignored, ...fallback } = payload;
     res = await request(fallback);
+    if ([400,422].includes(res.status) && retry()) res=await request({...fallback,stream:false});
   }
 
   if (!res.ok) {

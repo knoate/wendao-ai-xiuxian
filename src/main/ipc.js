@@ -1,3 +1,4 @@
+import {prepareChat} from '../shared/chat-options.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { ipcMain, app, safeStorage, dialog, BrowserWindow, shell } from 'electron';
@@ -396,18 +397,14 @@ export function registerIpc() {
   });
 
   ipcMain.handle('llm:chat', async (event, { reqId, messages, opts = {} }) => {
-    const cfg = store.getApiConfig(opts.route || 'narrative');
-    if (cfg.error) return {ok:false,error:cfg.error};
-    if (!cfg.apiKey) {
-      return { ok: false, error: '尚未配置 API Key，请先在「设置」中填写。' };
-    }
+    let cfg;
+    try { cfg=await prepareChat(store,messages,opts); }
+    catch(error){return {ok:false,error:error.message};}
+    const {model,temperature,topP,maxTokens}=cfg;
+    messages=cfg.messages;
     const controller = new AbortController();
     controllers.set(reqId, controller);
     const startedAt = Date.now();
-    const model = opts.model || cfg.model;
-    const temperature = opts.temperature ?? cfg.temperature;
-    const topP = opts.topP ?? cfg.topP;
-    const maxTokens = opts.maxTokens ?? cfg.maxTokens;
     let status = 'ok';
     let errorText = '';
     let replyChars = 0;
@@ -415,13 +412,7 @@ export function registerIpc() {
     let usage = null;
     try {
       const result = await streamChat({
-        baseURL: cfg.baseURL,
-        apiKey: cfg.apiKey,
-        model,
-        messages,
-        temperature,
-        topP,
-        maxTokens,
+        ...cfg,
         signal: controller.signal,
         onDelta: (text) => {
           if (!event.sender.isDestroyed()) {

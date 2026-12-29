@@ -277,6 +277,7 @@ export function createStore({ fs, cipher } = {}) {
     if (typeof patch.apiKey === 'string' && patch.apiKey.trim()) {
       api.keyCipher = await secrets.encrypt(patch.apiKey.trim());
     }
+    if(api.baseURL!==raw.api.baseURL || api.keyCipher!==raw.api.keyCipher) delete api.channel;
     const gen = { ...raw.gen, ...(patch.gen || {}) };
     const image = { ...DEFAULT_SETTINGS.image, ...(raw.image || {}) };
     const summary = { ...DEFAULT_SETTINGS.summary, ...(raw.summary || {}) };
@@ -414,6 +415,8 @@ export function createStore({ fs, cipher } = {}) {
           apiKey: summaryKey || (await secrets.decrypt(raw.api.keyCipher)),
           temperature: summary.temperature ?? raw.gen.temperature,
           topP: raw.gen.topP,
+          channel: summary.baseURL && summary.baseURL!==raw.api.baseURL ? undefined : raw.api.channel,
+          advanced: summary.baseURL && summary.baseURL!==raw.api.baseURL ? undefined : raw.gen.advanced,
           maxTokens: summary.maxTokens ?? raw.gen.maxTokens
         };
       }
@@ -422,7 +425,8 @@ export function createStore({ fs, cipher } = {}) {
       baseURL: raw.api.baseURL,
       model: model || raw.api.model,
       apiKey: await secrets.decrypt(raw.api.keyCipher),
-      ...raw.gen
+      ...raw.gen,
+      channel: raw.api.channel
     };
   }
 
@@ -499,7 +503,8 @@ export function createStore({ fs, cipher } = {}) {
       api: {
         baseURL: profile.api?.baseURL || '',
         model: profile.api?.model || '',
-        keyCipher: profile.api?.keyCipher || ''
+        keyCipher: profile.api?.keyCipher || '',
+        channel: profile.id
       },
       gen: { ...DEFAULT_SETTINGS.gen, ...(profile.gen || {}) },
       modelRoutes: normalizeRoutes(raw.modelRoutes),
