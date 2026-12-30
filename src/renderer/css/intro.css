@@ -1,43 +1,57 @@
 body[data-launch] #app { visibility: hidden; }
-#wendao-intro {
-  position: fixed;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  max-width: none;
-  max-height: none;
-  padding: 0;
-  border: 0;
-  margin: 0;
-  overflow: hidden;
-  background: #050c19;
-  user-select: none;
-  touch-action: manipulation;
-  transition: opacity .5s ease;
+:is(#dao-intro,#dao-replay) {
+  position:fixed; inset:0; z-index:95; overflow:hidden;
+  background:radial-gradient(ellipse at 50% 52%,#182f50,#060f20 60%,#020610);
+  color:#edd5a4; font-family:"Kaiti SC",KaiTi,"Noto Serif SC",serif;
+  --art:min(124vw,70vh);
 }
-#wendao-intro::backdrop { background: transparent; }
-#wendao-intro.leaving { opacity: 0; }
-#wendao-intro canvas {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  animation: wendao-dawn .72s ease-out;
+:is(#dao-intro,#dao-replay) canvas { position:absolute; pointer-events:none }
+:is(#dao-intro,#dao-replay) .sky { inset:0; width:100%; height:100% }
+:is(#dao-intro,#dao-replay) .scene {
+  width:var(--art); height:var(--art); left:50%; top:38%;
+  transform:translate(-50%,-50%);
+  mask-image:linear-gradient(transparent,#000 10%,#000 78%,transparent),linear-gradient(90deg,transparent,#000 12%,#000 88%,transparent);
+  mask-composite:intersect;
+  -webkit-mask-image:linear-gradient(transparent,#000 10%,#000 78%,transparent),linear-gradient(90deg,transparent,#000 12%,#000 88%,transparent);
+  -webkit-mask-composite:source-in;
 }
-@keyframes wendao-dawn { from { opacity: 0; } to { opacity: 1; } }
-#wendao-intro button {
-  position: absolute;
-  bottom: calc(14px + env(safe-area-inset-bottom, 0px));
-  right: calc(14px + env(safe-area-inset-right, 0px));
-  min-height: 44px;
-  min-width: 84px;
-  background: transparent;
-  border: 0;
-  color: #edd9b6;
-  font-size: 15px;
-  letter-spacing: .16em;
-  text-shadow: 0 1px 5px #000;
+:is(#dao-intro,#dao-replay) button {
+  color:inherit; background:none; font:inherit; letter-spacing:.2em; cursor:pointer;
+  border:0; box-shadow:none; padding:0; min-height:42px;
 }
-#wendao-intro button:hover { color: #fff; }
+:is(#dao-intro,#dao-replay) .skip {position:absolute; bottom:calc(4% + env(safe-area-inset-bottom));width:100%;font-size:13px}
+:is(#dao-intro,#dao-replay) nav {
+  position:absolute; width:min(76vw,310px); left:50%; bottom:calc(6% + env(safe-area-inset-bottom));
+  transform:translate(-50%,10px); text-align:center; opacity:0; visibility:hidden;
+  transition:opacity .42s,transform .42s;
+}
+:is(#dao-intro,#dao-replay).show nav {opacity:1;visibility:visible;transform:translate(-50%,0)}
+:is(#dao-intro,#dao-replay).show .skip {display:none}
+:is(#dao-intro,#dao-replay) .verse {font-size:clamp(13px,1.95vh,17px);letter-spacing:.18em;margin-bottom:3vh;color:#fff0ce;text-shadow:0 0 9px #faae55}
+:is(#dao-intro,#dao-replay) .verse:after {content:"";display:block;margin:1.6vh auto 0;height:1px;background:linear-gradient(90deg,transparent,#b89154,transparent)}
+:is(#dao-intro,#dao-replay) .enter {
+  width:100%;height:clamp(44px,6.6vh,58px);font-size:20px;letter-spacing:.35em;
+  background:linear-gradient(110deg,#bd8b46,#ffe8ae 48%,#cc9951);color:#30200f;
+  border:1px solid #ffe3a8;outline:1px solid #cea76599;outline-offset:3px;
+  box-shadow:0 0 32px #fbb45422;border-radius:3px;
+}
+:is(#dao-intro,#dao-replay) .enter:before,:is(#dao-intro,#dao-replay) .enter:after {content:"◇";font-size:14px;margin:0 6%}
+:is(#dao-intro,#dao-replay) .links {display:flex;justify-content:space-evenly;margin-top:1.8vh;font-size:15px}
+:is(#dao-intro,#dao-replay) .links button+button:before {content:"";position:absolute;margin:4px 0 0 -5%;height:14px;border-left:1px solid #af945766}
+:is(#dao-intro,#dao-replay) button:active {filter:brightness(1.25)}
+@media(max-height:660px){
+  :is(#dao-intro,#dao-replay) {--art:min(122vw,63vh)}
+  :is(#dao-intro,#dao-replay) .scene {top:34%}
+  :is(#dao-intro,#dao-replay) nav {bottom:calc(2% + env(safe-area-inset-bottom))}
+}
+@media(max-aspect-ratio:1/2){:is(#dao-intro,#dao-replay) .scene {top:40%}}
+@media(min-aspect-ratio:6/5){
+  :is(#dao-intro,#dao-replay) {--art:min(64vw,95vh)}
+  :is(#dao-intro,#dao-replay) .scene {left:31%;top:50%}
+  :is(#dao-intro,#dao-replay) nav {left:77%;width:min(35vw,310px);bottom:32%}
+}
+@media(prefers-reduced-motion:reduce){:is(#dao-intro,#dao-replay) nav {transition:none}}
+
+#dao-replay {z-index:1000}
 .intro-options { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .intro-options button { padding: 5px 12px; }

@@ -1,4 +1,4 @@
-import { playIntro, skipIntro } from './ui/intro.js';
+import { showIntro } from './ui/intro.js';
 import { settleScene } from './game/npc-scene.js';
 import {evolveRoster,canRetryPerson} from './game/npc-turn.js';
 import {findPerson} from './game/npc-details.js';
@@ -245,6 +245,7 @@ export function stagedEvolutionEnabled() {
 }
 
 
+let intro;
 async function boot() {
   initModal();
   initNarrative($('#narrative'));
@@ -261,7 +262,7 @@ async function boot() {
     ]);
     settings = nextSettings;
     applyReadingSettings(settings?.reading);
-    playIntro({automatic:true, reduceMotion:settings?.reading?.reduceMotion});
+    intro=showIntro(() => openNewGameDialog(),openSavesDialog,openSettingsDialog,settings?.reading?.reduceMotion);
     delete document.body.dataset.launch;
     loreEntries = nextLore;
     presets = nextPresets.map(normalizePreset);
@@ -289,7 +290,7 @@ async function boot() {
         syncPresetSelection(full);
         renderAll();
         renderNarrativeFromState();
-        void maybeTriggerEnding(full);
+        intro.ready(() => { intro.close(); void maybeTriggerEnding(full); });
         return;
       }
     }
@@ -297,11 +298,12 @@ async function boot() {
     syncPresetSelection(null);
     renderAll();
     appendSystem('尚未开局。点击「新游戏」，选择灵根与出身，踏入仙途。', 'info');
-    openNewGameDialog();
+    intro.ready();
   } catch (error) {
     console.error(error);
     delete document.body.dataset.launch;
-    skipIntro();
+    intro?.close();
+    document.getElementById('dao-intro')?.remove();
     toast(`启动失败：${error.message}`, 'error', 6000);
   }
 }
@@ -535,6 +537,7 @@ function openSavesDialog() {
   openSaves({
     currentState: getState(),
     onLoad: async (full) => {
+      intro.close();
       clearTurnStack(full.id);
       loadWithSkills(full);
       setActiveSaveId(full.id);
@@ -694,6 +697,7 @@ async function startNewGame(config,rebirth) {
   touch(state);
   setActiveSaveId(state.id);
   clearTurnStack(state.id);
+  intro.close();
 
   renderAll();
   renderNarrativeFromState();
