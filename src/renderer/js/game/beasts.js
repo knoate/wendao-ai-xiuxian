@@ -86,6 +86,8 @@ export function normalizeBeasts(list, turn = 0) {
     seen.add(key);
     result.push({
       ...beast,
+      ...(beast.kind==='puppet' && ['fang','guard'].includes(raw.construct?.style)
+        ? {construct:{style:raw.construct.style,realm:Math.max(0,Math.min(12,Number(raw.construct.realm)||0)),source:raw.construct.source}} : {}),
       ...(raw.care && typeof raw.care==='object' ? {care:raw.care} : {}),
       id: typeof raw.id === 'string' && raw.id ? raw.id : uid('beast'),
       firstMetTurn: Number.isFinite(Number(raw.firstMetTurn))

@@ -47,9 +47,12 @@ const remote = /回想|记得|记忆中|回忆|想起|忆起|的消息|的传言
 
 export function witnessedStory(state, npc, story) {
   if (!present(state,npc)) return '';
+  // 同行也听不到独白或私密传讯。同一别称可能属于多人。
+  const alias=npc.alias && !(state.npcs||[]).some(n=>n!==npc && (n.name===npc.alias || n.alias===npc.alias))
+    ? npc.alias : '';
   return story.split(/[。！？\n]/).filter(line =>
-    !remote.test(line) && !/你(?:心想|暗想|心中|暗自|默念)/.test(line) &&
-    (npc.companion || [npc.name,npc.alias].some(x => x && line.includes(x)))
+    line.trim() && !remote.test(line) && !/心想|暗想|心中|暗自|默念|心底|心头暗|腹诽|心道|内心|暗忖|识海|悄悄盘算|不动声色地想|心里|心下|系统提示|系统面板|只有.{1,8}能[听看]见/.test(line) &&
+    (npc.companion || [npc.name,alias].some(x => x && line.includes(x)))
   ).join('。').slice(-600);
 }
 

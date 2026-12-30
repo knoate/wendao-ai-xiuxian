@@ -2,7 +2,7 @@ import { skillVisualHint } from './skill-visuals.js';
 
 export const DESIGN_HINT = [
   '主动术法附加机制写在顶层，例如 "mechanic":"freeze","hits":3,"choreography":{"circle":"lotus","path":"rain","residue":"mist","accent":"#BDEFFF"}。',
-  'mechanic 选 direct 普通、freeze 冰冻、stun 眩晕、burn 灼烧、poison 中毒、drain 吸血、sunder 破甲、heal 自疗、cleanse 解毒回气血、shield 护盾之一。后三者仅对自己，其他可群攻。',
+  '分身类主动术法用 summonClone，战内协攻三轮，不生成永久人物或灵兽。mechanic 选 direct 普通、freeze 冰冻、stun 眩晕、burn 灼烧、poison 中毒、drain 吸血、sunder 破甲、heal 自疗、cleanse 解毒回气血、shield 护盾之一。后三者仅对自己，其他可群攻。',
   'hits 为1至3段，共享总威力和一次附加判定。群攻按单体填写总威力，游戏自行衰减。描述只写意境，不许虚构数值或其他效果。',
   'circle 选 rune 符阵、lotus 莲华、sword 剑阵，path 选 straight 直射、arc 弧线、rain 天降，residue 选 mist 雾、embers 星火、ring 余波，accent 为辅色。'
 ].join('\n');
@@ -15,7 +15,7 @@ export const GENERATION_PROMPT = [
 ].join('\n');
 
 const surcharges = {
-  direct: 0, freeze: 5, stun: 5, burn: 2, poison: 3, drain: 4,
+  summonClone: 6, direct: 0, freeze: 5, stun: 5, burn: 2, poison: 3, drain: 4,
   sunder: 2, heal: 4, cleanse: 5, shield: 0
 };
 const pick = (value, list, fallback) => list.includes(value) ? value : fallback;
@@ -23,7 +23,7 @@ export function designSkill(raw, def) {
   if (!raw.mechanic && !raw.hits && !raw.choreography) return def;
   const fallback = def.effect.preset === 'shield' ? 'shield' : 'direct';
   const mechanic = pick(raw.mechanic, Object.keys(surcharges), fallback);
-  const support = ['shield','heal','cleanse'].includes(mechanic);
+  const support = ['summonClone','shield','heal','cleanse'].includes(mechanic);
   const hits = support ? 1 : Math.min(3, Math.max(1, Math.round(Number(raw.hits) || 1)));
   const area = !support && def.target === 'all';
   const control = mechanic === 'freeze' || mechanic === 'stun';
@@ -43,12 +43,12 @@ export function designSkill(raw, def) {
   else if (effect.preset === 'shield') effect.preset = 'burst';
   const selfVisuals = ['divineShield', 'healAoe', 'healingBloom', 'halo', 'magicCircle', 'runeCircle', 'godRays', 'cherryBlossoms'];
   const visual = support && !selfVisuals.includes(def.visual)
-    ? mechanic === 'shield' ? 'divineShield' : 'healingBloom'
+    ? mechanic === 'summonClone' ? 'runeCircle' : mechanic === 'shield' ? 'divineShield' : 'healingBloom'
     : def.visual;
   return { ...def, ...(visual ? { visual } : {}), effect, mechanic, hits, choreography,
     target: support ? 'single' : def.target,
     active: { power, cost: Math.min(30, Math.max(cost, Math.ceil(power * 0.35) + extra)) },
-    cooldown: Math.max(def.cooldown, minimumCooldown)
+    cooldown: Math.max(def.cooldown, mechanic==='summonClone'?3:minimumCooldown)
   };
 }
 
@@ -66,7 +66,7 @@ export function mechanismText(def) {
     burn: '灼烧 2 回合，每次为伤害的 15%',
     sunder: '破甲，下一次普通攻击伤害 +35%',
     heal: '恢复自身气血', cleanse: '解除自身中毒并恢复气血（自疗量的七成）',
-    shield: '护盾持续 3 回合', direct: '直击'
+    summonClone:'分身协攻 3 回合，不叠加',shield: '护盾持续 3 回合', direct: '直击'
   };
   return [def.hits > 1 ? def.hits + ' 段共用总伤害' : '', details[def.mechanic], '冷却 ' + def.cooldown + ' 回合'].filter(Boolean).join(' · ');
 }

@@ -1,3 +1,4 @@
+import {initAssets,put,take,purse,pay,recordAsset} from './npc-assets.js';
 import { present } from './npc-scene.js';
 import {noBond,limitBond} from './legend.js';
 import {storyEvent} from './story-events.js';
@@ -7,7 +8,7 @@ import { recognize } from './relic-history.js';
 import { addMemory } from './memory.js';
 import { clampInt } from '../util/clamp.js';
 import { getItemDef, stageNeed } from './stats.js';
-import { addLog, gainExp, removeItem } from './state.js';
+import { addLog, gainExp, removeItem, addItem, touch } from './state.js';
 import { npcAffinity, npcRelationKind, relationForAffinity } from './npcs.js';
 import { learnNpcSkill } from './skills.js';
 
@@ -102,9 +103,13 @@ export function giftToNpc(state, npc, itemId) {
   if (!state || !npc) return { ok: false, message: '人物不存在。' };
   if (!present(state,npc)) return { ok:false, message:'此人不在场，需先与其会面。' };
   if (!canInteract(state, npc, 'gift')) return { ok: false, message: '本回合已赠过礼，且待下回。' };
+  if (!state.npcs.includes(npc) || state.battle?.active || state.flags?.dead || state.flags?.ascended) return {ok:false,message:'当前无法赠礼。'};
   if (!itemId) return { ok: false, message: '请选择要赠出的物品。' };
   const def = getItemDef(state, itemId);
   if (!removeItem(state, itemId, 1,'赠予',npc.name)) return { ok: false, message: '储物袋中没有这件物品。' };
+  if(!npc.assets) initAssets(state,npc);
+  put(npc,itemId);
+  recordAsset(state,npc,'收到'+state.name+'赠予的'+(def?.name||itemId));
   const gain = clampInt(2 + Math.round((def?.value || 10) / 12), 2, 9);
   const diff = applyAffinity(state,npc, gain);
   markInteraction(state, npc, `赠予${npc.name}${def?.name || itemId}`, 'gift');
@@ -126,7 +131,7 @@ export function learnFromNpc(state, npc, { random = Math.random } = {}) {
   applyAffinity(state,npc, 1);
 
   let learned = '';
-  const candidates = (npc.skills || []).filter(
+  const candidates = [...(npc.skills || []),...(npc.assets?.books||[])].filter(
     (skill) => skill?.name && !(state.player.skills || []).includes(skill.name)
   );
   if (candidates.length && affinity >= 20) {
@@ -214,4 +219,38 @@ export function mediate(state, a, b) {
   for (const npc of [a,b]) markInteraction(state,npc,text,'talk');
   addLog(state,'story',text);
   return {ok:true,message:text};
+}
+
+export function npcPrice(s,id,buy){
+  const d=getItemDef(s,id);
+  if(!d?.name||!Number.isFinite(d.value)||d.value<=0||id==='heart_mirror'||d.slot==='natal') return 0;
+  return Math.max(1,Math.round(d.value*(buy?1.15:.75)));
+}
+
+export function tradeNpc(s,n,id,buy){
+  const fail=message=>({ok:false,message});
+  if(!s.npcs.includes(n)||!present(s,n)||s.battle?.active||s.flags?.dead||s.flags?.ascended||s.ending) return fail('当前无法交易。');
+  if(npcRelationKind(n.relationship)==='bad'||npcAffinity(n)<-20) return fail('对方无意交易。');
+  const price=npcPrice(s,id,buy);
+  if(!price) return fail('这件物品不能交易。');
+  if(!n.assets) initAssets(s,n);
+  const name=getItemDef(s,id).name;
+  if(buy){
+    if(s.player.stones<price) return fail('灵石不足。');
+    if(!take(n,id)) return fail('对方已无此物。');
+    s.player.stones-=price;
+    pay(n,price);
+    addItem(s,id,1,'向'+n.name+'购入');
+  }else{
+    if(purse(n)<price) return fail('对方灵石不足。');
+    if(!removeItem(s,id,1,'出售',n.name)) return fail('储物袋中没有可出售的此物。');
+    pay(n,-price);
+    s.player.stones+=price;
+    put(n,id);
+  }
+  recordAsset(s,n,(buy?'卖给':'购自')+s.name+'「'+name+'」 · 灵石 '+(buy?'+':'−')+price);
+  const message='向'+n.name+(buy?'购入':'售出')+'「'+name+'」 · 灵石 '+(buy?'−':'+')+price;
+  addLog(s,'item',message);
+  touch(s);
+  return {ok:true,message};
 }

@@ -168,3 +168,13 @@ test('只重试第四人，连续失败可再试，过时和已成功的请求�
  assert.deepEqual(names.slice(5),['萧千山','萧千山']);
  assert.ok(s.npcs.every(n=>n.turnLife.status==='已演化'&&n.destiny.history.length===1));
 });
+
+test('两小时内不写入三天后才发生的事，保留旧记录',async()=>{
+  const s=game(),n=s.npcs[0],old=n.destiny?.episode;
+  s.time.hour=10;
+  const failed=[];
+  await evolveRoster(s,{since:{...s.time,hour:8},tracker:{start(){},finish(){},fail(k,v){failed.push(v)}},
+    request:async()=>({ok:true,text:JSON.stringify({name:n.name,text:n.name+'三天后，终于核清了整间铺子的旧账。',task:'整理旧账簿',next:'明早去交账'})})});
+  assert.ok(failed.includes('近况超出本回合时间'));
+  assert.equal(n.destiny?.episode,old);
+});

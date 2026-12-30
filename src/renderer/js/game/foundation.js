@@ -59,7 +59,7 @@ export function foundationText(n) {
   const f=n.foundation;
   if (!f) return '';
   return [ROOTS.find(r=>r.id===f.root)?.name,(f.elements||[]).map(e=>ROOT_ELEMENTS[e]?.name).join('、'),
-    '资质 '+f.aptitude+' / 100',f.art,f.weapon,f.armor,'灵石 '+f.stones].join(' · ');
+    '资质 '+f.aptitude+' / 100',f.art,!n.assets?.worn?.weapon&&f.weapon,!n.assets?.worn?.armor&&f.armor,'灵石 '+f.stones].filter(Boolean).join(' · ');
 }
 
 export const foundationRule=namingRule+'首次登场的重要人物包括父母、长辈、凡人均要给出具体姓名，称呼只放在 identity，禁止用萧父、萧母、某长老等建档。正文自然交代姓名，旁白和对白标签沿用档案本名。结合剧情补全 gender、age、identity、realm（未修行填凡人）、faction、location、appearance、personality、mood、life 的 origin/past/goal，勿用不详占位，已有姓名和资料优先。正文有依据时给 root（heaven、variant、dual、false）与 elements（如 ["fire"]），无需编造战力或财物。确认不同的同名人物才用 distinct 填短称，如青云门，后续和 encounter 均使用姓名·短称。';

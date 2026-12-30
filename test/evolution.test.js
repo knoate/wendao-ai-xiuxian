@@ -83,3 +83,14 @@ test('分阶段正文提示词剥离状态块要求，默认模式保持不变',
   assert.equal(staged.messages[staged.messages.length - 1].role, 'system');
   assert.ok(staged.messages.some((message) => message.role === 'user' && message.content === '四处走走'));
 });
+
+test('演化优先提供本轮相关档案，保留别称、旧人、百艺现值与长正文首尾',()=>{
+  const state=makeState();
+  state.npcs=Array.from({length:15},(_,i)=>({name:'行人'+i,location:'远镇'}));
+  state.npcs.push({name:'沈衡',alias:'沈师兄',identity:'藏书阁守卷人'},{name:'顾明',dead:true});
+  state.player.proficiency.talisman=12;
+  const [rules,ctx]=buildEvolutionMessages('character',{state,input:'去藏书阁',narrative:'沈师兄递来符纸。'+'山'.repeat(6500)+'你画成了一张符。'});
+  for(const word of ['沈师兄递来符纸','你画成了一张符','藏书阁守卷人','顾明【已故】','符箓(talisman)=12']) assert.ok(ctx.content.includes(word),word);
+  assert.match(rules.content,/proficiency/);
+  assert.equal(state.npcs[0].name,'行人0');
+});

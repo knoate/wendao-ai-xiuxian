@@ -74,7 +74,7 @@ function renderBeastProfile(container, state, beast, ctx) {
     beast.kind==='spirit' && beast.status==='bonded' ? spiritPanel(state,beast,ctx) : null,
     beast.note
       ? el('p', { class: 'item-desc' }, beast.note)
-      : el('p', { class: 'item-desc muted' }, '尚无更多记录。'),
+      : beast.care?.journal?.length ? null : el('p', { class: 'item-desc muted' }, '尚无更多记录。'),
     beast.abilities?.length
       ? el(
           'div',

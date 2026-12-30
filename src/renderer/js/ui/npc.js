@@ -1,3 +1,4 @@
+import {holdings,purse} from '../game/npc-assets.js';
 import { sceneLocation } from '../game/npc-scene.js';
 import {lifeSummary} from '../game/autonomy.js';
 import {foundationText} from '../game/foundation.js';
@@ -20,9 +21,9 @@ import {
   npcRelationKind,
   npcTraitNames
 } from '../game/npcs.js';
-import { findTrait, traitSummary, traitTierOf } from '../game/stats.js';
+import { getItemDef,findTrait, traitSummary, traitTierOf } from '../game/stats.js';
 import {
-  canInteract, mediate,
+  tradeNpc,npcPrice,canInteract, mediate,
   companionCount,
   giftToNpc,
   learnFromNpc,
@@ -35,6 +36,7 @@ import { confirmDialog, forceClose, openModal, toast } from './modal.js';
 
 export function openNpcDetail(state, npc, { onChanged, settings } = {}) {
   if (!state || !npc?.name) return;
+  let tradeOpen=false;
   let giftOpen = false;
   let portraitBusy = false;
   const body = el('div', { class: 'npc-profile' });
@@ -42,10 +44,13 @@ export function openNpcDetail(state, npc, { onChanged, settings } = {}) {
   const refresh = () => {
     const latest = (state.npcs || []).find((item) => item.name === npc.name) || npc;
     renderNpcProfile(body, state, latest, {
+      tradeOpen,
+      toggleTrade:()=>{giftOpen=false;tradeOpen=!tradeOpen;refresh();},
       giftOpen,
       portraitBusy,
       settings,
       setGiftOpen: (next) => {
+        tradeOpen=false;
         giftOpen = next;
         refresh();
       },
@@ -254,6 +259,10 @@ function renderNpcProfile(container, state, npc, ctx) {
       disabled: used.gift,
       title: away ? '此人不在场' : used.gift ? '本回合已赠礼' : '赠予物品，大幅提升好感'
     }),
+    actionButton(ctx.tradeOpen?'收起交易':'交易',ctx.toggleTrade,{
+      disabled:away||kind==='bad'||affinity< -20||!!state.battle?.active,
+      title:away?'此人不在场':'以双方现有灵石与物资交易'
+    }),
     actionButton('请教', () => finish(learnFromNpc(state, npc)), {
       disabled: used.learn,
       title: away ? '此人不在场' : used.learn ? '本回合已请教' : '请教修行疑难，获得少量修为'
@@ -341,6 +350,34 @@ function renderNpcProfile(container, state, npc, ctx) {
     );
   }
 
+  const assets=holdings(state,npc);
+  const pack=el('details',{class:'npc-destiny',open:ctx.tradeOpen},
+    el('summary',{},'随身行囊 · '+assets.背包.length+' 种物品 · '+assets.灵石+' 灵石'),
+    el('p',{},assets.背包.join('、')||'暂无随身物品'),
+    el('p',{},'穿戴 · '+(assets.装备.join('、')||'无')),
+    el('p',{},'功法 · '+(assets.功法.join('、')||'无')),
+    ...[...npc.assets.log].reverse().map(text=>el('p',{class:'muted'},text)));
+  if(ctx.tradeOpen){
+    const deal=el('section',{class:'gift-panel'},
+      el('strong',{},'你有 '+state.player.stones+' 灵石 · 对方有 '+purse(npc)+' 灵石'),
+      el('p',{class:'muted'},'点选交易一件，标价单位为灵石。'));
+    for(const buy of [true,false]){
+      const rows=(buy?npc.assets.bag:state.inventory).filter(r=>r.qty>0&&npcPrice(state,r.id,buy));
+      deal.append(el('div',{class:'gift-title'},buy?'购入':'售出'));
+      const list=el('div',{class:'gift-list'});
+      for(const {id,qty} of rows){
+        const price=npcPrice(state,id,buy);
+        const short=price>(buy?state.player.stones:purse(npc));
+        list.append(el('button',{class:'gift-item',disabled:short,dataset:{deal:buy?'buy':'sell'},
+          onclick:()=>finish(tradeNpc(state,npc,id,buy))},
+          el('span',{},getItemDef(state,id).name+' ×'+qty),
+          el('small',{},(buy?'−':'+')+price+(short?(buy?' · 余额不足':' · 对方余额不足'):''))));
+      }
+      if(!rows.length) list.append(el('small',{class:'muted'},'暂无可交易物品'));
+      deal.append(list);
+    }
+    interact.append(deal);
+  }
   const combat = npcCombat(npc);
   const life = npc.life || {};
   const facts = knownFacts(state,npc.name).slice(0,6);
@@ -413,6 +450,7 @@ function renderNpcProfile(container, state, npc, ctx) {
   ) : null;
   container.append(
     interact,
+    pack,
     el('section',{class:'npc-destiny'},
       el('h4',{},'众生有命'),
       npc.way && el('p',{},publicPath(npc,state)),

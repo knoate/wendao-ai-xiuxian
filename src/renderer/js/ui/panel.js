@@ -1,3 +1,5 @@
+import { nearby } from '../game/local-scene.js';
+import {workshop} from '../game/summons.js';
 import { sceneLocation } from '../game/npc-scene.js';
 import {present} from '../game/npc-turn.js';
 import {living} from '../game/npc-destiny.js';
@@ -167,6 +169,11 @@ function renderWorld(container, state, handlers) {
     )
   );
 
+  const spots=nearby(state);
+  if(spots.length) container.append(el('div',{class:'panel-section'},
+    el('h4',{},'周边见闻 · 今日'),
+    ...spots.map(p=>el('button',{class:'karma-entry',onclick:()=>handlers.onExplore?.(p)},
+      el('strong',{},p.dir+' · '+p.name),el('span',{},p.quote+' · 探查 ›')))));
   const activeQuests = (state.quests || []).filter(pending).sort((a,b)=>Number(b.id===state.trackedQuestId)-Number(a.id===state.trackedQuestId));
   if (activeQuests.length) {
     container.append(
@@ -692,7 +699,15 @@ function renderBeasts(container, state, handlers = {}) {
       el('button',{class:'ghost small',onclick:()=>handlers.onOpenBeast?.(pet)},'养成')));
     container.append(list);
   }
-  container.append(ecologyPanel(state,handlers));
+  const forge=el('details',{class:'eco'},el('summary',{},'分身与尸傀 · 遗骸 '+(state.player.husks?.length||0)+'/8'),
+    el('p',{},'追踪野生妖兽，实战击败后选择「收招离去」取得遗骸。每具遗骸只能炼制一次。'),
+    el('small',{},'灵石 '+state.player.stones+' · 一阶妖丹 '+(state.inventory.find(r=>r.id==='beast_core')?.qty||0)));
+  for(const row of workshop(state)){
+    forge.append(el('div',{class:'eco-row'},el('span',{},row.name,el('small',{},row.desc)),
+      el('button',{class:'ghost small',disabled:!!row.blocked,onclick:()=>handlers.onSummonCraft?.(row)},row.blocked|| (row.body?'炼制':'参悟'))));
+  }
+  if(state.player.husks?.length) forge.append(el('button',{class:'ghost small',onclick:()=>handlers.onDiscardHusk?.(state.player.husks[0])},'舍弃最早遗骸 · '+state.player.husks[0].name));
+  container.append(forge,ecologyPanel(state,handlers));
   container.append(el('h4', { class: 'right-title' }, `灵兽与傀儡 ${beasts.length}`));
   const guide=el('details',{class:'field-guide'},el('summary',{},'万妖谱 · 六种妖兽'));
   for (const [name,tip] of fieldGuide) {

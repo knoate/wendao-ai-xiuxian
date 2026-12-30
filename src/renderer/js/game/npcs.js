@@ -294,10 +294,11 @@ export function npcCombat(npc) {
   const f=npc.foundation;
   if (f) {
     const gear=Math.max(0,Math.min(5,Number(f.grade)||0));
-    combat.atk+=gear;
-    combat.def+=gear;
+    if(!npc.assets?.worn?.weapon) combat.atk+=gear;
+    if(!npc.assets?.worn?.armor) combat.def+=gear;
     combat.mAtk+=Math.floor(Math.min(100,Number(f.aptitude)||0)/25);
   }
+  for(const key of COMBAT_KEYS) combat[key]+=npc.assets?.bonus?.[key]||0;
   for (const [key, value] of Object.entries(npcTraitBonus(npc).combat)) {
     combat[key] = Math.max(0, Math.round((combat[key] || 0) + value));
   }
@@ -331,6 +332,9 @@ export function npcEnemy(npc, { playerRealm = 0, playerStage = 0, desc = '' } = 
       : { hp: 1, atk: 1, def: 1 };
   const scaleOf = (value, key) => Math.max(1, Math.round((Number(value) || 0) * scale[key]));
   const skills = normalizeNpcSkills(npc?.skills);
+  for(const art of normalizeNpcSkills(npc.assets?.books)){
+    if(!skills.some(x=>x.name===art.name)) skills.push(art);
+  }
   const pet=npc?.course?.pet;
   if(pet && pet.attack) skills.push({type:'attack',name:pet.species+'·'+pet.attack,element:pet.element,power:18,chance:18});
   const traits = npcTraitNames(npc);

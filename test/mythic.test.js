@@ -314,3 +314,42 @@ test('万界报价适配功法、装备和符箓，存档中的报价卡片独�
  assert.ok(buyItem(s,book.id).ok);
  assert.equal(marketStock(load(s))[0].id,book.id);
 });
+
+test('系统组合派令按接令时的熟练度和背包净增量核验，专属奖励跨存档只发一次',async()=>{
+  const s=start('quest_system');
+  s.player.proficiency.talisman=18;
+  const request=async messages=>{
+    const info=JSON.parse(messages[1].content);
+    const pick=text=>info.候选.find(g=>g.目标.includes(text)).goal;
+    return JSON.stringify({title:'纸上春雷',reason:'采草制墨，试练新符。',goal:pick('符箓熟练'),extra:pick('净增凝露草'),
+      gift:{kind:'talisman',name:'霜叶引寒符',desc:'以新采草汁勾出的冰符',power:99999}});
+  };
+  assert.equal(await dispatchOrder(s,request),'');
+  s.player.proficiency.talisman++;
+  assert.equal(invokeGift(s,'quest_system').ok,false);
+  addItem(s,'spirit_herb',1);
+  const t=load(s);
+  assert.ok(systemQuest(t).ready);
+  assert.ok(invokeGift(t,'quest_system').ok);
+  const item=Object.values(t.customItems).find(i=>i.name==='霜叶引寒符');
+  assert.ok(item.scroll.power<100);
+  assert.equal(countItem(t,item.id),1);
+  assert.equal(invokeGift(t,'quest_system').ok,false);
+});
+
+test('养伤任务仅在伤势相符时出现，百艺心得实际提升对应熟练度',async()=>{
+  const s=start('quest_system');
+  s.player.hp=1;
+  s.player.proficiency.alchemy=2;
+  assert.equal(await dispatchOrder(s,async messages=>{
+    const info=JSON.parse(messages[1].content);
+    assert.ok(!info.候选.some(g=>g.目标.includes('斗法')));
+    const g=info.候选.find(g=>g.目标.includes('恢复至'));
+    const reward=info.奖励表[g.奖励表编号].findIndex(x=>x.includes('炼丹心得'));
+    return JSON.stringify({goal:g.goal,reward,title:'药香养脉',reason:'先养好伤势。'});
+  }),'');
+  assert.equal(systemQuest(s).ready,false);
+  s.player.hp=maxHp(s.player,s);
+  assert.ok(invokeGift(s,'quest_system').ok);
+  assert.equal(s.player.proficiency.alchemy,3);
+});

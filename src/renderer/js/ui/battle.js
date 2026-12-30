@@ -152,6 +152,7 @@ function patchArena(oldArena, newArena) {
 }
 
 function forecastText(preview) {
+  if(preview.summon) return '分身协攻三轮';
   if (preview.heal !== undefined) return '气血 +' + preview.heal;
   if (preview.shield) return '护盾 +' + preview.shield;
   const counter = preview.counter > 1 ? '克制 +20%' : preview.counter < 1 ? '受克 −15%' : '';
@@ -253,7 +254,7 @@ function toolsPanel(state, battle, target, use) {
   const tools = battleTools(state, battle, target);
   const panel = el('div', { class: 'battle-tools' });
   for (const tool of tools) {
-    const resource = tool.scroll ? (battle.testMode ? '试用' : '×' + tool.qty) : tool.cost + ' 灵'+(follows(battle,'skill')?' · 合鸣':'');
+    const resource = tool.scroll ? (battle.testMode ? '试用' : '×' + tool.qty) : tool.cost + ' 灵'+(!tool.construct && follows(battle,'skill')?' · 合鸣':'');
     const level = tool.slot === 'natal' ? ' · 温养 ' + tool.level + '/10' : '';
     const detail = tool.blocked || tool.effect;
     panel.append(el('button', {
@@ -493,6 +494,9 @@ export function openBattle({
       target.hp = target.maxHp;
     }
     battle.turn = 0;
+    delete battle.clone;
+    delete battle.construct;
+    delete battle.puppetUsed;
     battle.lastStrikes = {};
     battle.domain = null;
     battle.relicReady = {};
@@ -584,6 +588,8 @@ export function openBattle({
     bannerRound = roundNow;
 
     const chips = [];
+    if(battle.clone) chips.push(['分身 · 余 '+battle.clone.turns+' 轮','ally']);
+    if(battle.construct) chips.push([battle.construct.name+' · 余 '+battle.construct.turns+' 轮','ally']);
     const formation = !battle.arrayUsed && arrayPlan(state);
     if (formation) chips.push([formation.name+(formation.ready?' · 待发':' · 缺符'),formation.ready?'ally':'test']);
     if (battle.domain?.end >= battle.turn) {
@@ -765,7 +771,7 @@ export function openBattle({
               const remaining = cooldownRemaining(battle, entry.name);
               const element = ROOT_ELEMENTS[entry.def.element]?.name;
               const price = battleCost(state.player, entry.def);
-              const scope = skillRole(entry.def) === 'support' ? (entry.def.mechanic === 'heal' || entry.def.mechanic === 'cleanse' ? '疗' : '盾') : skillTarget(entry.def) === 'all' ? '群' : '';
+              const scope = entry.def.mechanic==='summonClone'?'影':skillRole(entry.def) === 'support' ? (entry.def.mechanic === 'heal' || entry.def.mechanic === 'cleanse' ? '疗' : '盾') : skillTarget(entry.def) === 'all' ? '群' : '';
               return el(
                 'button',
                 {
@@ -796,7 +802,7 @@ export function openBattle({
       const list = paths(state, testMode);
       const path = list.find(p => p.id === battle.path);
       const pathLabel = path.id === 'sword' ? '剑意 '+battle.swordIntent+'/2' : '流派·'+path.name;
-      const tabs = [['action', '出招'], ['tools', '法宝符箓'], ['path', pathLabel], ['flow', '绝式 '+(battle.flow || 0)+'/'+FLOW_MAX]];
+      const tabs = [['action', '出招'], ['tools', state.beasts?.some(b=>b.construct)?'法宝召唤':'法宝符箓'], ['path', pathLabel], ['flow', '绝式 '+(battle.flow || 0)+'/'+FLOW_MAX]];
       commands.append(el('nav', { class: 'battle-command-tabs', 'aria-label': '斗法指令' },
         tabs.map(([key, label]) => el('button', {
           type: 'button', class: key==='flow' && battle.flow===FLOW_MAX?'flow-ready':'', 'aria-pressed': String(commandTab === key),

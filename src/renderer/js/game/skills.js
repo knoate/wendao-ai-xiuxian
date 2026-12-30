@@ -177,7 +177,10 @@ export function createSkillDef(raw) {
     : inferred || 'light';
   const desc = typeof raw.desc === 'string' ? raw.desc.trim().slice(0, 120) : '';
 
-  let kind = raw.kind;
+  if(raw.summonClone || (!raw.mechanic && /分身术|分身诀|分身法|一气化三清/.test(name))){
+    raw={...raw,kind:'active',mechanic:'summonClone'};
+  }
+  let kind = raw.mechanic==='summonClone'?'active':raw.kind;
   if (kind === 'support' && !raw.mechanic) {
     raw = {...raw, mechanic:/回春|疗伤|恢复气血|治愈/.test(name+desc) ? 'heal' : 'shield'};
   }

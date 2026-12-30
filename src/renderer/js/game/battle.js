@@ -1,3 +1,4 @@
+import {puppetStyles} from './summons.js';
 import { present, markAtScene } from './npc-scene.js';
 import {bonded,initPet,need,petStats} from './spirit-care.js';
 import {settleWild} from './ecology.js';
@@ -371,6 +372,13 @@ export function battleTools(state, battle, target) {
     if (qty || battle.testMode) tools.push({ ...scroll, id, qty, cost: 0, scroll: true });
   }
   const arts=[];
+  if(battle.mode!=='spar') for(const b of state.beasts||[]){
+    if(b.kind!=='puppet'||b.status!=='bonded'||!b.construct) continue;
+    const cost=10;
+    arts.push({key:'puppet:'+b.id,name:'召唤 · '+b.name,cost,construct:b.construct,
+      effect:puppetStyles[b.construct.style].desc+'，每场限一具',
+      blocked:battle.puppetUsed?'本场已召唤':battle.playerSpirit<cost?'灵力不足':''});
+  }
   if(hasGift(state,'true_word')){
     const cost=Math.ceil(battle.playerMaxSpirit*.4);
     const blocked=battle.playerSpirit<cost?'灵力不足':'';
@@ -419,6 +427,13 @@ function grantWard(battle, events, source, value, turns = 1) {
 }
 
 function useTool(state, battle, tool, target, rng, events, plans, spread) {
+  if(tool.construct){
+    battle.playerSpirit-=tool.cost;
+    battle.puppetUsed=true;
+    battle.construct={...tool.construct,name:tool.name.slice(5),turns:4};
+    events.push({kind:'good',text:tool.name+'，持续四轮。'});
+    return;
+  }
   if(tool.key==='decree_stop'||tool.key==='decree_heal'){
     battle.playerSpirit-=tool.cost;
     if(tool.key==='decree_stop') plans.clear();
@@ -547,6 +562,32 @@ function spiritUnit(state,battle) {
   return battle.practicePet;
 }
 
+// 独立协攻走常规减伤与护盾，不能再触发连击、蓄势或召唤。
+function summonAssist(state,battle,focus,events,atk,mAtk){
+  for(const key of ['clone','construct']){
+    const unit=battle[key];
+    if(!unit) continue;
+    const target=focus?.hp>0?focus:livingTargets(battle)[0];
+    if(!target) break;
+    const clone=key==='clone';
+    const label=clone?'分身 · '+unit.name:unit.name;
+    const factor=clone?unit.ratio:.45+.04*Math.min(unit.realm,battle.playerRealm+1)+.03*artPower(state,'puppet');
+    if(unit.style==='guard'){
+      grantWard(battle,events,label,Math.ceil(battle.playerMaxHp*Math.min(.22,.24*factor)));
+    }else{
+      const power=Math.max(atk,mAtk)*factor;
+      const hit=dealTargetDamage(battle,target,damageThrough(power,target.def,0,target.realm));
+      trackHit(battle,hit);
+      events.push({kind:'ally',target:'enemy',tickTarget:target.name,reaction:clone?'分身协击':'破阵突袭',
+        ...hit,text:label+'攻向'+target.name+'，造成 '+hit.damage+' 点伤害。'});
+    }
+    if(--unit.turns===0){
+      delete battle[key];
+      events.push({kind:'system',text:label+(clone?'随风消散。':'收势归阵。')});
+    }
+  }
+}
+
 function coordinate(state, battle, focus, events) {
   if(battle.mode==='spar') return;
   const unit = companions(state, battle.testMode).find(b => b.name === battle.companion);
@@ -633,6 +674,7 @@ export function battleAction(state, battle, actionId, skillNameOverride, itemId,
       }
     }
   }
+  if(battle.over){delete battle.clone;delete battle.construct;}
   for (const event of result.events) battle.log.push({ ...event, round });
   return result;
 }
@@ -755,6 +797,8 @@ function resolveAction(state, battle, actionId, skillNameOverride, itemId, targe
     if (!skill) {
       events.push({ kind: 'bad', text: '你尚未习得可催动的术法，只得挥拳上前。' });
       playerAttack(state, battle, rng, events, atk, enemy);
+    } else if (skill.mechanic==='summonClone' && battle.clone && !stunned) {
+      return {events:[{kind:'bad',text:'已有分身协战，无法叠加。'}]};
     } else if (cooldownRemaining(battle, skillName) > 0) {
       events.push({
         kind: 'bad',
@@ -769,7 +813,10 @@ function resolveAction(state, battle, actionId, skillNameOverride, itemId, targe
       startCooldown(battle.skillCooldowns, skillName, skill);
       recordPractice(player, battle, skillName);
       const castStart = events.length;
-      if (isRestoration(skill)) {
+      if(skill.mechanic==='summonClone'){
+        battle.clone={name:skillName,turns:3,ratio:Math.min(.65,.33+skill.active.power/160)};
+        events.push({kind:'good',target:'player',skill:skillName,reaction:'分身',text:'你施展「'+skillName+'」，一道分身凝形，将随你协攻三轮。'});
+      } else if (isRestoration(skill)) {
         const { heal } = previewStrike(state, battle, null, skill);
         const cleansed = skill.mechanic === 'cleanse' && battle.playerStatus.poison;
         if (cleansed) delete battle.playerStatus.poison;
@@ -936,6 +983,9 @@ function resolveAction(state, battle, actionId, skillNameOverride, itemId, targe
     if(actionId!=='interrupt' || !spiritUnit(state,battle)) coordinate(state, battle, focus, events);
   }
   if (!battle.over) allyAssist(battle, rng, events);
+  if (!battle.over && (battle.clone||battle.construct)) {
+    summonAssist(state,battle,focus,events,atk,mAtk);
+  }
   const m=player.miracles;
   const prey=activeTarget(battle);
   if(prey && !battle.over && hasGift(state,'shadow_lord') && m?.shadows && !m.resting){
@@ -1248,6 +1298,7 @@ function isRestoration(skill) {
 
 export function previewStrike(state, battle, target, skill = null) {
   if (skill?.name) skill = practicedSkill(state.player, skill.name, skill);
+  if(skill?.mechanic==='summonClone') return {summon:true};
   if (isRestoration(skill)) {
     const power = skill.active.power * skillGrowthMultiplier(battle.playerRealm) * domainBonus(battle,skill) * (hasGift(state,'benevolent_healer')?2:1);
     const value = Math.max(1, Math.round(power * (skill.mechanic === 'cleanse' ? 0.7 : 1)));

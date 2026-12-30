@@ -4,7 +4,7 @@ import { artPower } from './proficiency.js';
 import { activeSkillEntries } from './skills.js';
 
 export function companions(state, practice = false) {
-  const units = (state.beasts || []).filter(unit => unit.status === 'bonded');
+  const units = (state.beasts || []).filter(unit => unit.status === 'bonded' && !unit.construct);
   if (practice) {
     if (!units.some(u => u.kind === 'spirit')) units.push({ name: '演武·灵狐', kind: 'spirit',status:'bonded' });
     if (!units.some(u => u.kind === 'puppet')) units.push({ name: '演武·甲卫', kind: 'puppet' });

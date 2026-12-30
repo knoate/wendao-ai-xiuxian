@@ -1,3 +1,5 @@
+import { nearby, localSceneRule } from './local-scene.js';
+import {holdings} from './npc-assets.js';
 import { present, sceneRule, sceneContext } from './npc-scene.js';
 import {lifeSummary,publicLives} from './autonomy.js';
 import {petText} from './spirit-care.js';
@@ -291,6 +293,8 @@ function compactNpcs(state) {
     .sort((a, b) => a.index - b.index);
   const lines = ranked.map(({ npc }) => {
     const known = [npc.gender,npc.age && npc.age+'岁',npc.realm, npc.identity,npc.personality?.slice(0,20),npc.appearance?.slice(0,25), npc.relationship, lifeSummary(npc), foundationText(npc)].filter(Boolean).join('·');
+    const assets=npc.assets?holdings(state,npc):null;
+    const belongings=assets?['随身'+(assets.背包.slice(0,4).join('、')||'无'),assets.装备.join('、'),assets.功法.join('、'),assets.近期收支.at(-1)].filter(Boolean).join('·'):'';
     const affinity = `好感${npcAffinity(npc)}`;
     const traits = npcTraitNames(npc);
     const traitText = traits.length ? `·命:${traits.slice(0, 2).join('/')}` : '';
@@ -299,7 +303,7 @@ function compactNpcs(state) {
       : '';
     const goal = npc.life?.goal ? `·求:${String(npc.life.goal).slice(0, 20)}` : '';
     const note = npc.note ? `·${String(npc.note).slice(0, 24)}` : '';
-    return `${npc.name}${npc.alias?'（称呼：'+npc.alias+'）':''}（${known ? `${known}·` : ''}${affinity}${traitText}${skillText}${goal}${note}${
+    return `${npc.name}${npc.alias?'（称呼：'+npc.alias+'）':''}（${known ? `${known}·` : ''}${affinity}${traitText}${skillText}${goal}${note}${belongings?'·'+belongings:''}${
       npc.companion ? '，同行' : ''
     }）`;
   });
@@ -340,10 +344,10 @@ function compactInventory(state) {
 function compactBeasts(state) {
   const all = Array.isArray(state.beasts) ? state.beasts : [];
   if (!all.length) return '无';
-  const chosen = all.slice(0, BEAST_SNAPSHOT_LIMIT);
+  const chosen = [...all].sort((a,b)=>Number(b.status==='bonded')-Number(a.status==='bonded')).slice(0, BEAST_SNAPSHOT_LIMIT);
   const lines = chosen.map((beast) => {
     const detail = [beast.species, beast.rank,lineageText(beast),petText(beast)].filter(Boolean).join('·');
-    const extra = [beastStatusLabel(beast), detail, beast.location].filter(Boolean).join('·');
+    const extra = [beastStatusLabel(beast), detail, beast.status==='bonded'?state.location:beast.location].filter(Boolean).join('·');
     return `${BEAST_KINDS[beast.kind] || '灵兽'}「${beast.name}」（${extra || '来历不明'}）`;
   });
   const omitted = all.length - chosen.length;
@@ -487,6 +491,7 @@ export function buildSnapshot(state,focus='',{separateOrigin=false}={}) {
     `距寿元耗尽：约 ${Math.max(0, player.lifespan - player.age)} 年`,
     `当前季节：${seasonOf(state.time)}季`,
     `天候：${weatherOf(state).name}（${weatherOf(state).desc}）`,
+    ...(nearby(state).length ? ['今日此地亲见（仅供衔接，勿自动前往）：'+JSON.stringify(nearby(state))] : []),
     `人物：${npcs}`,
     `灵兽与傀儡：${beasts}`,
     publicLives(state),
@@ -642,7 +647,7 @@ export function buildMessages({
   messages.push({ role: 'system', content: `【当前状态】\n${buildSnapshot(state,userInput,{separateOrigin:true})}` });
 
   if (!narrativeOnly) {
-    messages.push({role:'system',content:worldNewsPrompt(state)});
+    messages.push({role:'system',content:worldNewsPrompt(state)+'\n'+localSceneRule});
     const extra=!individualNpcs && episodePrompt(state);
     if (extra) messages.push({role:'system',content:extra});
   }

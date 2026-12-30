@@ -1,3 +1,5 @@
+import { settleLocalScene, nearby } from './local-scene.js';
+import {initAssets,giftParty,recordAsset,put,take} from './npc-assets.js';
 import { settleScene } from './npc-scene.js';
 import {namedPerson,completePerson,repairPeople,linkPerson,findPerson} from './npc-details.js';
 import {autonomousDay} from './autonomy.js';
@@ -673,6 +675,7 @@ export function ensureStateDefaults(state) {
       return next;
     });
   repairPeople(state);
+  for(const n of state.npcs) initAssets(state,n);
   let companionCount = 0;
   for (const npc of state.npcs) {
     if (!npc.companion) continue;
@@ -849,6 +852,7 @@ export function ensureStateDefaults(state) {
       at: entry.at || new Date().toISOString()
     }));
 
+  if(state.localScene) state.localScene={location:state.location,date:state.localScene.date,spots:nearby(state)};
   if (!Array.isArray(state.worldPulse)) state.worldPulse = [];
   state.worldPulse = state.worldPulse
     .filter((entry) => entry && typeof entry.text === 'string' && entry.text.trim())
@@ -1170,11 +1174,11 @@ function addSectContribution(state, amount) {
   return { actual, before, after: sect.contribution, rank, rankChanged };
 }
 
-function grantCommissionGift(state,quest,events){
+export function grantCommissionGift(state,quest,events){
   const gift=quest.rewards?.gift;
   if(!gift) return;
   const quality=['common','fine','superior','exquisite'][Math.min(3,state.player.realm)];
-  const def=storyItem({...gift,quality,source:'委托 · '+quest.title},createItemDef,equipmentQuality);
+  const def=storyItem({...gift,quality,source:(quest.source || '委托')+' · '+quest.title},createItemDef,equipmentQuality);
   if(!def || Object.keys(state.customItems).length>=400 ||
     Object.values({...ITEMS,...state.customItems}).some(i=>i.name===gift.name) || state.customItems[def.id]){
     state.player.stones+=20;
@@ -2240,6 +2244,7 @@ export function upsertNpc(state, npc, story='') {
   }
   limitBond(state.player,next);
   next.companion = false;
+  initAssets(state,next,true);
   state.npcs.push(next);
   if(state.factionBook) syncFactions(state);
   return true;
@@ -2785,6 +2790,17 @@ export function applyStateDelta(state, delta, {narrative='',journey=delta,commis
   for (const item of delta.addItems || []) {
     const id = aliasedIds.get(item.id) || item.id;
     if (!getItemDef(state,id) || promised.has(getItemDef(state,id)?.name)) continue;
+    const giver=giftParty(state,narrative,id,true);
+    if(giver){
+      if(!giver.assets) initAssets(state,giver);
+      const qty=item.qty||1;
+      if(!(giver.assets.bag.find(r=>r.id===id)?.qty>=qty)){
+        events.push(giver.name+'行囊内的'+getItemDef(state,id).name+'不足，未转交。');
+        continue;
+      }
+      for(let i=0;i<qty;i++) take(giver,id);
+      recordAsset(state,giver,'赠予'+state.name+'「'+getItemDef(state,id).name+'」 ×'+qty);
+    }
     const def = state.customItems?.[id];
     if (def && !def.acquired) def.acquired = {turn:state.turn,location:delta.mapMove || state.location};
     addItem(state, id, item.qty || 1, '剧情获得',delta.mapMove || state.location);
@@ -2800,6 +2816,12 @@ export function applyStateDelta(state, delta, {narrative='',journey=delta,commis
     if(reported.some(q=>q.objectives?.some(o=>o.type==='deliver' &&
       (o.target===id || o.target===getItemDef(state,id)?.name) && o.count===(item.qty||1)))) continue;
     if (removeItem(state, id, item.qty || 1,'剧情支出')) {
+      const receiver=giftParty(state,narrative,id,false);
+      if(receiver){
+        if(!receiver.assets) initAssets(state,receiver);
+        put(receiver,id,item.qty||1);
+        recordAsset(state,receiver,'收到'+state.name+'赠予的'+getItemDef(state,id).name+' ×'+(item.qty||1));
+      }
       const consumed = (delta.pillsTaken || []).filter(p => p.id === id).reduce((n,p)=> n+p.qty,0);
       if (consumed) takePill(player,getItemDef(state,id),Math.min(item.qty,consumed));
       changes.push(`失去${getItemDef(state, id)?.name || id}×${item.qty || 1}`);
@@ -3022,6 +3044,7 @@ export function applyStateDelta(state, delta, {narrative='',journey=delta,commis
     delta.journeySettled=true;
   }
   collapseSubordinateMapNodes(state);
+  if(delta.localScene) changes.push(...settleLocalScene(state,delta.localScene,narrative));
   if (typeof delta.summary === 'string' && delta.summary.trim()) {
     state.summary = delta.summary.trim().slice(0, 220);
   }

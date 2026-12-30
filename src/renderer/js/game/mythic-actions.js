@@ -1,6 +1,7 @@
+import {addProficiency} from './proficiency.js';
 import {studyBan} from './legend.js';
 import {hasGift,MYTHIC_TRAITS} from './mythic.js';
-import {addItem,addLog,countItem,removeItem,addSkill,gainExp,touch,recordSkillHistory} from './state.js';
+import {grantCommissionGift,addItem,addLog,countItem,removeItem,addSkill,gainExp,touch,recordSkillHistory} from './state.js';
 import {getItemDef,maxHp,ITEMS} from './stats.js';
 import {getSkillDef,createSkillDef} from './skills.js';
 import {storyEvent} from './story-events.js';
@@ -75,11 +76,26 @@ export function invokeGift(s,id,first,second){
     if(!q.ready || (q.kind==='item'&&!removeItem(s,q.id,q.qty,'系统任务'))) return fail('任务尚未完成。');
     delete m.order;
     m.orderTurn=s.turn;
-    m.lastOrder=q.target;
-    p.stones+=q.stones;
-    addItem(s,q.reward,1,'系统任务');
+    m.lastOrder=[q.target,q.extra?.target].filter(Boolean).join('、');
+    const events=[];
+    if(q.stones){
+      p.stones+=q.stones;
+      events.push('灵石 +'+q.stones);
+    }
+    if(q.reward){
+      addItem(s,q.reward,q.qtyReward||1,'系统任务');
+      events.push(getItemDef(s,q.reward).name+' × '+(q.qtyReward||1));
+    }
+    if(q.gift) grantCommissionGift(s,{title:q.title,source:'系统',rewards:{gift:q.gift}},events);
+    if(q.art){
+      const result=addProficiency(s,q.art,q.amount);
+      if(result) events.push(result.name+'熟练度 +'+result.gained);
+    }
+    if(q.exp){
+      events.push('基础修为 +'+q.exp,...gainExp(s,q.exp));
+    }
     m.missions=(m.missions||0)+1;
-    message='系统第 '+m.missions+' 令已完成，获得 '+q.stones+' 灵石与'+getItemDef(s,q.reward).name+'。'+gainExp(s,q.exp).join('，');
+    message='系统第 '+m.missions+' 令已完成，'+events.join('，')+'。';
   }else if(id==='shadow_lord'||id==='nano_core'){
     const m=p.miracles??={};
     if(id==='shadow_lord'){

@@ -178,6 +178,15 @@ export function settleWild(s,b,result){
   const calm=won && m===leader(p) && inTide(s,p);
   if(calm) p.tide=day;
   if(won && result.choice!=='mercy'){
+    if(!b.testMode && !b.mode && !b.selfDestructed && !b.equalTurns && b.enemy.hp<=0 && result.choice==='normal'){
+      const bag=s.player.husks??=[];
+      if(!bag.some(x=>x.id===id)){
+        const note=bag.length>=8?'遗骸已满，本次未收取。':'收取「'+b.enemy.name+'」遗骸，可在世界 · 灵兽炼制尸傀。';
+        if(bag.length<8) bag.push({id,name:b.enemy.name,species:p.species,realm:m.realm});
+        result.events.push(note);
+        result.narrative+=' '+note;
+      }
+    }
     p.members=p.members.filter(x=>x!==m);
     p.last=day;
     if(result.choice==='plunder') p.food=0;

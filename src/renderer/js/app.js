@@ -1,3 +1,6 @@
+import {craftSummon} from './game/summons.js';
+import {canRetryPet,evolvePets} from './game/pet-turn.js';
+import {bonded} from './game/spirit-care.js';
 import { showIntro } from './ui/intro.js';
 import { settleScene } from './game/npc-scene.js';
 import {evolveRoster,canRetryPerson} from './game/npc-turn.js';
@@ -65,6 +68,7 @@ import {
   startStream,
   updateStream,
   endStream,
+  readFromStart,
   endStreamWithError,
   appendDeltaChips,
   appendStateCheck,
@@ -195,9 +199,12 @@ let rosterJob=null;
 function perPerson(){
   return settings?.gen?.individualNpcs!==false && configuredFor(settings,'npc');
 }
+function perPet(state){
+  return settings?.gen?.individualPets!==false && state.beasts?.some(bonded) && configuredFor(settings,'npc');
+}
 async function retryPerson(state,since,story,tracker,target){
   if(busy) return toast('请等本轮推演结束后再重试','warn');
-  if(getState()!==state || runTracker!==tracker || !canRetryPerson(state,target))
+  if(getState()!==state || runTracker!==tracker || !(target.pet?canRetryPet:canRetryPerson)(state,target))
     return toast('回合或人物状态已变化，不能重试旧近况','warn');
   busy=true;
   updateComposerState();
@@ -217,7 +224,7 @@ async function runRoster(state,since,story,tracker,retry){
   const job=rosterJob={stop:false,id:null};
   currentReqId=null;
   try{
-    await evolveRoster(state,{since,story,tracker,retry,
+    const options={since,story,tracker,retry,
       onRetry:target=>retryPerson(state,since,story,tracker,target),
       active:()=>!job.stop&&state===getState(),
       request:async messages=>{
@@ -226,11 +233,13 @@ async function runRoster(state,since,story,tracker,retry){
         try{
           return await Promise.race([getApi().llm.chat(id,messages,{route:'npc',temperature:0.65,maxTokens:500}),
             new Promise(resolve=>{timer=setTimeout(()=>{
-              resolve({ok:false,error:'人物推演超时'});
+              resolve({ok:false,error:'推演超时'});
               Promise.resolve(getApi().llm.abort(id)).catch(()=>{});
             },90000);})]);
         }finally{clearTimeout(timer);job.id=null;}
-      }});
+      }};
+    if(retry ? retry.npc : perPerson()) await evolveRoster(state,options);
+    if(retry ? retry.pet : perPet(state)) await evolvePets(state,options);
     if(getState()===state) touch(state);
   }finally{rosterJob=null;}
 }
@@ -590,7 +599,7 @@ function openBeastDetailDialog(beast) {
   if (!state) return;
   openBeastDetail(state, beast, {
     onTalk:b=>{
-      if(getState()!==state || !b.care?.human || b.status!=='bonded') return;
+      if(getState()!==state || b.care?.form!=='human' || b.status!=='bonded') return;
       return sendAction('我与已经化形的灵兽「'+b.name+'」谈起一路所见。',{extraInstruction:'让这只'+b.species+'以'+b.care.temper+'的性情回应，保留原契约和身份，不另建人物。'});
     },
     onChanged: () => {
@@ -838,7 +847,7 @@ async function autoGenerateChoices(state, message, story, turn) {
   }
   message.choices = choices;
   touch(state);
-  presentChoices(choices);
+  presentChoices(choices,true);
   try {
     await saveNow(state);
   } catch (saveError) {
@@ -1191,7 +1200,7 @@ async function playRuleAction(state,text,planned){
   appendBubble('user',text);
   startStream();
   updateComposerState();
-  let committed=false;
+  let committed=false, bubble;
   try{
     const terminal=draft.flags.dead || draft.flags.ascended;
     let prose='';
@@ -1221,8 +1230,8 @@ async function playRuleAction(state,text,planned){
     captureTurn(state,{userText:text});
     Object.assign(state,draft);
     committed=true;
-    const bubble=endStream(last.content);
-    if(!terminal && perPerson() && state.npcs.length){
+    bubble=endStream(last.content);
+    if(!terminal && ((perPerson() && state.npcs.length)||perPet(state))){
       runTracker=createRunTracker();
       await runRoster(state,since,last.content,runTracker);
       runTracker.complete();
@@ -1242,6 +1251,7 @@ async function playRuleAction(state,text,planned){
         $('#action-input').value=text;
       }
       renderAll();
+      readFromStart(bubble);
     }
   }
   const saving=saveNow(state).catch(error=>toast('自动存档失败：'+error.message,'error'));
@@ -1499,7 +1509,7 @@ async function sendAction(rawText, { extraInstruction = '' } = {}) {
   }
   if (ctx.mapReady) settleStoryTime(ctx);
   settleScene(state,ctx.narrative,ctx.sceneReports,ctx.sceneOrigin);
-  if(individualNpcs){
+  if(individualNpcs||perPet(state)){
     await runRoster(state,ctx.since,body,runTracker);
     if(getState()!==state){busy=false;currentReqId=null;updateComposerState();return;}
   }
@@ -1557,6 +1567,7 @@ async function sendAction(rawText, { extraInstruction = '' } = {}) {
   const learned=state.player.skills.filter(name=>!previousSkills.has(name));
   if(learned.length) toast('新习得「'+learned.join('」「')+'」 · 角色 → 技能','success',4200);
   checkSectRankUp(state, sectRankBefore);
+  readFromStart(bubble);
 
   try {
     await saveNow(state);
@@ -2961,7 +2972,7 @@ async function requestOrder(messages){
   let timer;
   try{
     const result=await Promise.race([
-      getApi().llm.chat(id,messages,{route:'systemQuest',temperature:0.65,maxTokens:450}),
+      getApi().llm.chat(id,messages,{route:'systemQuest',temperature:0.85,maxTokens:700}),
       new Promise(resolve=>{timer=setTimeout(()=>{
         resolve(null);
         Promise.resolve(getApi().llm.abort(id)).catch(()=>{});
@@ -3019,6 +3030,10 @@ function showEnsemble(state){
 
 function rightPanelHandlers(state) {
   return {
+    onExplore:p=>{
+      if(busy || state!==getState() || state.battle?.active || state.ending) return toast("当前无法探查","warn");
+      return sendAction("我仔细观察"+p.dir+"的"+p.name+"，留意周围动静。");
+    },
     onWorldNews:()=>requestWorldNews(state),
     onRetryEnding:()=>{if(!busy && getState()===state) void maybeTriggerEnding(state);},
     onQuiet:quiet=>{
@@ -3060,6 +3075,20 @@ function rightPanelHandlers(state) {
       if(!await confirmDialog({title:'追踪'+wild.name,message:wild.desc+'。气血 '+wild.hp+'/'+wild.maxHp+'。消耗 8 精力进入真实斗法，有受伤和陨落风险。',okText:'开始斗法',cancelText:'暂避'})) return;
       const next=wildEncounter(state,id);
       if(ready() && next) startEncounterBattle(next);
+    },
+    onSummonCraft:async row=>{
+      if(busy||rewinding||getState()!==state) return toast('请等本轮结束','warn');
+      if(!await confirmDialog({title:row.name,message:row.desc,okText:row.body?'炼制':'参悟'})) return;
+      if(busy||rewinding||getState()!==state) return;
+      const result=craftSummon(state,row.key);
+      toast(result.message,result.ok?'success':'warn');
+      if(result.ok){renderAll();await saveNow(state).catch(e=>toast(e.message,'error'));}
+    },
+    onDiscardHusk:async body=>{
+      if(!await confirmDialog({title:'舍弃遗骸',message:'确认舍弃「'+body.name+'」遗骸？',okText:'舍弃'})) return;
+      if(busy||rewinding||getState()!==state||state.player.husks?.[0]!==body) return;
+      state.player.husks.shift();touch(state);renderAll();
+      await saveNow(state).catch(e=>toast(e.message,'error'));
     },
     onOpenBeast: openBeastDetailDialog,
     onForgetMemory: forgetMemoryEntry,

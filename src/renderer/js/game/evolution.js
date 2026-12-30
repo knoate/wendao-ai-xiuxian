@@ -1,4 +1,9 @@
-import { sceneRule, sceneContext } from './npc-scene.js';
+import { localSceneRule } from './local-scene.js';
+import {holdings} from './npc-assets.js';
+import { formatTime } from './time.js';
+import { ARTS } from './proficiency.js';
+import { living } from './npc-destiny.js';
+import { sceneRule, sceneContext, present } from './npc-scene.js';
 import {petText} from './spirit-care.js';
 import {foundationText,foundationRule} from './foundation.js';
 import {lineageText,speciesRule} from './bestiary.js';
@@ -53,7 +58,7 @@ export const EVOLUTION_FIELDS = {
     'summary',
     'flags'
   ],
-  map: ['worldNews', 'mapAdd', 'mapUpdate', 'mapDiscover', 'mapMove', 'travelMode', 'placeAdd', 'timeAdvance', 'timeHours'],
+  map: ['localScene', 'worldNews', 'mapAdd', 'mapUpdate', 'mapDiscover', 'mapMove', 'travelMode', 'placeAdd', 'timeAdvance', 'timeHours'],
   items: ['itemDefs', 'addItems', 'removeItems', 'stones']
 };
 
@@ -62,7 +67,13 @@ const OUTPUT_RULE =
 
 function characterSnapshot(state,focus) {
   const player = state.player || {};
-  const npcs = (state.npcs || [])
+  // Keep a compact identity index even when the full dossiers exceed the prompt budget.
+  const people = state.npcs || [];
+  const priority = n => ([n.name,n.alias].some(x=>x && focus.includes(x)) ? 8 : 0)
+    + (present(state,n) ? 4 : 0) + (n.companion ? 2 : 0) + Number(living(n));
+  const identities = people.filter(n=>n.alias || !living(n)).map(n=>
+    n.name+(n.alias?'（又称'+n.alias+'）':'')+(!living(n)?'【已故】':''));
+  const npcs = [...people].sort((a,b)=>priority(b)-priority(a))
     .slice(0, 12)
     .map((npc) => {
       const traits = npcTraitNames(npc);
@@ -80,7 +91,10 @@ function characterSnapshot(state,focus) {
     `参悟中：${studyText(state)}`,
     `已会功法：${(player.skills || []).join('、') || '无'}`,
     `门派：${player.sect?.name || '无门无派'}${player.sect?.rank ? `（${player.sect.rank}）` : ''}`,
-    `已知灵兽：${(state.beasts||[]).slice(-6).map(b=>b.name+"·"+lineageText(b)+petText(b)).join("；")}`,
+    `百艺现值：${ARTS.map(a=>a.name+'('+a.id+')='+(player.proficiency?.[a.id]||0)).join('、')}`,
+    `已知灵兽与傀儡：${[...(state.beasts||[])].reverse().sort((a,b)=>Number(focus.includes(b.name))-Number(focus.includes(a.name))).slice(0,6).map(b=>
+      b.name+'·'+(b.kind==='puppet'?'傀儡':'灵兽')+'·'+lineageText(b)+petText(b)).join('；')}`,
+    identities.length?'别称与已故索引：'+identities.join('、'):'',
     sceneContext(state),
     `相识人物：${npcs || '无'}`,
     biographyText(state),
@@ -107,7 +121,9 @@ function itemSnapshot(state, story) {
     .slice(0, 80)
     .map((entry) => `${getItemDef(state, entry.id)?.name || entry.id}(id=${entry.id}，${entry.qty}件)`)
     .join('、');
-  return `法宝与传承：${heritageText(state)}\n境界：${realmTitle(state.player)}，丹毒：${state.player.pillToxicity || 0}，灵石：${stoneText(state.player)}\n储物袋：${items || '空'}`;
+  const presentBags=(state.npcs||[]).filter(n=>present(state,n)&&story.includes(n.name)).slice(0,6)
+    .map(n=>n.name+'：'+(holdings(state,n).背包.join('、')||'空'));
+  return `在场相关人物的行囊（非主角，赠予不得超库存）：${presentBags.join('；')||'无'}\n法宝与传承：${heritageText(state)}\n境界：${realmTitle(state.player)}，丹毒：${state.player.pillToxicity || 0}，灵石：${stoneText(state.player)}\n储物袋：${items || '空'}`;
 }
 
 const STAGE_SYSTEM = {
@@ -116,6 +132,9 @@ const STAGE_SYSTEM = {
     OUTPUT_RULE,
     '可用字段：',
     MEMORY_RULES,
+    '先核对在场、离场、别称与已故索引。亲属称呼、道号和本名指向同一人时沿用本名，同称多人不确定时不要合并。回忆死者不复活。普通寒暄不涨好感；确有信任或利益变化才按原好感小幅调整，救命或背叛须有直接依据。',
+    '主角亲手练习百艺时写增量，例如实际画符并炼丹写 "proficiency":{"talisman":1,"alchemy":1}。按百艺现值中的键逐项核对，每项通常1至5点；只听讲、买材料、打算练习或旁观不加，已由本地结算的不再加。',
+    '明确制作并认主的傀儡可写 beasts:[{"name":"原名","kind":"puppet","species":"种类","status":"bonded","note":"本轮变化"}]。目击不等于收服。化形灵兽仍沿用原名，不另建人物；战斗临时分身、召唤投影不建永久档案。',
     profileRule,
     sceneRule,
     '势力声望变化另用 factions:[{"name":"势力名","type":"sect","reputation":5,"note":"近况"}]，声望填增减值。',
@@ -123,7 +142,7 @@ const STAGE_SYSTEM = {
     '"hp"/"spirit": 气血、灵力变化量（整数，可为负；受伤、施法、恢复都要对应正文）',
     '年岁由日历结算，禁止自行增龄',
     STUDY_RULE, DESIGN_HINT,
-    '只为主角明确学成的技能写 skills 和 skillDefs。旁观、尝试、失败、获得秘籍和他人施法均不算学会。skillDefs 每项给 name、kind(active/passive/art)、desc、element。主动给 power、cost、mechanic(direct/heal/shield/freeze/burn 等)，功法被动给 passive 如 {"spirit":10}。',
+    '只为主角明确学成的技能写 skills 和 skillDefs。旁观、尝试、失败、获得秘籍和他人施法均不算学会。skillDefs 每项给 name、kind(active/passive/art)、desc、element。主动给 power、cost、mechanic(direct/heal/shield/summonClone/freeze/burn 等)，功法被动给 passive 如 {"spirit":10}。',
     '"npcs": [{"name":"人物名","realm":"炼气三层","traits":["命格id"],"life":{"origin":"出身","past":"过往","goal":"所求"},"relationship":"关系","affinity":好感增减后的数值,"skills":[{"name":"新习得的术法","type":"attack","power":30}],"note":"一句话"}] 新结识、进出场、习得新本领或关系明显变化时给出，亲属发展仅由角色演化的 kinAction 结算，其余已有明确境界者由本地日历修行，禁止改写其境界及年龄',
     '人物与主角遵循同一套规则：战力由境界、根基与命格决定，只随其自身境界和经历变化，不因是主角的敌人或朋友而虚高或削弱。',
     '"quests": [{"title":"任务名","status":"active|done|failed","desc":"…"}] 任务接取、推进或完成时给出，更新须复用原 id。结构化目标可写 objectives:[{text,type,target,count}]，type 为 collect|deliver|visit|learn|kill|realm|craft|explore|resolve，系统验证后结算；勿代扣交付物或重复发奖',
@@ -136,6 +155,8 @@ const STAGE_SYSTEM = {
     '你负责回合结算中的【地图更新】。根据玩家行动与本轮正文，计算地点位移、地点增改与行动耗时。',
     OUTPUT_RULE,
     '可用字段：',
+    localSceneRule,
+    '区分时间线：以本轮起始时地为准，只算实际过去的时间。预定出发、推演、回忆不推进日历；时间跨度不要同时填天数和小时。人物去向不等于主角位移。',
     '赶路可选 travelMode：foot 徒步、mount 骑乘、sword 御剑、ship 飞舟、gate 传送阵、blink 瞬移。仅按正文使用，默认徒步。系统核验道路和条件并统一扣费，勿重复结算赶路时间或凭空解锁道路。',
     '"mapMove": "地名" 正文写到主角已抵达、返回或进入某处时必须给出；地点与当前一致则省略',
     '"mapAdd": [{"name":"新地名","type":"town|sect|wilds|market|secret|ruin","desc":"一句话","danger":0-5,"links":["相邻地名"],"x":0-100,"y":0-100}]',
@@ -153,6 +174,7 @@ const STAGE_SYSTEM = {
     '"stones": 灵石增减（整数，可为负；正文未涉及则省略）',
     '"addItems": [{"id":"物品id","qty":1}]，"removeItems": [{"id":"物品id","qty":1}]',
     ITEM_RULE,
+    '按先后核对实际持有人和交付数量，只结算主角已完成的交接。借看归还、报价、展示、代管他人物品未入袋均不算获得；购买需对照实际付款与到手物品，消耗与产出分别核对。装备换位、旧物改称不复制物品。',
     '同一物品必须沿用「储物袋」里已有的 id 与名称，不得改名或另造新 id；正文未写获得或失去任何物品时输出 {}。'
   ].join('\n')
 };
@@ -161,13 +183,15 @@ const STAGE_SYSTEM = {
 export function buildEvolutionMessages(kind, { state, input, narrative, battlePending, previousBattle, individualNpcs }) {
   const snapshot =
     kind === 'map' ? mapSnapshot(state) : kind === 'items' ? itemSnapshot(state,String(input || '') + String(narrative || '')) : characterSnapshot(state,String(input||'')+String(narrative||''));
-  const story = String(narrative || '').trim().slice(-3500);
+  const full = String(narrative || '').trim();
+  const story = full.length>6000 ? full.slice(0,2000)+'\n【中段省略】\n'+full.slice(-4000) : full;
   const pending = kind === 'character' ? memoryText(state,{
     input:String(input || '') + story, pendingOnly:true, promises:6, clues:6
   }) : '';
   return [
     { role: 'system', content: [
       STAGE_SYSTEM[kind] || STAGE_SYSTEM.character,
+      '玩家行动是意图，以正文实际结果为准。区分亲历、转述、猜测与未完成计划；只输出本路有依据的变化，未变字段省略。',
       kind==='character' && commissionRule,
       kind==='character' && foundationRule,
       kind==='character' && speciesRule,
@@ -183,7 +207,7 @@ export function buildEvolutionMessages(kind, { state, input, narrative, battlePe
     ].filter(Boolean).join('\n') },
     {
       role: 'user',
-      content: `【玩家行动】${String(input || '').trim()}\n\n【本轮正文】\n${story}\n\n【当前状态】\n${snapshot}${pending ? '\n' + pending : ''}`
+      content: `【本轮起始】${formatTime(state.time)} · ${state.location} · 主角${state.name}\n【玩家行动】${String(input || '').trim()}\n\n【本轮正文】\n${story}\n\n【当前状态】\n${snapshot}${pending ? '\n' + pending : ''}`
     }
   ];
 }

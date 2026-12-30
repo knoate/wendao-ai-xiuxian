@@ -149,7 +149,7 @@ export function victoryOptions(state, battle) {
   const npc = opponent(state, battle);
   const beast = !npc && !foe.npcName && (foe.lineage || /狼|虎|蛟|蛇|兽|蝠|猿|山魈|蛛|狐|鹰/.test(foe.name));
   const options = [
-    ['normal', '收招离去', '照常结算'],
+    ['normal', '收招离去', foe.wildId && foe.hp<=0 && !battle.mode ? ((state.player.husks?.length||0)>=8?'遗骸已满':'照常结算，收取遗骸') : '照常结算'],
     ['mercy', '留其性命', '舍弃灵石，声望 +2' + (npc ? '，好感 +8' : '')],
     [beast ? 'plunder' : 'levy', beast ? '夺取巢藏宝物' : '索取赔偿', '灵石 +50%，声望 −2' + (npc ? '，好感 −12' : '')]
   ];

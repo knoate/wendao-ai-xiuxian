@@ -1,3 +1,4 @@
+import {assetActions,settleAsset} from './npc-assets.js';
 import {npcRealmOf,npcCombat} from './npcs.js';
 import {equipProfile} from './foundation.js';
 import {label,leader} from './ecology.js';
@@ -85,6 +86,15 @@ export function autonomousDay(s,time,people,packs,remember,connect){
       }else remember(a,time,text,'task');
       append(c.records,row,24);
       if(!['采药','服丹','授业','营生','采购'].includes(kind)) append(s.lifeNews??=[],row,30);
+    }
+    // 无需在线模型也能在旬末使用已收到的装备和功法。
+    if(a.assets?.bag.length){
+      const view={...s,time};
+      const use=assetActions(view,a).find(o=>o.type==='wear'||o.type==='read');
+      if(use && settleAsset(view,a,use)){
+        record(use.type==='wear'?'换装':'参悟',a.name+use.text+'。');
+        continue;
+      }
     }
     const mentor=nearby.find(b=>canTeach(b,a,byName));
     if(mentor && roll<65){

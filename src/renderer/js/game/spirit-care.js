@@ -34,6 +34,11 @@ export function initPet(b){
     loyalty:limit(raw.loyalty,100,60),bond:limit(raw.bond,100,15),awake:raw.awake===true,
     bolts:limit(raw.bolts,3),passed:raw.passed===true && realm>=3,human:raw.human===true && raw.passed===true && realm>=3,
     fed:limit(raw.fed,1e9),trained:limit(raw.trained,1e9),heart:limit(raw.heart,1e9)};
+  // human 是已经渡劫化形的永久能力，form 只是眼下形态。旧档默认延续人形。
+  p.form=p.human && raw.form!=='beast'?'human':'beast';
+  p.appearance=p.human && typeof raw.appearance==='string'?raw.appearance.slice(0,60):'';
+  p.journal=Array.isArray(raw.journal)?raw.journal.filter(e=>e&&typeof e.text==='string'&&typeof e.next==='string').slice(-12):[];
+  if(Number.isInteger(raw.run?.turn)) p.run=raw.run;
   const v=petStats(b,p);
   p.hp=limit(raw.hp,v.hp,v.hp);
   p.spirit=limit(raw.spirit,v.spirit,v.spirit);
@@ -52,7 +57,7 @@ export function growPets(s,days){
 export function petText(b){
   if(!bonded(b)||!b.care) return '';
   const p=b.care;
-  return [realmTitle(p),p.temper,'亲密'+p.bond,'忠诚'+p.loyalty,p.awake?'血脉已醒':'',p.human?'已化形，仍是同一灵兽':p.passed?'已渡劫':'',p.hp?'':'负伤休养'].filter(Boolean).join('·');
+  return [realmTitle(p),p.temper,'亲密'+p.bond,'忠诚'+p.loyalty,p.awake?'血脉已醒':'',p.human?'已化形，仍是同一灵兽·当前'+(p.form==='human'?'人形'+(p.appearance?'（'+p.appearance+'）':''):'原形'):p.passed?'已渡劫':'',p.hp?'':'负伤休养',p.journal?.length?'上次经历：'+p.journal.at(-1).text+'；打算：'+p.journal.at(-1).next:''].filter(Boolean).join('·');
 }
 
 export function careOptions(s,b){
@@ -75,6 +80,7 @@ export function careOptions(s,b){
     opts.push(['trial',title+' · 硬接',gate||(!canPay(.25,.1)?'气血或灵力不足':'')]);
     if(!gate) opts.push(['ward',title+' · 灵盾',canPay(.1,.25)?'':'气血或灵力不足']);
   }
+  if(p.human) opts.push(['form',p.form==='human'?'恢复原形':'化为人形',tired?'需先疗伤':s.battle?.active?'斗法中不能变形':'']);
   if(p.passed&&!p.human) opts.push(['human','化形',p.bond<85?'亲密需85':'']);
   return opts;
 }
@@ -109,8 +115,11 @@ export function tendPet(s,b,key){
       p.passed=p.bolts===3;
       msg=p.passed?'挺过三道化形雷劫，灵台澄明。':'接下第'+p.bolts+'道劫雷。';
       break;
+    case 'form':
+      p.form=p.form==='human'?'beast':'human';
+      msg=p.form==='human'?'化为人形。':'恢复原形。';break;
     case 'human':
-      p.human=true;msg='凝成人形，仍保留本名与契约，可与你交谈。';break;
+      p.human=true;p.form='human';msg='凝成人形，仍保留本名与契约，可与你交谈。';break;
   }
   p.loyalty=Math.min(100,p.loyalty);p.bond=Math.min(100,p.bond);p.xp=Math.min(need(p),p.xp);
   const message=b.name+msg;

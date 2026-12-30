@@ -1,3 +1,4 @@
+import { readScene } from './local-scene.js';
 import {parseProfiles} from './faction-book.js';
 import { readWorldNews } from './world-news.js';
 import { readEpisode } from './npc-episode.js';
@@ -46,7 +47,7 @@ const KNOWN_KEYS = new Set([
   'codexAdd',
   'flags',
   'npcs',
-  'worldNews', 'npcEpisode',
+  'localScene', 'worldNews', 'npcEpisode',
   'memoryAdd',
   'memoryResolve',
   'karma',
@@ -373,6 +374,8 @@ export function parseStateDelta(raw, options = {}) {
     if (Object.keys(flags).length) delta.flags = flags;
   }
 
+  const scene=readScene(obj.localScene);
+  if(scene) delta.localScene=scene;
   const news=readWorldNews(obj.worldNews);
   if (news) delta.worldNews=news;
   const episodes=[].concat(obj.npcEpisode || []).slice(0,3).map(readEpisode).filter(Boolean);

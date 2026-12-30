@@ -52,17 +52,19 @@ function renderBar(tracker) {
   const narrative = tracker.stages.find((stage) => stage.key === 'narrative');
   const parts = [];
   if (running) {
-    if(running.key.startsWith('npc-turn-')){
-      parts.push(running.label.replace('角色演化 · ','正在演化 '));
+    const individual=/^(npc|pet)-turn-/.test(running.key);
+    if(individual){
+      parts.push(running.label.replace(/^(角色|灵兽)演化 · /,'正在演化 '));
     }else parts.push(running.label+'中');
-    if (!running.key.startsWith('npc-turn-') && narrative?.ms) parts.push(`正文 ${fmt(narrative.ms)}`);
-    if(!running.key.startsWith('npc-turn-')) parts.push(fmt(tracker.elapsed()));
+    if (!individual && narrative?.ms) parts.push(`正文 ${fmt(narrative.ms)}`);
+    if(!individual) parts.push(fmt(tracker.elapsed()));
   } else if (failed.length) {
     parts.push(`${failed.map((stage) => stage.label).join('、')}失败`);
     parts.push(fmt(tracker.elapsed()));
   } else {
     const count=tracker.stages.filter(s=>s.key.startsWith('npc-turn-')).length;
-    parts.push(['完成',narrative && '正文 '+fmt(narrative.ms),count && '人物 '+count+' 人','共 '+fmt(tracker.elapsed())].filter(Boolean).join(' · '));
+    const pets=tracker.stages.filter(s=>s.key.startsWith('pet-turn-')).length;
+    parts.push(['完成',narrative && '正文 '+fmt(narrative.ms),count && '人物 '+count+' 人',pets && '灵兽 '+pets+' 只','共 '+fmt(tracker.elapsed())].filter(Boolean).join(' · '));
   }
   barText.textContent = parts.join(' · ');
   if(tracker.detail?.isConnected && isModalOpen()){
@@ -208,7 +210,7 @@ function openRunDetail(tracker,existing) {
               stage.retry?.();
             }
           },
-          stage.key.startsWith('npc-turn-')?'重试此人':`重试${stage.label}`
+          stage.key.startsWith('pet-turn-')?'重试此灵兽':stage.key.startsWith('npc-turn-')?'重试此人':`重试${stage.label}`
         )
       );
     }

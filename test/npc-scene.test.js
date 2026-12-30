@@ -118,3 +118,16 @@ test('离场保留实际去向，新位置与临时离场标记不冲突',()=>{
   s.location=origin;
   check(s,n,true);
 });
+
+test('同称不推断亲历，同行者也不可读取独白，未知去向不沿用旧地见闻',()=>{
+  const s=start(),a=add(s,'沈衡',s.location),b=add(s,'沈明',s.location);
+  a.alias=b.alias='沈师兄';
+  const context=story=>JSON.parse(turnMessages(s,a,s.time,story)[1].content);
+  assert.equal(context('沈师兄收起药草。').相关片段,undefined);
+  a.companion=true;
+  assert.equal(context('方越心中暗忖此事。沈衡移开茶盏。系统面板亮起。').相关片段,'沈衡移开茶盏');
+  a.companion=false;
+  a.sceneAbsentAt=s.location;
+  s.worldPulse=[{location:s.location,text:'有人揭榜'}];
+  assert.deepEqual(context('').当地见闻,[]);
+});

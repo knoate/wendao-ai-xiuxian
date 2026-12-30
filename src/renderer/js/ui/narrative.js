@@ -648,6 +648,12 @@ export function getStreamBuffer() {
   return streamBuffer;
 }
 
+// Once prose is complete, leave the reader at its first line even if choices arrive later.
+export function readFromStart(bubble) {
+  if (!container || !bubble?.isConnected) return;
+  container.scrollTop += bubble.getBoundingClientRect().top - container.getBoundingClientRect().top - 12;
+}
+
 function scrollToBottom(force = false) {
   if (!container) return;
   const nearBottom = container.scrollHeight - container.scrollTop - container.clientHeight < 160;
